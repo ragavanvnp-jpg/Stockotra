@@ -1,0 +1,37 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface StockoraDao {
+    @Query("SELECT * FROM offline_queue WHERE companyId = :companyId ORDER BY createdAtEpochMs DESC")
+    fun observeQueueForCompany(companyId: String): Flow<List<OfflineQueueEntity>>
+
+    @Query("SELECT * FROM offline_queue WHERE companyId = :companyId AND syncState IN ('PENDING', 'FAILED') ORDER BY createdAtEpochMs ASC")
+    suspend fun getPendingQueue(companyId: String): List<OfflineQueueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQueueItem(item: OfflineQueueEntity)
+
+    @Query("UPDATE offline_queue SET syncState = :state, attempts = attempts + 1, lastError = :error WHERE clientOfflineId = :id")
+    suspend fun updateQueueState(id: String, state: String, error: String?)
+
+    @Query("DELETE FROM offline_queue WHERE clientOfflineId = :id")
+    suspend fun deleteQueueItem(id: String)
+
+    @Query("DELETE FROM offline_queue WHERE companyId = :companyId AND syncState = 'SYNCED'")
+    suspend fun clearSyncedItems(companyId: String)
+
+    @Query("SELECT * FROM cached_products WHERE companyId = :companyId ORDER BY name ASC")
+    fun observeCachedProducts(companyId: String): Flow<List<CachedProductEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedProducts(items: List<CachedProductEntity>)
+
+    @Query("DELETE FROM cached_products WHERE companyId = :companyId")
+    suspend fun clearCachedProducts(companyId: String)
+}

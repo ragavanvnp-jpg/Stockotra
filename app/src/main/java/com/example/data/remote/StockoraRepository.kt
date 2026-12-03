@@ -1,0 +1,970 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.example.R
+import com.example.data.local.CachedProductEntity
+import com.example.data.local.OfflineQueueEntity
+import com.example.data.local.StockoraDao
+import com.example.data.local.StockoraDatabase
+import com.example.domain.model.*
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+class StockoraRepository(
+    private val db: FirebaseFirestore,
+    private val dao: StockoraDao,
+    private val appContext: Context,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        ),
+        dao = StockoraDatabase.getInstance(context.applicationContext).stockoraDao(),
+        appContext = context.applicationContext
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("User must be signed in with Google before accessing STOCKORA.")
+    }
+
+    fun isNetworkConnected(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    // --- USER PROFILE & PREFERENCES ---
+
+    fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user profile read." }
+        val docRef = db.collection("userProfiles").document(uid)
+        emitAll(
+            docRef.snapshots()
+                .map { it.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.GET, docRef.path, uid)
+                }
+        )
+    }
+
+    suspend fun ensureUserProfile(
+        displayName: String,
+        email: String?,
+        languageCode: String = "en"
+    ): Result<UserProfileDoc> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "userProfiles/$uid"
+        return try {
+            val docRef = db.collection("userProfiles").document(uid)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val existing = snap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                Result.success(existing ?: UserProfileDoc(id = uid, userId = uid, displayName = displayName, email = email))
+            } else {
+                val profile = UserProfileDoc(
+                    id = uid,
+                    userId = uid,
+                    displayName = displayName.ifBlank { "Business User" },
+                    email = email,
+                    languageCode = languageCode,
+                    themeMode = ThemeMode.LIGHT.name,
+                    dashboardWidgets = DashboardWidgetType.defaultOrder()
+                )
+                docRef.set(profile.toCreateMap()).await()
+                Result.success(profile)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPreferences(
+        activeCompanyId: String? = null,
+        languageCode: String? = null,
+        themeMode: ThemeMode? = null,
+        dashboardWidgets: List<String>? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "userProfiles/$uid"
+        return try {
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            activeCompanyId?.let { updates["activeCompanyId"] = it.take(128) }
+            languageCode?.let { updates["languageCode"] = AppLanguage.fromCode(it).code }
+            themeMode?.let { updates["themeMode"] = it.name }
+            dashboardWidgets?.let { updates["dashboardWidgets"] = it.take(20) }
+            db.collection("userProfiles").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- MULTI-COMPANY WORKSPACES ---
+
+    fun observeCompaniesForUser(userId: String): Flow<List<CompanyDoc>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "User ID mismatch." }
+        val path = "companies"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CompanyDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    fun observeAllCompaniesForSuperAdmin(): Flow<List<CompanyDoc>> = flow {
+        val uid = requireUserId()
+        val path = "companies"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(CompanyDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    suspend fun createCompanyWorkspace(
+        name: String,
+        industry: IndustryType,
+        currencyCode: String,
+        taxRatePercent: Double,
+        languageCode: String,
+        tagline: String?,
+        vatNumber: String?,
+        primaryColorHex: String = "#2563EB",
+        enabledModules: List<String> = SaasModule.defaultFor(industry),
+        ownerDisplayName: String,
+        ownerEmail: String?
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val companyId = "cmp_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "companies/$companyId"
+        return try {
+            require(name.trim().length >= 2) { "Company name must be at least 2 characters." }
+            val company = CompanyDoc(
+                id = companyId,
+                name = name.trim(),
+                industryType = industry.name,
+                ownerId = uid,
+                memberUids = listOf(uid),
+                status = TenantStatus.ACTIVE.name,
+                subscriptionPlan = SubscriptionPlan.ENTERPRISE.name,
+                currencyCode = currencyCode.ifBlank { "USD" },
+                taxRatePercent = taxRatePercent.coerceIn(0.0, 100.0),
+                vatNumber = vatNumber,
+                languageCode = languageCode,
+                primaryColorHex = primaryColorHex,
+                tagline = tagline,
+                enabledModules = enabledModules
+            )
+            // 1. Create tenant company document first
+            db.collection("companies").document(companyId).set(company.toCreateMap()).await()
+
+            // 2. Create Company Owner RBAC membership doc
+            val ownerMember = CompanyMemberDoc(
+                id = uid,
+                companyId = companyId,
+                userId = uid,
+                email = ownerEmail,
+                displayName = ownerDisplayName.ifBlank { "Owner" },
+                role = CompanyRole.COMPANY_OWNER.name,
+                permissions = Permission.defaultsFor(CompanyRole.COMPANY_OWNER),
+                active = true,
+                memberUids = listOf(uid)
+            )
+            db.collection("companies").document(companyId)
+                .collection("members").document(uid)
+                .set(ownerMember.toCreateMap()).await()
+
+            // 3. Seed default Headquarters Branch and Main Warehouse
+            val hqBranch = LocationDoc(
+                companyId = companyId,
+                code = "HQ-01",
+                name = "Headquarters Branch",
+                locationType = LocationType.BRANCH.name,
+                managerName = ownerDisplayName.ifBlank { "Owner" },
+                active = true,
+                memberUids = listOf(uid)
+            )
+            val mainWarehouse = LocationDoc(
+                companyId = companyId,
+                code = "WH-01",
+                name = "Central Warehouse",
+                locationType = LocationType.WAREHOUSE.name,
+                managerName = ownerDisplayName.ifBlank { "Owner" },
+                active = true,
+                memberUids = listOf(uid)
+            )
+            db.collection("companies").document(companyId).collection("locations").document("loc_hq").set(hqBranch.toCreateMap()).await()
+            db.collection("companies").document(companyId).collection("locations").document("loc_wh").set(mainWarehouse.toCreateMap()).await()
+
+            // 4. Seed initial category matching industry
+            val defaultCat = CategoryDoc(
+                companyId = companyId,
+                name = if (industry == IndustryType.GAS_DELIVERY) "Cylinders & Refills" else "General Merchandise",
+                description = "Primary product group for ${industry.label}",
+                colorHex = "#2563EB",
+                memberUids = listOf(uid)
+            )
+            db.collection("companies").document(companyId).collection("categories").document("cat_default").set(defaultCat.toCreateMap()).await()
+
+            // 5. Log creation in immutable audit trail
+            appendAuditLog(
+                companyId = companyId,
+                memberUids = listOf(uid),
+                actorName = ownerDisplayName,
+                action = "WORKSPACE_CREATED",
+                entityType = "Company",
+                entityId = companyId,
+                summary = "Initialized tenant workspace '${company.name}' (${industry.label})"
+            )
+
+            // 6. Set activeCompanyId in user profile
+            updateUserPreferences(activeCompanyId = companyId)
+            Result.success(companyId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCompanyCustomization(
+        company: CompanyDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "companies/${company.id}"
+        return try {
+            require(company.name.trim().length >= 2) { "Company name must be at least 2 characters." }
+            val updates = mutableMapOf<String, Any>(
+                "name" to company.name.trim().take(100),
+                "industryType" to IndustryType.fromRaw(company.industryType).name,
+                "currencyCode" to company.currencyCode.take(6).uppercase(),
+                "taxRatePercent" to company.taxRatePercent.coerceIn(0.0, 100.0),
+                "languageCode" to AppLanguage.fromCode(company.languageCode).code,
+                "enabledModules" to company.enabledModules.take(30),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            company.vatNumber?.takeIf { it.isNotBlank() }?.let { updates["vatNumber"] = it.take(40) }
+            company.dateFormat?.takeIf { it.isNotBlank() }?.let { updates["dateFormat"] = it.take(24) }
+            company.primaryColorHex?.takeIf { it.isNotBlank() }?.let { updates["primaryColorHex"] = it.take(16) }
+            company.tagline?.takeIf { it.isNotBlank() }?.let { updates["tagline"] = it.take(140) }
+
+            db.collection("companies").document(company.id).update(updates).await()
+            appendAuditLog(
+                companyId = company.id,
+                memberUids = company.memberUids.ifEmpty { listOf(uid) },
+                actorName = actorName,
+                action = "CUSTOMIZATION_UPDATED",
+                entityType = "Company",
+                entityId = company.id,
+                summary = "Updated workspace settings (${company.currencyCode}, ${company.taxRatePercent}% tax, ${company.enabledModules.size} modules)"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTenantAdminStatus(
+        companyId: String,
+        status: TenantStatus,
+        plan: SubscriptionPlan
+    ): Result<Unit> {
+        val path = "companies/$companyId"
+        return try {
+            requireUserId()
+            db.collection("companies").document(companyId).update(
+                mapOf(
+                    "status" to status.name,
+                    "subscriptionPlan" to plan.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- TENANT-SCOPED REALTIME STREAMS ---
+
+    private inline fun <reified T> observeTenantCollection(
+        companyId: String,
+        subcollection: String,
+        userId: String
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Session user mismatch." }
+        val path = "companies/$companyId/$subcollection"
+        emitAll(
+            db.collection("companies").document(companyId).collection(subcollection)
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snap -> snap.toObjects(T::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    logAndRethrowIfNeeded(error, OperationType.LIST, path, uid)
+                }
+        )
+    }
+
+    fun observeMembers(companyId: String, userId: String): Flow<List<CompanyMemberDoc>> =
+        observeTenantCollection(companyId, "members", userId)
+
+    fun observeCategories(companyId: String, userId: String): Flow<List<CategoryDoc>> =
+        observeTenantCollection(companyId, "categories", userId)
+
+    fun observeProducts(companyId: String, userId: String): Flow<List<ProductDoc>> =
+        observeTenantCollection<ProductDoc>(companyId, "products", userId).map { list ->
+            val cached = list.map { p ->
+                CachedProductEntity(
+                    productId = p.id,
+                    companyId = companyId,
+                    sku = p.sku,
+                    barcode = p.barcode,
+                    name = p.name,
+                    categoryName = p.categoryName,
+                    unitOfMeasure = p.unitOfMeasure,
+                    sellingPrice = p.sellingPrice,
+                    stockQuantity = p.stockQuantity,
+                    reorderLevel = p.reorderLevel
+                )
+            }
+            if (cached.isNotEmpty()) {
+                dao.upsertCachedProducts(cached)
+            }
+            list.sortedBy { it.name }
+        }
+
+    fun observeCachedProductsOffline(companyId: String): Flow<List<CachedProductEntity>> =
+        dao.observeCachedProducts(companyId)
+
+    fun observeLocations(companyId: String, userId: String): Flow<List<LocationDoc>> =
+        observeTenantCollection(companyId, "locations", userId)
+
+    fun observeParties(companyId: String, userId: String): Flow<List<PartyDoc>> =
+        observeTenantCollection(companyId, "parties", userId)
+
+    fun observeTransactions(companyId: String, userId: String): Flow<List<TransactionDoc>> =
+        observeTenantCollection<TransactionDoc>(companyId, "transactions", userId).map { list ->
+            list.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+
+    fun observeAuditLogs(companyId: String, userId: String): Flow<List<AuditLogDoc>> =
+        observeTenantCollection<AuditLogDoc>(companyId, "auditLogs", userId).map { list ->
+            list.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+
+    fun observeNotifications(companyId: String, userId: String): Flow<List<NotificationDoc>> =
+        observeTenantCollection<NotificationDoc>(companyId, "notifications", userId).map { list ->
+            list.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+
+    fun observeOfflineQueue(companyId: String): Flow<List<OfflineQueueEntity>> =
+        dao.observeQueueForCompany(companyId)
+
+    // --- TENANT CRUD MUTATIONS ---
+
+    suspend fun saveMember(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val targetMemberId = member.userId.trim()
+        val path = "companies/${company.id}/members/$targetMemberId"
+        return try {
+            require(targetMemberId.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
+                "Member User ID must be alphanumeric/dash/underscore."
+            }
+            val updatedMemberUids = (company.memberUids + targetMemberId).distinct().take(50)
+            // Ensure member UID is added to company memberUids if newly invited
+            if (targetMemberId !in company.memberUids) {
+                db.collection("companies").document(company.id).update(
+                    mapOf("memberUids" to updatedMemberUids, "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
+            val memberDocRef = db.collection("companies").document(company.id)
+                .collection("members").document(targetMemberId)
+            val snap = memberDocRef.get().await()
+            if (snap.exists()) {
+                memberDocRef.update(
+                    mapOf(
+                        "displayName" to member.displayName.take(80),
+                        "email" to (member.email ?: ""),
+                        "role" to CompanyRole.fromRaw(member.role).name,
+                        "permissions" to member.permissions.distinct().take(20),
+                        "active" to member.active,
+                        "memberUids" to updatedMemberUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val toWrite = member.copy(
+                    companyId = company.id,
+                    userId = targetMemberId,
+                    memberUids = updatedMemberUids
+                )
+                memberDocRef.set(toWrite.toCreateMap()).await()
+            }
+            appendAuditLog(
+                companyId = company.id,
+                memberUids = updatedMemberUids,
+                actorName = actorName,
+                action = "ROLE_UPDATED",
+                entityType = "Member",
+                entityId = targetMemberId,
+                summary = "Assigned ${member.role} to ${member.displayName}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCategory(
+        company: CompanyDoc,
+        category: CategoryDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val catId = category.id.ifBlank { "cat_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
+        val path = "companies/${company.id}/categories/$catId"
+        return try {
+            require(category.name.isNotBlank()) { "Category name cannot be blank." }
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val payload = category.copy(companyId = company.id, memberUids = memberUids)
+            val docRef = db.collection("companies").document(company.id).collection("categories").document(catId)
+            if (category.id.isBlank()) {
+                docRef.set(payload.toCreateMap()).await()
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "name" to payload.name.take(80),
+                    "memberUids" to memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                payload.description?.let { updates["description"] = it.take(240) }
+                payload.colorHex?.let { updates["colorHex"] = it.take(16) }
+                docRef.update(updates).await()
+            }
+            appendAuditLog(company.id, memberUids, actorName, "CATEGORY_SAVED", "Category", catId, "Saved category ${payload.name}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveProduct(
+        company: CompanyDoc,
+        product: ProductDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val prodId = product.id.ifBlank { "prd_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
+        val path = "companies/${company.id}/products/$prodId"
+        return try {
+            require(product.name.isNotBlank() && product.sku.isNotBlank()) { "Product name and SKU are required." }
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val payload = product.copy(companyId = company.id, memberUids = memberUids)
+            val docRef = db.collection("companies").document(company.id).collection("products").document(prodId)
+            if (product.id.isBlank()) {
+                docRef.set(payload.toCreateMap()).await()
+                appendAuditLog(company.id, memberUids, actorName, "PRODUCT_CREATED", "Product", prodId, "Added SKU ${payload.sku} (${payload.name})")
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "sku" to payload.sku.take(64),
+                    "name" to payload.name.take(120),
+                    "unitOfMeasure" to payload.unitOfMeasure.take(24),
+                    "costPrice" to payload.costPrice.coerceAtLeast(0.0),
+                    "sellingPrice" to payload.sellingPrice.coerceAtLeast(0.0),
+                    "taxRatePercent" to payload.taxRatePercent.coerceIn(0.0, 100.0),
+                    "stockQuantity" to payload.stockQuantity.coerceAtLeast(0L),
+                    "reorderLevel" to payload.reorderLevel.coerceAtLeast(0L),
+                    "trackBatch" to payload.trackBatch,
+                    "trackSerial" to payload.trackSerial,
+                    "active" to payload.active,
+                    "memberUids" to memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                payload.barcode?.takeIf { it.isNotBlank() }?.let { updates["barcode"] = it.take(128) }
+                payload.categoryId?.takeIf { it.isNotBlank() }?.let { updates["categoryId"] = it.take(128) }
+                payload.categoryName?.takeIf { it.isNotBlank() }?.let { updates["categoryName"] = it.take(80) }
+                payload.warehouseId?.takeIf { it.isNotBlank() }?.let { updates["warehouseId"] = it.take(128) }
+                payload.cylinderCapacity?.takeIf { it.isNotBlank() }?.let { updates["cylinderCapacity"] = it.take(32) }
+                payload.batchNumber?.takeIf { it.isNotBlank() }?.let { updates["batchNumber"] = it.take(64) }
+                payload.serialNumber?.takeIf { it.isNotBlank() }?.let { updates["serialNumber"] = it.take(64) }
+                docRef.update(updates).await()
+                appendAuditLog(company.id, memberUids, actorName, "PRODUCT_UPDATED", "Product", prodId, "Updated SKU ${payload.sku}")
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProduct(company: CompanyDoc, productId: String, actorName: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "companies/${company.id}/products/$productId"
+        return try {
+            db.collection("companies").document(company.id).collection("products").document(productId).delete().await()
+            appendAuditLog(company.id, company.memberUids.ifEmpty { listOf(uid) }, actorName, "PRODUCT_DELETED", "Product", productId, "Deleted product $productId")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveLocation(company: CompanyDoc, location: LocationDoc, actorName: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val locId = location.id.ifBlank { "loc_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
+        val path = "companies/${company.id}/locations/$locId"
+        return try {
+            require(location.name.trim().length >= 2 && location.code.isNotBlank()) { "Location code and name are required." }
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val payload = location.copy(companyId = company.id, memberUids = memberUids)
+            val docRef = db.collection("companies").document(company.id).collection("locations").document(locId)
+            if (location.id.isBlank()) {
+                docRef.set(payload.toCreateMap()).await()
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "code" to payload.code.take(24),
+                    "name" to payload.name.take(80),
+                    "locationType" to LocationType.fromRaw(payload.locationType).name,
+                    "active" to payload.active,
+                    "memberUids" to memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                payload.address?.takeIf { it.isNotBlank() }?.let { updates["address"] = it.take(200) }
+                payload.phone?.takeIf { it.isNotBlank() }?.let { updates["phone"] = it.take(32) }
+                payload.managerName?.takeIf { it.isNotBlank() }?.let { updates["managerName"] = it.take(80) }
+                docRef.update(updates).await()
+            }
+            appendAuditLog(company.id, memberUids, actorName, "LOCATION_SAVED", "Location", locId, "Saved ${payload.locationType}: ${payload.name}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveParty(company: CompanyDoc, party: PartyDoc, actorName: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val partyId = party.id.ifBlank { "pty_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
+        val path = "companies/${company.id}/parties/$partyId"
+        return try {
+            require(party.name.trim().length >= 2) { "Party name must be at least 2 characters." }
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val payload = party.copy(companyId = company.id, memberUids = memberUids)
+            val docRef = db.collection("companies").document(company.id).collection("parties").document(partyId)
+            if (party.id.isBlank()) {
+                docRef.set(payload.toCreateMap()).await()
+            } else {
+                val updates = mutableMapOf<String, Any>(
+                    "name" to payload.name.take(100),
+                    "partyType" to PartyType.fromRaw(payload.partyType).name,
+                    "balance" to payload.balance,
+                    "creditLimit" to payload.creditLimit.coerceAtLeast(0.0),
+                    "memberUids" to memberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                payload.email?.takeIf { it.isNotBlank() }?.let { updates["email"] = it.take(120) }
+                payload.phone?.takeIf { it.isNotBlank() }?.let { updates["phone"] = it.take(32) }
+                payload.taxId?.takeIf { it.isNotBlank() }?.let { updates["taxId"] = it.take(40) }
+                payload.address?.takeIf { it.isNotBlank() }?.let { updates["address"] = it.take(200) }
+                docRef.update(updates).await()
+            }
+            appendAuditLog(company.id, memberUids, actorName, "PARTY_SAVED", "Party", partyId, "Saved ${payload.partyType} ${payload.name}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- TRANSACTIONS + OFFLINE QUEUE + STOCK LEDGER ---
+
+    suspend fun submitTransactionWithOfflineFallback(
+        company: CompanyDoc,
+        tx: TransactionDoc,
+        actorName: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val offlineId = tx.clientOfflineId?.takeIf { it.isNotBlank() }
+            ?: "tx_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
+        if (!isNetworkConnected()) {
+            val queued = OfflineQueueEntity(
+                clientOfflineId = offlineId,
+                companyId = company.id,
+                referenceNo = tx.referenceNo,
+                txType = tx.txType,
+                status = tx.status,
+                productId = tx.productId,
+                productName = tx.productName,
+                quantity = tx.quantity,
+                unitPrice = tx.unitPrice,
+                taxAmount = tx.taxAmount,
+                discountAmount = tx.discountAmount,
+                totalAmount = tx.totalAmount,
+                paidAmount = tx.paidAmount,
+                partyId = tx.partyId,
+                partyName = tx.partyName,
+                sourceLocationId = tx.sourceLocationId,
+                targetLocationId = tx.targetLocationId,
+                notes = tx.notes,
+                createdByUid = uid,
+                createdByName = actorName,
+                syncState = "PENDING"
+            )
+            dao.upsertQueueItem(queued)
+            return Result.success("QUEUED_OFFLINE:$offlineId")
+        }
+
+        return syncTransactionToCloud(company, tx.copy(id = offlineId, clientOfflineId = offlineId, createdByUid = uid, createdByName = actorName), actorName)
+    }
+
+    suspend fun syncPendingOfflineQueue(company: CompanyDoc, actorName: String): Result<Int> {
+        if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
+        val pending = dao.getPendingQueue(company.id)
+        var syncedCount = 0
+        for (item in pending) {
+            dao.updateQueueState(item.clientOfflineId, "SYNCING", null)
+            val tx = TransactionDoc(
+                id = item.clientOfflineId,
+                companyId = item.companyId,
+                referenceNo = item.referenceNo,
+                txType = item.txType,
+                status = item.status,
+                productId = item.productId,
+                productName = item.productName,
+                quantity = item.quantity,
+                unitPrice = item.unitPrice,
+                taxAmount = item.taxAmount,
+                discountAmount = item.discountAmount,
+                totalAmount = item.totalAmount,
+                paidAmount = item.paidAmount,
+                partyId = item.partyId,
+                partyName = item.partyName,
+                sourceLocationId = item.sourceLocationId,
+                targetLocationId = item.targetLocationId,
+                notes = item.notes,
+                createdByUid = item.createdByUid,
+                createdByName = item.createdByName,
+                clientOfflineId = item.clientOfflineId,
+                memberUids = company.memberUids
+            )
+            val res = syncTransactionToCloud(company, tx, actorName)
+            if (res.isSuccess) {
+                dao.updateQueueState(item.clientOfflineId, "SYNCED", null)
+                syncedCount++
+            } else {
+                val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Sync error"
+                val conflictState = if (errMsg.contains("insufficient", ignoreCase = true) || errMsg.contains("stock", ignoreCase = true)) {
+                    "CONFLICT"
+                } else {
+                    "FAILED"
+                }
+                dao.updateQueueState(item.clientOfflineId, conflictState, errMsg)
+            }
+        }
+        return Result.success(syncedCount)
+    }
+
+    suspend fun dismissQueueItem(clientOfflineId: String) {
+        dao.deleteQueueItem(clientOfflineId)
+    }
+
+    private suspend fun syncTransactionToCloud(
+        company: CompanyDoc,
+        tx: TransactionDoc,
+        actorName: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val txId = tx.clientOfflineId?.takeIf { it.isNotBlank() }
+            ?: "tx_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "companies/${company.id}/transactions/$txId"
+        return try {
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val txRef = db.collection("companies").document(company.id).collection("transactions").document(txId)
+
+            // Idempotency guard: prevent duplicate submissions on retry/offline sync
+            if (txRef.get().await().exists()) {
+                return Result.success(txId)
+            }
+
+            val type = TransactionType.fromRaw(tx.txType)
+            val prodId = tx.productId?.takeIf { it.isNotBlank() }
+
+            // Validate and update stock if this is a stock-impacting completed transaction
+            if (prodId != null && tx.status == TransactionStatus.COMPLETED.name && type.stockDeltaSign != 0) {
+                val prodRef = db.collection("companies").document(company.id).collection("products").document(prodId)
+                val prodSnap = prodRef.get().await()
+                val prod = prodSnap.toObject(ProductDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                if (prod != null) {
+                    val delta = tx.quantity * type.stockDeltaSign
+                    val newStock = prod.stockQuantity + delta
+                    if (newStock < 0L) {
+                        return Result.failure(IllegalStateException("Insufficient stock for ${prod.name} (available: ${prod.stockQuantity})"))
+                    }
+                    prodRef.update(
+                        mapOf(
+                            "stockQuantity" to newStock,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+
+                    if (newStock <= prod.reorderLevel) {
+                        createNotification(
+                            companyId = company.id,
+                            memberUids = memberUids,
+                            title = "Low Stock Alert: ${prod.name}",
+                            message = "SKU ${prod.sku} dropped to $newStock ${prod.unitOfMeasure} (reorder level: ${prod.reorderLevel}).",
+                            severity = if (newStock == 0L) "CRITICAL" else "WARNING"
+                        )
+                    }
+                }
+            }
+
+            // Update party balance when applicable
+            val partyId = tx.partyId?.takeIf { it.isNotBlank() }
+            if (partyId != null && tx.status == TransactionStatus.COMPLETED.name) {
+                val unpaid = (tx.totalAmount - tx.paidAmount).coerceAtLeast(0.0)
+                val balanceDelta = when (type) {
+                    TransactionType.SALE -> unpaid
+                    TransactionType.PURCHASE -> unpaid
+                    TransactionType.PAYMENT_IN, TransactionType.PAYMENT_OUT -> -tx.paidAmount
+                    TransactionType.RETURN -> -tx.totalAmount
+                    else -> 0.0
+                }
+                if (balanceDelta != 0.0) {
+                    val partyRef = db.collection("companies").document(company.id).collection("parties").document(partyId)
+                    val partySnap = partyRef.get().await()
+                    val party = partySnap.toObject(PartyDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    if (party != null) {
+                        partyRef.update(
+                            mapOf(
+                                "balance" to (party.balance + balanceDelta),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+
+            val payload = tx.copy(
+                companyId = company.id,
+                createdByUid = uid,
+                createdByName = actorName,
+                clientOfflineId = txId,
+                memberUids = memberUids
+            )
+            txRef.set(payload.toCreateMap()).await()
+
+            appendAuditLog(
+                companyId = company.id,
+                memberUids = memberUids,
+                actorName = actorName,
+                action = "TX_${type.name}",
+                entityType = "Transaction",
+                entityId = txId,
+                summary = "${type.label} ${payload.referenceNo} (${formatMoney(payload.totalAmount, company.currencyCode)})"
+            )
+            Result.success(txId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTransactionStatus(
+        company: CompanyDoc,
+        tx: TransactionDoc,
+        newStatus: TransactionStatus,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val path = "companies/${company.id}/transactions/${tx.id}"
+        return try {
+            db.collection("companies").document(company.id)
+                .collection("transactions").document(tx.id)
+                .update(
+                    mapOf(
+                        "status" to newStatus.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            appendAuditLog(
+                companyId = company.id,
+                memberUids = company.memberUids.ifEmpty { listOf(uid) },
+                actorName = actorName,
+                action = "TX_STATUS_${newStatus.name}",
+                entityType = "Transaction",
+                entityId = tx.id,
+                summary = "Updated ${tx.referenceNo} status to ${newStatus.label}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(companyId: String, notificationId: String): Result<Unit> {
+        val path = "companies/$companyId/notifications/$notificationId"
+        return try {
+            requireUserId()
+            db.collection("companies").document(companyId)
+                .collection("notifications").document(notificationId)
+                .update(
+                    mapOf(
+                        "markedRead" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun createNotification(
+        companyId: String,
+        memberUids: List<String>,
+        title: String,
+        message: String,
+        severity: String
+    ) {
+        val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val notif = NotificationDoc(
+            companyId = companyId,
+            title = title,
+            message = message,
+            severity = severity,
+            markedRead = false,
+            memberUids = memberUids
+        )
+        try {
+            db.collection("companies").document(companyId)
+                .collection("notifications").document(notifId)
+                .set(notif.toCreateMap()).await()
+        } catch (_: Exception) {
+            // Non-blocking alert creation
+        }
+    }
+
+    private suspend fun appendAuditLog(
+        companyId: String,
+        memberUids: List<String>,
+        actorName: String,
+        action: String,
+        entityType: String,
+        entityId: String,
+        summary: String
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val logId = "aud_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val log = AuditLogDoc(
+            companyId = companyId,
+            actorUid = uid,
+            actorName = actorName,
+            action = action,
+            entityType = entityType,
+            entityId = entityId,
+            summary = summary,
+            memberUids = memberUids
+        )
+        try {
+            db.collection("companies").document(companyId)
+                .collection("auditLogs").document(logId)
+                .set(log.toCreateMap()).await()
+        } catch (_: Exception) {
+            // Audit failure should not crash foreground business mutation
+        }
+    }
+
+    private fun logAndRethrowIfNeeded(
+        error: Throwable,
+        operationType: OperationType,
+        path: String,
+        expectedUid: String
+    ) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+        throw error
+    }
+}

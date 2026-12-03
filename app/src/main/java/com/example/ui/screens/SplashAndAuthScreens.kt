@@ -1,0 +1,512 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import com.example.R
+import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.IndustryType
+import com.example.domain.model.SaasModule
+import com.example.ui.auth.attemptAutoSignIn
+import com.example.ui.auth.onGoogleSignInClicked
+import com.example.ui.components.StockoraBrandBadge
+import com.example.ui.theme.*
+import kotlinx.coroutines.delay
+
+@Composable
+fun StockoraSplashScreen(onFinished: () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        visible = true
+        delay(280)
+        onFinished()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(listOf(RoyalBlueDark, RoyalBlue, ElectricBlue))
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(180))
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(32.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_stockora_icon),
+                    contentDescription = "STOCKORA logo",
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(24.dp)),
+                    contentScale = ContentScale.Crop
+                )
+                Text(
+                    text = "STOCKORA",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "One Platform. Every Business. Complete Control.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AuthScreen(
+    selectedLanguage: AppLanguage,
+    onLanguageSelected: (AppLanguage) -> Unit,
+    onAuthSuccess: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val strings = LocalStockoraStrings.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        attemptAutoSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = onAuthSuccess,
+            onUnauthenticated = {},
+            scope = scope
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .widthIn(max = 640.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StockoraBrandBadge(compact = false)
+                var langMenuExpanded by remember { mutableStateOf(false) }
+                Box {
+                    OutlinedButton(
+                        onClick = { langMenuExpanded = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("auth_language_button")
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = strings.languageLabel, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(selectedLanguage.nativeName)
+                    }
+                    DropdownMenu(
+                        expanded = langMenuExpanded,
+                        onDismissRequest = { langMenuExpanded = false }
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            DropdownMenuItem(
+                                text = { Text("${lang.nativeName} (${lang.code.uppercase()})") },
+                                onClick = {
+                                    langMenuExpanded = false
+                                    onLanguageSelected(lang)
+                                },
+                                trailingIcon = {
+                                    if (lang == selectedLanguage) {
+                                        Icon(Icons.Default.Check, contentDescription = null)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_hero_banner),
+                        contentDescription = "STOCKORA enterprise SaaS platform illustration",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(176.dp),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = strings.tagline,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = RoyalBlue
+                        )
+                        Text(
+                            text = "Multi-company inventory, branches, warehouses, billing, offline queue sync, and role-based security in one global platform.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FeatureHighlightChip(Icons.Default.Business, "Multi-Tenant Isolation", "Independent company workspaces")
+                FeatureHighlightChip(Icons.Default.Security, "Zero-Trust RBAC", "9 granular permission scopes")
+                FeatureHighlightChip(Icons.Default.Sync, "Offline Queue Sync", "Zero lost stock transactions")
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_onboarding_saas),
+                        contentDescription = "Multi-branch SaaS architecture",
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "9 Industry Templates",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Retail, Wholesale, Distribution, Gas Delivery, Manufacturing, Construction, Automotive & Warehousing.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            errorMessage?.let { err ->
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = CrimsonSoft,
+                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonDanger,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    isLoading = true
+                    errorMessage = null
+                    onGoogleSignInClicked(
+                        context = context,
+                        credentialManager = credentialManager,
+                        onAuthSuccess = {
+                            isLoading = false
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            isLoading = false
+                            errorMessage = msg
+                        },
+                        scope = scope,
+                        onAuthCancelled = {
+                            isLoading = false
+                        }
+                    )
+                },
+                enabled = !isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("google_sign_in_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RoyalBlue,
+                    contentColor = Color.White
+                ),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(strings.signingIn)
+                } else {
+                    Text(
+                        text = strings.signInWithGoogle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureHighlightChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        modifier = Modifier.width(196.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(icon, contentDescription = title, tint = ElectricBlue, modifier = Modifier.size(20.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun CreateWorkspaceDialog(
+    isDismissible: Boolean,
+    defaultLanguageCode: String,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (
+        name: String,
+        industry: IndustryType,
+        currency: String,
+        taxRate: Double,
+        languageCode: String,
+        tagline: String?,
+        vatNumber: String?,
+        primaryColorHex: String,
+        enabledModules: List<String>
+    ) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var tagline by remember { mutableStateOf("") }
+    var vatNumber by remember { mutableStateOf("") }
+    var selectedIndustry by remember { mutableStateOf(IndustryType.GENERAL_TRADING) }
+    var selectedCurrency by remember { mutableStateOf("USD") }
+    var taxRateText by remember { mutableStateOf("5.0") }
+    var selectedColor by remember { mutableStateOf("#2563EB") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val currencies = listOf("USD", "AED", "SAR", "INR", "EUR", "GBP", "AFN")
+    val colorChoices = listOf("#2563EB", "#0F2D6B", "#FF6B2C", "#059669", "#7C3AED")
+
+    AlertDialog(
+        onDismissRequest = { if (isDismissible && !isBusy) onDismiss() },
+        title = {
+            Text(
+                text = "Create Company Workspace",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; validationError = null },
+                    label = { Text("Company Name *") },
+                    placeholder = { Text("e.g. Apex Global Distribution") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("workspace_name_input")
+                )
+                OutlinedTextField(
+                    value = tagline,
+                    onValueChange = { tagline = it },
+                    label = { Text("Tagline (Optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Industry Template", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IndustryType.entries.forEach { ind ->
+                        FilterChip(
+                            selected = selectedIndustry == ind,
+                            onClick = { selectedIndustry = ind },
+                            label = { Text(ind.label) }
+                        )
+                    }
+                }
+
+                Text("Currency", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    currencies.forEach { cur ->
+                        FilterChip(
+                            selected = selectedCurrency == cur,
+                            onClick = { selectedCurrency = cur },
+                            label = { Text(cur) }
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = taxRateText,
+                        onValueChange = { taxRateText = it },
+                        label = { Text("VAT / Tax %") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = vatNumber,
+                        onValueChange = { vatNumber = it },
+                        label = { Text("Tax / VAT ID") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text("Workspace Accent", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    colorChoices.forEach { hex ->
+                        val color = parseBrandAccentOrDefault(hex)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .clickable { selectedColor = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selectedColor == hex) {
+                                Icon(Icons.Default.Check, contentDescription = hex, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                validationError?.let {
+                    Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isBusy,
+                modifier = Modifier.testTag("create_workspace_submit_button"),
+                onClick = {
+                    val clean = name.trim()
+                    if (clean.length < 2) {
+                        validationError = "Enter a company name (at least 2 characters)."
+                        return@Button
+                    }
+                    val tax = taxRateText.toDoubleOrNull()?.coerceIn(0.0, 100.0) ?: 5.0
+                    onCreate(
+                        clean,
+                        selectedIndustry,
+                        selectedCurrency,
+                        tax,
+                        defaultLanguageCode,
+                        tagline.trim().ifBlank { null },
+                        vatNumber.trim().ifBlank { null },
+                        selectedColor,
+                        SaasModule.defaultFor(selectedIndustry)
+                    )
+                }
+            ) {
+                if (isBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("Launch Workspace")
+            }
+        },
+        dismissButton = if (isDismissible) {
+            { TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Cancel") } }
+        } else null
+    )
+}

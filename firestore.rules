@@ -1,0 +1,434 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'ragavanvnp@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isSuperAdminList() {
+      return isSignedIn() &&
+        request.auth.token.email == 'ragavanvnp@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isCompanyOwner(companyId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.ownerId == request.auth.uid;
+    }
+
+    function hasMemberDoc(companyId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid));
+    }
+
+    function memberDoc(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data;
+    }
+
+    function isCompanyMember(companyId) {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        isCompanyOwner(companyId) ||
+        (exists(/databases/$(database)/documents/companies/$(companyId)) &&
+          request.auth.uid in get(/databases/$(database)/documents/companies/$(companyId)).data.memberUids)
+      );
+    }
+
+    function hasCompanyPermission(companyId, perm) {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        isCompanyOwner(companyId) ||
+        (hasMemberDoc(companyId) &&
+          memberDoc(companyId).active == true &&
+          (memberDoc(companyId).role in ['COMPANY_OWNER', 'COMPANY_ADMIN'] ||
+           perm in memberDoc(companyId).permissions))
+      );
+    }
+
+    // --- VALIDATION HELPERS ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('activeCompanyId' in data) || (data.activeCompanyId is string && data.activeCompanyId.size() <= 128)) &&
+        data.languageCode in ['en', 'ar', 'ta', 'ml', 'hi', 'ps'] &&
+        data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
+        (!('dashboardWidgets' in data) || isBoundedStringList(data.dashboardWidgets, 20)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompany(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.industryType in ['RETAIL', 'WHOLESALE', 'DISTRIBUTION', 'GAS_DELIVERY', 'MANUFACTURING', 'CONSTRUCTION', 'AUTOMOTIVE', 'GENERAL_TRADING', 'WAREHOUSING'] &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 && data.memberUids[0] is string &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'TRIAL'] &&
+        data.subscriptionPlan in ['STARTER', 'GROWTH', 'ENTERPRISE'] &&
+        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+        (!('vatNumber' in data) || (data.vatNumber is string && data.vatNumber.size() <= 40)) &&
+        (!('dateFormat' in data) || (data.dateFormat is string && data.dateFormat.size() <= 24)) &&
+        data.languageCode in ['en', 'ar', 'ta', 'ml', 'hi', 'ps'] &&
+        (!('primaryColorHex' in data) || (data.primaryColorHex is string && data.primaryColorHex.size() <= 16)) &&
+        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
+        isBoundedStringList(data.enabledModules, 30) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCompanyMember(data, companyId) {
+      return data.companyId == companyId &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['COMPANY_OWNER', 'COMPANY_ADMIN', 'MANAGER', 'SUPERVISOR', 'STAFF', 'CUSTOM'] &&
+        isBoundedStringList(data.permissions, 20) &&
+        (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
+        data.active is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCategory(data, companyId) {
+      return data.companyId == companyId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('parentCategoryId' in data) || (data.parentCategoryId is string && data.parentCategoryId.size() <= 128)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+        (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16)) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidProduct(data, companyId) {
+      return data.companyId == companyId &&
+        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+        (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
+        (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80)) &&
+        data.unitOfMeasure is string && data.unitOfMeasure.size() >= 1 && data.unitOfMeasure.size() <= 24 &&
+        data.costPrice is number && data.costPrice >= 0 &&
+        data.sellingPrice is number && data.sellingPrice >= 0 &&
+        data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+        data.stockQuantity is int && data.stockQuantity >= 0 &&
+        data.reorderLevel is int && data.reorderLevel >= 0 &&
+        (!('warehouseId' in data) || (data.warehouseId is string && data.warehouseId.size() <= 128)) &&
+        data.trackBatch is bool &&
+        data.trackSerial is bool &&
+        (!('cylinderCapacity' in data) || (data.cylinderCapacity is string && data.cylinderCapacity.size() <= 32)) &&
+        (!('batchNumber' in data) || (data.batchNumber is string && data.batchNumber.size() <= 64)) &&
+        (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 64)) &&
+        data.active is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLocation(data, companyId) {
+      return data.companyId == companyId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.locationType in ['BRANCH', 'WAREHOUSE'] &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 80)) &&
+        data.active is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidParty(data, companyId) {
+      return data.companyId == companyId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.partyType in ['CUSTOMER', 'SUPPLIER'] &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 40)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        data.balance is number &&
+        data.creditLimit is number && data.creditLimit >= 0 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, companyId) {
+      return data.companyId == companyId &&
+        data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
+        data.txType in ['SALE', 'PURCHASE', 'TRANSFER', 'RETURN', 'EXCHANGE', 'EXPENSE', 'PAYMENT_IN', 'PAYMENT_OUT', 'ADJUSTMENT'] &&
+        data.status in ['DRAFT', 'PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
+        (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 120)) &&
+        data.quantity is int && data.quantity >= 0 &&
+        data.unitPrice is number && data.unitPrice >= 0 &&
+        data.taxAmount is number && data.taxAmount >= 0 &&
+        data.discountAmount is number && data.discountAmount >= 0 &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        data.paidAmount is number && data.paidAmount >= 0 &&
+        (!('partyId' in data) || (data.partyId is string && data.partyId.size() <= 128)) &&
+        (!('partyName' in data) || (data.partyName is string && data.partyName.size() <= 100)) &&
+        (!('sourceLocationId' in data) || (data.sourceLocationId is string && data.sourceLocationId.size() <= 128)) &&
+        (!('targetLocationId' in data) || (data.targetLocationId is string && data.targetLocationId.size() <= 128)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+        (!('clientOfflineId' in data) || (data.clientOfflineId is string && data.clientOfflineId.size() <= 128)) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data, companyId) {
+      return data.companyId == companyId &&
+        data.actorUid == request.auth.uid &&
+        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80)) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
+        data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 64 &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNotification(data, companyId) {
+      return data.companyId == companyId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+        data.markedRead is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /userProfiles/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'languageCode', 'themeMode', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+      allow update: if isSignedIn() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUserProfile(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /companies/{companyId} {
+      allow get: if isSignedIn() && isValidId(companyId) &&
+        (request.auth.uid in existing().memberUids || isSuperAdmin());
+      allow list: if isSignedIn() &&
+        (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+      allow create: if isSignedIn() && isValidId(companyId) &&
+        incoming().ownerId == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().keys().hasAll(['name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan', 'currencyCode', 'taxRatePercent', 'languageCode', 'enabledModules', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan', 'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode', 'primaryColorHex', 'tagline', 'enabledModules', 'createdAt', 'updatedAt']) &&
+        isValidCompany(incoming());
+      allow update: if isSignedIn() && isValidId(companyId) &&
+        isValidCompany(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isSuperAdmin() ||
+          (
+            (existing().ownerId == request.auth.uid || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'industryType', 'memberUids', 'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode', 'primaryColorHex', 'tagline', 'enabledModules', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(companyId) &&
+        (existing().ownerId == request.auth.uid || isSuperAdmin());
+
+      match /members/{memberId} {
+        allow get: if isValidId(memberId) && (isCompanyMember(companyId) || request.auth.uid == memberId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(memberId) &&
+          isValidCompanyMember(incoming(), companyId) &&
+          incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'userId', 'email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+          (
+            isSuperAdmin() ||
+            isCompanyOwner(companyId) ||
+            hasCompanyPermission(companyId, 'MANAGE_USERS')
+          );
+        allow update: if isSignedIn() && isValidId(memberId) &&
+          isValidCompanyMember(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(memberId) &&
+          (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(categoryId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(categoryId) &&
+          isValidCategory(incoming(), companyId) &&
+          hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
+          incoming().keys().hasAll(['companyId', 'name', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'name', 'parentCategoryId', 'description', 'colorHex', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(categoryId) &&
+          isValidCategory(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentCategoryId', 'description', 'colorHex', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(categoryId) && hasCompanyPermission(companyId, 'DELETE');
+      }
+
+      match /products/{productId} {
+        allow get: if isValidId(productId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(productId) &&
+          isValidProduct(incoming(), companyId) &&
+          (hasCompanyPermission(companyId, 'CREATE') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
+          incoming().keys().hasAll(['companyId', 'sku', 'name', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'trackBatch', 'trackSerial', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'active', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(productId) &&
+          isValidProduct(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (hasCompanyPermission(companyId, 'EDIT') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'active', 'memberUids', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(productId) && hasCompanyPermission(companyId, 'DELETE');
+      }
+
+      match /locations/{locationId} {
+        allow get: if isValidId(locationId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(locationId) &&
+          isValidLocation(incoming(), companyId) &&
+          (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+          incoming().keys().hasAll(['companyId', 'code', 'name', 'locationType', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'code', 'name', 'locationType', 'address', 'phone', 'managerName', 'active', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(locationId) &&
+          isValidLocation(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'locationType', 'address', 'phone', 'managerName', 'active', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(locationId) && hasCompanyPermission(companyId, 'DELETE');
+      }
+
+      match /parties/{partyId} {
+        allow get: if isValidId(partyId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(partyId) &&
+          isValidParty(incoming(), companyId) &&
+          hasCompanyPermission(companyId, 'CREATE') &&
+          incoming().keys().hasAll(['companyId', 'name', 'partyType', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'name', 'partyType', 'email', 'phone', 'taxId', 'address', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(partyId) &&
+          isValidParty(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          hasCompanyPermission(companyId, 'EDIT') &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'email', 'phone', 'taxId', 'address', 'balance', 'creditLimit', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(partyId) && hasCompanyPermission(companyId, 'DELETE');
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isValidId(transactionId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(transactionId) &&
+          isValidTransaction(incoming(), companyId) &&
+          incoming().createdByUid == request.auth.uid &&
+          hasCompanyPermission(companyId, 'CREATE') &&
+          incoming().keys().hasAll(['companyId', 'referenceNo', 'txType', 'status', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'referenceNo', 'txType', 'status', 'productId', 'productName', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'partyId', 'partyName', 'sourceLocationId', 'targetLocationId', 'notes', 'createdByUid', 'createdByName', 'clientOfflineId', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(transactionId) &&
+          isValidTransaction(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdByUid == existing().createdByUid &&
+          incoming().createdAt == existing().createdAt &&
+          existing().status != 'CANCELLED' &&
+          (
+            (existing().status == 'PENDING_APPROVAL' && incoming().status == 'COMPLETED' && hasCompanyPermission(companyId, 'APPROVE') &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'notes', 'updatedAt'])) ||
+            (hasCompanyPermission(companyId, 'EDIT') && existing().status != 'COMPLETED' &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'notes', 'updatedAt'])) ||
+            (hasCompanyPermission(companyId, 'APPROVE') &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'notes', 'updatedAt']))
+          );
+        allow delete: if isSignedIn() && isValidId(transactionId) && hasCompanyPermission(companyId, 'DELETE');
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidId(logId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(logId) &&
+          isCompanyMember(companyId) &&
+          isValidAuditLog(incoming(), companyId) &&
+          incoming().keys().hasAll(['companyId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
+          incoming().keys().hasOnly(['companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']);
+        allow update, delete: if false;
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(notificationId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(notificationId) &&
+          isCompanyMember(companyId) &&
+          isValidNotification(incoming(), companyId) &&
+          incoming().keys().hasAll(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(notificationId) &&
+          isCompanyMember(companyId) &&
+          isValidNotification(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['markedRead', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(notificationId) && isCompanyMember(companyId);
+      }
+    }
+  }
+}

@@ -1,0 +1,545 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.model.*
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.*
+import com.example.ui.viewmodel.WorkspaceSnapshot
+
+@Composable
+fun WorkspaceSettingsScreen(
+    snapshot: WorkspaceSnapshot,
+    isSuperAdmin: Boolean,
+    selectedLanguage: AppLanguage,
+    selectedTheme: ThemeMode,
+    onLanguageChange: (AppLanguage) -> Unit,
+    onThemeChange: (ThemeMode) -> Unit,
+    onSaveCompanyCustomization: (CompanyDoc) -> Unit,
+    onSaveMember: (CompanyMemberDoc) -> Unit,
+    onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
+    onOpenCreateWorkspace: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val strings = LocalStockoraStrings.current
+    val company = snapshot.activeCompany ?: return
+
+    val canManageSettings = snapshot.hasPermission(Permission.MANAGE_SETTINGS)
+    val canManageUsers = snapshot.hasPermission(Permission.MANAGE_USERS)
+
+    var showCustomizeCenter by remember { mutableStateOf(false) }
+    var editingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var showAuditModal by remember { mutableStateOf(false) }
+    var showSuperAdminModal by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            SectionHeader(
+                title = strings.navWorkspace,
+                subtitle = "${company.name} • ${SubscriptionPlan.fromRaw(company.subscriptionPlan).label} Plan"
+            )
+        }
+
+        // Personal Multilingual & Theme Preferences
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Global Language & Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = selectedLanguage == lang,
+                                onClick = { onLanguageChange(lang) },
+                                label = { Text("${lang.nativeName}${if (lang.isRtl) " (RTL)" else ""}") },
+                                modifier = Modifier.testTag("lang_chip_${lang.code}")
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = selectedTheme == mode,
+                                onClick = { onThemeChange(mode) },
+                                label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Company Customization Center
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SectionHeader(
+                        title = strings.companyCustomization,
+                        subtitle = "Branding, currency (${company.currencyCode}), VAT (${company.taxRatePercent}%), and ${company.enabledModules.size} active modules"
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (canManageSettings) {
+                            Button(
+                                onClick = { showCustomizeCenter = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("open_company_customization_button")
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Configure")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenCreateWorkspace,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.createWorkspace)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Users & Role Management
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SectionHeader(
+                        title = strings.rolesAndSecurity,
+                        subtitle = "${snapshot.members.size} team member(s)",
+                        actionLabel = if (canManageUsers) "+ Add User" else null,
+                        onAction = if (canManageUsers) {
+                            { editingMember = CompanyMemberDoc(companyId = company.id, role = CompanyRole.STAFF.name, permissions = Permission.defaultsFor(CompanyRole.STAFF)) }
+                        } else null
+                    )
+                    snapshot.members.forEach { member ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = canManageUsers) { editingMember = member }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${CompanyRole.fromRaw(member.role).label} • ${member.permissions.size} permissions",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            StatusPill(
+                                text = if (member.active) "ACTIVE" else "DISABLED",
+                                containerColor = if (member.active) EmeraldSoft else CrimsonSoft,
+                                contentColor = if (member.active) Color(0xFF065F46) else CrimsonDanger
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Audit Trail & Super Admin Portal
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showAuditModal = true },
+                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${strings.auditHistory} (${snapshot.auditLogs.size})")
+                }
+                if (isSuperAdmin) {
+                    Button(
+                        onClick = { showSuperAdminModal = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = PremiumOrange),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("super_admin_portal_button")
+                    ) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Super Admin")
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("sign_out_button"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
+                border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.5f))
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(strings.signOut)
+            }
+        }
+    }
+
+    if (showCustomizeCenter) {
+        CompanyCustomizationDialog(
+            company = company,
+            onDismiss = { showCustomizeCenter = false },
+            onSave = { updated ->
+                showCustomizeCenter = false
+                onSaveCompanyCustomization(updated)
+            }
+        )
+    }
+
+    editingMember?.let { initial ->
+        MemberRoleEditorDialog(
+            initial = initial,
+            onDismiss = { editingMember = null },
+            onSave = { m ->
+                editingMember = null
+                onSaveMember(m)
+            }
+        )
+    }
+
+    if (showAuditModal) {
+        AlertDialog(
+            onDismissRequest = { showAuditModal = false },
+            title = { Text(strings.auditHistory, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    snapshot.auditLogs.forEach { log ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text("${log.action} • ${log.actorName ?: log.actorUid}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                Text(log.summary, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAuditModal = false }) { Text("Close") } }
+        )
+    }
+
+    if (showSuperAdminModal) {
+        AlertDialog(
+            onDismissRequest = { showSuperAdminModal = false },
+            title = { Text(strings.superAdminPortal, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Platform Tenants (${snapshot.superAdminCompanies.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    snapshot.superAdminCompanies.forEach { tenant ->
+                        val st = TenantStatus.fromRaw(tenant.status)
+                        val pl = SubscriptionPlan.fromRaw(tenant.subscriptionPlan)
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(tenant.name, fontWeight = FontWeight.Bold)
+                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members • ${pl.label}")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TenantStatus.entries.forEach { targetStatus ->
+                                        FilterChip(
+                                            selected = st == targetStatus,
+                                            onClick = { onUpdateTenantAdmin(tenant.id, targetStatus, pl) },
+                                            label = { Text(targetStatus.label) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSuperAdminModal = false }) { Text("Done") } }
+        )
+    }
+}
+
+@Composable
+private fun CompanyCustomizationDialog(
+    company: CompanyDoc,
+    onDismiss: () -> Unit,
+    onSave: (CompanyDoc) -> Unit
+) {
+    var name by remember { mutableStateOf(company.name) }
+    var tagline by remember { mutableStateOf(company.tagline.orEmpty()) }
+    var currency by remember { mutableStateOf(company.currencyCode) }
+    var taxText by remember { mutableStateOf(company.taxRatePercent.toString()) }
+    var vatNumber by remember { mutableStateOf(company.vatNumber.orEmpty()) }
+    var dateFormat by remember { mutableStateOf(company.dateFormat ?: "yyyy-MM-dd") }
+    var industry by remember { mutableStateOf(IndustryType.fromRaw(company.industryType)) }
+    var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#2563EB") }
+    val enabledModules = remember { mutableStateListOf<String>().apply { addAll(company.enabledModules) } }
+
+    val colorChoices = listOf("#2563EB", "#0F2D6B", "#FF6B2C", "#059669", "#7C3AED")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Company Customization Center", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Company Name *") }, singleLine = true)
+                OutlinedTextField(value = tagline, onValueChange = { tagline = it }, label = { Text("Business Tagline") }, singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Currency") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = taxText, onValueChange = { taxText = it }, label = { Text("VAT %") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = vatNumber, onValueChange = { vatNumber = it }, label = { Text("VAT ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = dateFormat, onValueChange = { dateFormat = it }, label = { Text("Date Format") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+
+                Text("Industry Template", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    IndustryType.entries.forEach { ind ->
+                        FilterChip(selected = industry == ind, onClick = { industry = ind }, label = { Text(ind.label) })
+                    }
+                }
+
+                Text("Workspace Brand Color", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    colorChoices.forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(parseBrandAccentOrDefault(hex))
+                                .clickable { accentHex = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (accentHex == hex) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                Text("Enabled SaaS Modules (${enabledModules.size})", style = MaterialTheme.typography.labelLarge)
+                SaasModule.entries.forEach { mod ->
+                    val checked = mod.name in enabledModules
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { on ->
+                                if (on && !checked) enabledModules.add(mod.name)
+                                else if (!on) enabledModules.remove(mod.name)
+                            }
+                        )
+                        Text(mod.title, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = name.trim().length >= 2,
+                onClick = {
+                    onSave(
+                        company.copy(
+                            name = name.trim(),
+                            tagline = tagline.trim().ifBlank { null },
+                            currencyCode = currency.trim().take(6).ifBlank { "USD" },
+                            taxRatePercent = (taxText.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 100.0),
+                            vatNumber = vatNumber.trim().ifBlank { null },
+                            dateFormat = dateFormat.trim().ifBlank { "yyyy-MM-dd" },
+                            industryType = industry.name,
+                            primaryColorHex = accentHex,
+                            enabledModules = enabledModules.toList()
+                        )
+                    )
+                }
+            ) { Text("Save Settings") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun MemberRoleEditorDialog(
+    initial: CompanyMemberDoc,
+    onDismiss: () -> Unit,
+    onSave: (CompanyMemberDoc) -> Unit
+) {
+    var userId by remember { mutableStateOf(initial.userId) }
+    var displayName by remember { mutableStateOf(initial.displayName) }
+    var email by remember { mutableStateOf(initial.email.orEmpty()) }
+    var role by remember { mutableStateOf(CompanyRole.fromRaw(initial.role)) }
+    var active by remember { mutableStateOf(initial.active) }
+    val perms = remember { mutableStateListOf<String>().apply { addAll(initial.permissions) } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("User & Role Security", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = userId,
+                    onValueChange = { userId = it },
+                    enabled = initial.userId.isBlank(),
+                    label = { Text("Firebase User UID *") },
+                    singleLine = true
+                )
+                OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name *") }, singleLine = true)
+                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
+
+                Text("Role Template", style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompanyRole.entries.forEach { r ->
+                        FilterChip(
+                            selected = role == r,
+                            onClick = {
+                                role = r
+                                perms.clear()
+                                perms.addAll(Permission.defaultsFor(r))
+                            },
+                            label = { Text(r.label) }
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = active, onCheckedChange = { active = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Account Active")
+                }
+
+                Text("Granular Permissions", style = MaterialTheme.typography.labelLarge)
+                Permission.entries.forEach { p ->
+                    val checked = p.name in perms
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { on ->
+                                if (on && !checked) perms.add(p.name)
+                                else if (!on) perms.remove(p.name)
+                            }
+                        )
+                        Text(p.label, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = userId.trim().isNotBlank() && displayName.trim().isNotBlank(),
+                onClick = {
+                    onSave(
+                        initial.copy(
+                            userId = userId.trim(),
+                            displayName = displayName.trim(),
+                            email = email.trim().ifBlank { null },
+                            role = role.name,
+                            active = active,
+                            permissions = perms.toList()
+                        )
+                    )
+                }
+            ) { Text("Save Member") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

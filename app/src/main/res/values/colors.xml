@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="royal_blue">#FF0F2D6B</color>
+    <color name="electric_blue">#FF2563EB</color>
+    <color name="platinum_white">#FFF8FAFC</color>
+    <color name="graphite_grey">#FF1E293B</color>
+    <color name="accent_orange">#FFFF6B2C</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

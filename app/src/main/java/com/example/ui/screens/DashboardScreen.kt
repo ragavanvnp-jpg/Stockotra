@@ -1,0 +1,681 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.model.*
+import com.example.ui.components.*
+import com.example.ui.theme.*
+import com.example.ui.viewmodel.WorkspaceSnapshot
+
+@Composable
+fun DashboardScreen(
+    snapshot: WorkspaceSnapshot,
+    isNetworkOnline: Boolean,
+    onSwitchCompany: (String) -> Unit,
+    onOpenCreateCompany: () -> Unit,
+    onNavigateToInventory: () -> Unit,
+    onNavigateToOperations: (TransactionType?) -> Unit,
+    onNavigateToReports: () -> Unit,
+    onSyncNow: () -> Unit,
+    onDismissQueueItem: (String) -> Unit,
+    onMarkNotificationRead: (String) -> Unit,
+    onSaveDashboardWidgets: (List<String>) -> Unit
+) {
+    val strings = LocalStockoraStrings.current
+    val company = snapshot.activeCompany ?: return
+    val currency = company.currencyCode
+
+    var showCompanyPicker by remember { mutableStateOf(false) }
+    var showCustomizeDialog by remember { mutableStateOf(false) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    var showQueueDialog by remember { mutableStateOf(false) }
+
+    val totalRevenue = remember(snapshot.transactions) {
+        snapshot.transactions
+            .filter { it.txType == TransactionType.SALE.name && it.status != TransactionStatus.CANCELLED.name }
+            .sumOf { it.totalAmount }
+    }
+    val totalPurchases = remember(snapshot.transactions) {
+        snapshot.transactions
+            .filter { it.txType == TransactionType.PURCHASE.name && it.status != TransactionStatus.CANCELLED.name }
+            .sumOf { it.totalAmount }
+    }
+    val totalExpenses = remember(snapshot.transactions) {
+        snapshot.transactions
+            .filter { it.txType == TransactionType.EXPENSE.name && it.status != TransactionStatus.CANCELLED.name }
+            .sumOf { it.totalAmount }
+    }
+    val stockValuation = remember(snapshot.products) {
+        snapshot.products.sumOf { it.stockQuantity * it.costPrice }
+    }
+    val lowStockProducts = remember(snapshot.products) {
+        snapshot.products.filter { it.active && it.stockQuantity <= it.reorderLevel }
+    }
+
+    val activeWidgets = remember(snapshot.userProfile?.dashboardWidgets) {
+        val saved = snapshot.userProfile?.dashboardWidgets
+        if (saved.isNullOrEmpty()) DashboardWidgetType.defaultOrder() else saved
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Multi-tenant Workspace Header
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { showCompanyPicker = true }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("company_switcher_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.Apartment, contentDescription = strings.switchWorkspace, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(
+                                        text = company.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${IndustryType.fromRaw(company.industryType).label} • ${snapshot.activeRole.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                            }
+                            DropdownMenu(
+                                expanded = showCompanyPicker,
+                                onDismissRequest = { showCompanyPicker = false }
+                            ) {
+                                snapshot.companies.forEach { c ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(c.name, fontWeight = FontWeight.SemiBold)
+                                                Text("${c.currencyCode} • ${IndustryType.fromRaw(c.industryType).label}", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        },
+                                        onClick = {
+                                            showCompanyPicker = false
+                                            onSwitchCompany(c.id)
+                                        },
+                                        trailingIcon = {
+                                            if (c.id == company.id) Icon(Icons.Default.Check, contentDescription = null)
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(strings.createWorkspace, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
+                                    leadingIcon = { Icon(Icons.Default.AddBusiness, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = {
+                                        showCompanyPicker = false
+                                        onOpenCreateCompany()
+                                    }
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { showNotificationsDialog = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("notifications_button")
+                            ) {
+                                BadgedBox(
+                                    badge = {
+                                        if (snapshot.unreadNotificationsCount > 0) {
+                                            Badge { Text("${snapshot.unreadNotificationsCount}") }
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Notifications, contentDescription = strings.notifications)
+                                }
+                            }
+                            IconButton(
+                                onClick = { showCustomizeDialog = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("customize_dashboard_button")
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = strings.customizeDashboard)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(
+                            text = if (isNetworkOnline && snapshot.pendingOfflineCount == 0) {
+                                strings.onlineSynced
+                            } else {
+                                "${strings.offlineQueued}: ${snapshot.pendingOfflineCount}"
+                            },
+                            containerColor = if (snapshot.pendingOfflineCount > 0) AmberSoft else EmeraldSoft,
+                            contentColor = if (snapshot.pendingOfflineCount > 0) Color(0xFF92400E) else Color(0xFF065F46),
+                            modifier = Modifier.clickable { showQueueDialog = true }
+                        )
+                        StatusPill(
+                            text = TenantStatus.fromRaw(company.status).label,
+                            containerColor = ElectricBlueSoft,
+                            contentColor = RoyalBlue
+                        )
+                        if (snapshot.pendingOfflineCount > 0) {
+                            TextButton(
+                                onClick = onSyncNow,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.syncNow)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Render Customizable Dashboard Widgets in Personal Order
+        items(activeWidgets, key = { it }) { widgetKey ->
+            when (DashboardWidgetType.entries.firstOrNull { it.name == widgetKey }) {
+                DashboardWidgetType.KPI_OVERVIEW -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiMetricCard(
+                                title = strings.totalRevenue,
+                                value = formatMoney(totalRevenue, currency),
+                                subtitle = "${snapshot.transactions.count { it.txType == TransactionType.SALE.name }} sales",
+                                icon = Icons.Default.TrendingUp,
+                                accentColor = EmeraldSuccess,
+                                modifier = Modifier.weight(1f),
+                                testTag = "kpi_revenue_card"
+                            )
+                            KpiMetricCard(
+                                title = strings.stockValue,
+                                value = formatMoney(stockValuation, currency),
+                                subtitle = "${snapshot.products.size} ${strings.activeSkus}",
+                                icon = Icons.Default.Inventory2,
+                                accentColor = ElectricBlue,
+                                modifier = Modifier.weight(1f),
+                                testTag = "kpi_stock_card"
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiMetricCard(
+                                title = strings.totalExpenses,
+                                value = formatMoney(totalExpenses, currency),
+                                subtitle = "${snapshot.locations.size} ${strings.branchesWarehouses}",
+                                icon = Icons.Default.AccountBalanceWallet,
+                                accentColor = PremiumOrange,
+                                modifier = Modifier.weight(1f)
+                            )
+                            KpiMetricCard(
+                                title = strings.lowStock,
+                                value = "${lowStockProducts.size}",
+                                subtitle = "${snapshot.parties.size} contacts",
+                                icon = Icons.Default.WarningAmber,
+                                accentColor = if (lowStockProducts.isNotEmpty()) CrimsonDanger else EmeraldSuccess,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                DashboardWidgetType.QUICK_ACTIONS -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(title = "Quick Actions")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.SALES)) {
+                                QuickActionChip(strings.newSale, Icons.Default.PointOfSale) {
+                                    onNavigateToOperations(TransactionType.SALE)
+                                }
+                            }
+                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.PURCHASES)) {
+                                QuickActionChip(strings.newPurchase, Icons.Default.ShoppingCart) {
+                                    onNavigateToOperations(TransactionType.PURCHASE)
+                                }
+                            }
+                            if (snapshot.hasPermission(Permission.MANAGE_INVENTORY)) {
+                                QuickActionChip(strings.addProduct, Icons.Default.AddBox) {
+                                    onNavigateToInventory()
+                                }
+                            }
+                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.TRANSFERS)) {
+                                QuickActionChip(strings.stockTransfer, Icons.Default.SwapHoriz) {
+                                    onNavigateToOperations(TransactionType.TRANSFER)
+                                }
+                            }
+                            if (snapshot.hasPermission(Permission.EXPORT)) {
+                                QuickActionChip(strings.navReports, Icons.Default.Assessment) {
+                                    onNavigateToReports()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DashboardWidgetType.REVENUE_CHART -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SectionHeader(
+                                title = "Financial Pulse",
+                                subtitle = "Sales, Purchases & Expenses ($currency)",
+                                actionLabel = strings.navReports,
+                                onAction = onNavigateToReports
+                            )
+                            RevenueExpenseBarChart(
+                                salesTotal = totalRevenue,
+                                purchaseTotal = totalPurchases,
+                                expenseTotal = totalExpenses
+                            )
+                        }
+                    }
+                }
+
+                DashboardWidgetType.LOW_STOCK_ALERTS -> {
+                    if (lowStockProducts.isNotEmpty()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SectionHeader(
+                                    title = "${strings.lowStock} (${lowStockProducts.size})",
+                                    actionLabel = strings.navInventory,
+                                    onAction = onNavigateToInventory
+                                )
+                                lowStockProducts.take(4).forEach { prod ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(prod.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Text("SKU: ${prod.sku}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        StatusPill(
+                                            text = "${prod.stockQuantity} / ${prod.reorderLevel} ${prod.unitOfMeasure}",
+                                            containerColor = CrimsonSoft,
+                                            contentColor = CrimsonDanger
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DashboardWidgetType.RECENT_TRANSACTIONS -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionHeader(
+                                title = "Recent Ledger",
+                                actionLabel = strings.navOperations,
+                                onAction = { onNavigateToOperations(null) }
+                            )
+                            if (snapshot.transactions.isEmpty()) {
+                                Text(
+                                    text = "No transactions recorded yet in ${company.name}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                snapshot.transactions.take(5).forEach { tx ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.ReceiptLong,
+                                                contentDescription = null,
+                                                tint = ElectricBlue,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(tx.referenceNo, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    "${TransactionType.fromRaw(tx.txType).label}${tx.productName?.let { " • $it" } ?: ""}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                formatMoney(tx.totalAmount, currency),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                TransactionStatus.fromRaw(tx.status).label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                DashboardWidgetType.SYNC_HEALTH -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.clickable { showQueueDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = EmeraldSuccess)
+                                Column {
+                                    Text("Offline Queue & Sync Engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${snapshot.offlineQueue.size} local queue record(s) • Tap to inspect",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null)
+                        }
+                    }
+                }
+
+                null -> Unit
+            }
+        }
+    }
+
+    if (showCustomizeDialog) {
+        DashboardCustomizeDialog(
+            currentWidgets = activeWidgets,
+            onDismiss = { showCustomizeDialog = false },
+            onSave = { updated ->
+                showCustomizeDialog = false
+                onSaveDashboardWidgets(updated)
+            }
+        )
+    }
+
+    if (showNotificationsDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotificationsDialog = false },
+            title = { Text(strings.notifications, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (snapshot.notifications.isEmpty()) {
+                        Text("All caught up! No workspace alerts.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        snapshot.notifications.forEach { n ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = if (n.markedRead) MaterialTheme.colorScheme.surfaceVariant else ElectricBlueSoft,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onMarkNotificationRead(n.id) }
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(n.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(n.message, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotificationsDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showQueueDialog) {
+        AlertDialog(
+            onDismissRequest = { showQueueDialog = false },
+            title = { Text("Offline Transaction Queue", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (snapshot.offlineQueue.isEmpty()) {
+                        Text("No queued offline operations. All records are synchronized.")
+                    } else {
+                        snapshot.offlineQueue.forEach { q ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("${q.txType} • ${q.referenceNo}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                        Text("State: ${q.syncState} (attempts: ${q.attempts})", style = MaterialTheme.typography.bodySmall)
+                                        q.lastError?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                    IconButton(onClick = { onDismissQueueItem(q.clientOfflineId) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Dismiss queue item")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (snapshot.pendingOfflineCount > 0) {
+                    Button(onClick = {
+                        showQueueDialog = false
+                        onSyncNow()
+                    }) { Text(strings.syncNow) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQueueDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    ElevatedButton(
+        onClick = onClick,
+        modifier = Modifier.minimumInteractiveComponentSize(),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label)
+    }
+}
+
+@Composable
+private fun DashboardCustomizeDialog(
+    currentWidgets: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit
+) {
+    val selected = remember { mutableStateListOf<String>().apply { addAll(currentWidgets) } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Your Dashboard", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Show, hide, or reorder widgets for your personal role view.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DashboardWidgetType.entries.forEach { w ->
+                    val enabled = w.name in selected
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = enabled,
+                                onCheckedChange = { checked ->
+                                    if (checked && !enabled) selected.add(w.name)
+                                    else if (!checked && selected.size > 1) selected.remove(w.name)
+                                }
+                            )
+                            Text(w.defaultTitle, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (enabled) {
+                            val idx = selected.indexOf(w.name)
+                            Row {
+                                IconButton(
+                                    enabled = idx > 0,
+                                    onClick = {
+                                        val item = selected.removeAt(idx)
+                                        selected.add(idx - 1, item)
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Move up")
+                                }
+                                IconButton(
+                                    enabled = idx < selected.lastIndex,
+                                    onClick = {
+                                        val item = selected.removeAt(idx)
+                                        selected.add(idx + 1, item)
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selected.toList()) }) { Text("Save Layout") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

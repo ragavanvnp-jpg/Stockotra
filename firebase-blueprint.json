@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and personal workspace preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "activeCompanyId": { "type": "string" },
+        "languageCode": { "type": "string" },
+        "themeMode": { "type": "string" },
+        "dashboardWidgets": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "languageCode", "themeMode", "createdAt", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Isolated multi-tenant SaaS company workspace and configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "industryType": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "status": { "type": "string" },
+        "subscriptionPlan": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "taxRatePercent": { "type": "number" },
+        "vatNumber": { "type": "string" },
+        "dateFormat": { "type": "string" },
+        "languageCode": { "type": "string" },
+        "primaryColorHex": { "type": "string" },
+        "tagline": { "type": "string" },
+        "enabledModules": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "industryType", "ownerId", "memberUids", "status", "subscriptionPlan", "currencyCode", "taxRatePercent", "languageCode", "enabledModules", "createdAt", "updatedAt"]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Role-based access control membership record within a tenant.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "permissions": { "type": "array" },
+        "branchId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "userId", "displayName", "role", "permissions", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category or folder inside a company workspace.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "parentCategoryId": { "type": "string" },
+        "description": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "name", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Product master record with optional batch, serial, QR/barcode, and industry attributes.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "name": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "unitOfMeasure": { "type": "string" },
+        "costPrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "taxRatePercent": { "type": "number" },
+        "stockQuantity": { "type": "integer" },
+        "reorderLevel": { "type": "integer" },
+        "warehouseId": { "type": "string" },
+        "trackBatch": { "type": "boolean" },
+        "trackSerial": { "type": "boolean" },
+        "cylinderCapacity": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "serialNumber": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "sku", "name", "unitOfMeasure", "costPrice", "sellingPrice", "taxRatePercent", "stockQuantity", "reorderLevel", "trackBatch", "trackSerial", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BusinessLocation": {
+      "title": "BusinessLocation",
+      "description": "Branch or warehouse location inside a tenant company.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "locationType": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "managerName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "code", "name", "locationType", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BusinessParty": {
+      "title": "BusinessParty",
+      "description": "Customer or supplier directory record with ledger balance.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "partyType": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "taxId": { "type": "string" },
+        "address": { "type": "string" },
+        "balance": { "type": "number" },
+        "creditLimit": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "name", "partyType", "balance", "creditLimit", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BusinessTransaction": {
+      "title": "BusinessTransaction",
+      "description": "Sales, purchase, transfer, return, expense, payment, or stock adjustment transaction.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "referenceNo": { "type": "string" },
+        "txType": { "type": "string" },
+        "status": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPrice": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "partyId": { "type": "string" },
+        "partyName": { "type": "string" },
+        "sourceLocationId": { "type": "string" },
+        "targetLocationId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "clientOfflineId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "referenceNo", "txType", "status", "quantity", "unitPrice", "taxAmount", "discountAmount", "totalAmount", "paidAmount", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and business audit trail entry.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "actorUid", "action", "entityType", "entityId", "summary", "memberUids", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Workspace notification for low stock, pending approvals, or system events.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "severity": { "type": "string" },
+        "markedRead": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "title", "message", "severity", "markedRead", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Personal settings and active company context per user."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Independent tenant company workspaces."
+    },
+    "/companies/{companyId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Company members, roles, and granular permissions."
+    },
+    "/companies/{companyId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Tenant product categories."
+    },
+    "/companies/{companyId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Tenant product catalog and stock levels."
+    },
+    "/companies/{companyId}/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/BusinessLocation" },
+      "description": "Tenant branches and warehouses."
+    },
+    "/companies/{companyId}/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/BusinessParty" },
+      "description": "Tenant customers and suppliers."
+    },
+    "/companies/{companyId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/BusinessTransaction" },
+      "description": "Tenant stock movements, sales, purchases, transfers, expenses, and payments."
+    },
+    "/companies/{companyId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable tenant audit history."
+    },
+    "/companies/{companyId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Tenant operational alerts and notifications."
+    }
+  }
+}
