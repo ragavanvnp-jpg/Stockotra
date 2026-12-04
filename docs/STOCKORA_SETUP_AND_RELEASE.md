@@ -15,16 +15,18 @@
 - When offline, stock-impacting transactions are persisted into Room (`offline_queue`) using a deterministic `clientOfflineId`.
 - On reconnect, `StockoraRepository.syncPendingOfflineQueue` verifies document existence before applying stock or party balance deltas, preventing duplicate submissions and flagging stock conflicts cleanly.
 
-## 4. One-Time GitHub Actions Signing Setup
-1. Generate a persistent upload keystore locally (never commit this file):
+## 4. GitHub Actions Build & Release Setup
+1. **Required for Firebase (`GOOGLE_SERVICES_JSON_BASE64`):** Because `app/google-services.json` is excluded when pushing to GitHub, open `app/google-services.json` in the AI Studio code explorer, copy its contents (or base64-encode it), and save it as a GitHub Actions Repository Secret named `GOOGLE_SERVICES_JSON_BASE64` (`Settings -> Secrets and variables -> Actions`). The workflow accepts either raw JSON or base64.
+2. **Optional for Production Play Store Signing (falls back to `STOCKORA-debug.apk` if omitted):**
+   Generate a persistent upload keystore locally (never commit this file):
    ```bash
    keytool -genkey -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
    ```
-2. Base64-encode the keystore and `app/google-services.json` and add the following **Repository Secrets** in GitHub (`Settings -> Secrets and variables -> Actions`):
+   Add these GitHub Actions Repository Secrets:
    - `SIGNING_KEYSTORE_BASE64`: Base64 contents of `my-upload-key.jks`
    - `STORE_PASSWORD`: Keystore password
    - `KEY_PASSWORD`: `upload` key password
-   - `GOOGLE_SERVICES_JSON_BASE64`: Base64 contents of `app/google-services.json` (if not checked into private repo)
 3. Push to `main` or run **Actions -> STOCKORA Android Release Pipeline -> Run workflow**.
-4. Stable direct APK download URL once published:
-   `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-release.apk`
+4. Direct download links published on GitHub Releases:
+   - Debug fallback: `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-debug.apk`
+   - Production signed: `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-release.apk`

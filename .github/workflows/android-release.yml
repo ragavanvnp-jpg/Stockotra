@@ -30,6 +30,12 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x gradlew
+
       - name: Validate production metadata and no hardcoded secrets
         run: |
           APP_ID=$(grep -E 'applicationId\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
@@ -43,55 +49,80 @@ jobs:
             exit 1
           fi
 
-      - name: Decode Firebase config and signing keystore from GitHub Secrets
+      - name: Configure Firebase google-services.json and signing mode
+        id: signing_mode
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            if printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | grep -q '"project_info"'; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            fi
           elif [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON_BASE64 secret."
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON_BASE64 secret. Copy app/google-services.json from AI Studio and add it (raw JSON or base64) as the GOOGLE_SERVICES_JSON_BASE64 GitHub Actions repository secret."
             exit 1
           fi
 
-          if [ -z "$SIGNING_KEYSTORE_BASE64" ]; then
-            echo "::error::SIGNING_KEYSTORE_BASE64 secret is required to preserve consistent production signing identity."
-            exit 1
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release keystore secrets not configured yet; building debug-signed APK using debug.keystore.base64."
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > "${{ github.workspace }}/debug.keystore"
+            elif [ ! -f "${{ github.workspace }}/debug.keystore" ]; then
+              keytool -genkeypair -v -keystore "${{ github.workspace }}/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
           fi
-          echo "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
 
       - name: Run unit & Robolectric tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build signed release APK and AAB
+        if: steps.signing_mode.outputs.mode == 'release'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          gradle :app:assembleRelease :app:bundleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
 
-      - name: Verify APK exists, is signed, and prepare consistent release assets
+      - name: Build debug APK (fallback when release keystore secrets are absent)
+        if: steps.signing_mode.outputs.mode == 'debug'
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Verify APK exists, is signed, and prepare release assets
         id: package_assets
         run: |
           mkdir -p release-assets
-          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          RAW_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          if [ "${{ steps.signing_mode.outputs.mode }}" = "release" ]; then
+            RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            RAW_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+            TARGET_APK="release-assets/STOCKORA-release.apk"
+          else
+            RAW_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            RAW_AAB=""
+            TARGET_APK="release-assets/STOCKORA-debug.apk"
+          fi
 
           if [ -z "$RAW_APK" ] || [ ! -f "$RAW_APK" ]; then
-            echo "::error::Release APK was not generated."
+            echo "::error::APK was not generated."
             exit 1
           fi
 
-          cp "$RAW_APK" release-assets/STOCKORA-release.apk
+          cp "$RAW_APK" "$TARGET_APK"
           if [ -n "$RAW_AAB" ] && [ -f "$RAW_AAB" ]; then
             cp "$RAW_AAB" release-assets/STOCKORA-release.aab
           fi
 
-          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" "$ANDROID_SDK_ROOT/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose release-assets/STOCKORA-release.apk
+            "$APKSIGNER" verify --verbose "$TARGET_APK"
           fi
 
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
@@ -104,12 +135,13 @@ jobs:
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk_filename=$(basename "$TARGET_APK")" >> "$GITHUB_OUTPUT"
 
       - name: Clean up temporary keystore from runner
         if: always()
-        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
+        run: rm -f "${{ github.workspace }}/my-upload-key.jks" "${{ github.workspace }}/debug.keystore"
 
-      - name: Publish GitHub Release with direct APK & AAB download links
+      - name: Publish GitHub Release with direct APK download link
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -117,15 +149,14 @@ jobs:
           tag_name: ${{ steps.package_assets.outputs.release_tag }}
           name: "STOCKORA ${{ steps.package_assets.outputs.release_tag }}"
           body: |
-            ## STOCKORA Enterprise Release
+            ## STOCKORA Enterprise Build (${{ steps.signing_mode.outputs.mode }})
             - **Version Name:** ${{ steps.package_assets.outputs.version_name }}
             - **Version Code:** ${{ steps.package_assets.outputs.version_code }}
             - **Build Run:** #${{ github.run_number }}
             - **Application ID:** `com.aistudio.stockora.qxkmpz`
 
             ### Direct Download
-            - `https://github.com/${{ github.repository }}/releases/latest/download/STOCKORA-release.apk`
+            - `https://github.com/${{ github.repository }}/releases/latest/download/${{ steps.package_assets.outputs.apk_filename }}`
           files: |
-            release-assets/STOCKORA-release.apk
-            release-assets/STOCKORA-release.aab
+            release-assets/*
           make_latest: true
