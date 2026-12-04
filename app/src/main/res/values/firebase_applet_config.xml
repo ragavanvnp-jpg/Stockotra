@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
     <string name="firestore_database_id" translatable="false">ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500</string>
+    <string name="recaptcha_site_key" translatable="false">6LcsWT8uAAAAAFSHfrnSW5LdlIaDUQby8-uqpR9R</string>
 </resources>

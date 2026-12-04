@@ -40,7 +40,8 @@ enum class ReportKind(val label: String) {
 @Composable
 fun ReportsScreen(
     snapshot: WorkspaceSnapshot,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenAiAdvisor: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val context = LocalContext.current
@@ -61,7 +62,9 @@ fun ReportsScreen(
         item {
             SectionHeader(
                 title = strings.navReports,
-                subtitle = "Branded PDF, Excel (.xls) & CSV exports for ${company.name}"
+                subtitle = "Branded PDF, Excel (.xls) & CSV exports for ${company.name}",
+                actionLabel = "AI Audit",
+                onAction = onOpenAiAdvisor
             )
         }
 

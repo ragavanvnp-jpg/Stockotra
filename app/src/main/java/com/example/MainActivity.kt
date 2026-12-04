@@ -31,11 +31,13 @@ import com.example.data.remote.StockoraRepository
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TransactionType
+import com.example.ui.auth.configureAppCheck
 import com.example.ui.auth.signOut
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.StockoraBrandBadge
 import com.example.ui.screens.*
 import com.example.ui.theme.StockoraTheme
+import com.example.ui.viewmodel.StockoraAiViewModel
 import com.example.ui.viewmodel.StockoraViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WorkspaceSnapshot
@@ -56,6 +58,7 @@ enum class StockoraTab {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             StockoraRootApp()
@@ -154,6 +157,7 @@ private fun AuthenticatedWorkspaceShell(
             }
         }
     )
+    val aiViewModel: StockoraAiViewModel = viewModel(key = "ai_$currentUserId")
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
@@ -196,6 +200,7 @@ private fun AuthenticatedWorkspaceShell(
             var activeTab by remember { mutableStateOf(StockoraTab.DASHBOARD) }
             var pendingTxType by remember { mutableStateOf<TransactionType?>(null) }
             var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
+            var showAiAdvisorSheet by remember { mutableStateOf(false) }
 
             if (activeTab != StockoraTab.DASHBOARD) {
                 BackHandler { activeTab = StockoraTab.DASHBOARD }
@@ -356,7 +361,8 @@ private fun AuthenticatedWorkspaceShell(
                                             onMarkNotificationRead = { viewModel.markNotificationRead(data.activeCompany.id, it) },
                                             onSaveDashboardWidgets = { widgets ->
                                                 viewModel.updatePersonalPreferences(dashboardWidgets = widgets)
-                                            }
+                                            },
+                                            onOpenAiAdvisor = { showAiAdvisorSheet = true }
                                         )
 
                                         StockoraTab.INVENTORY -> InventoryScreen(
@@ -381,7 +387,8 @@ private fun AuthenticatedWorkspaceShell(
 
                                         StockoraTab.REPORTS -> ReportsScreen(
                                             snapshot = data,
-                                            onShowMessage = { viewModel.showBanner(it) }
+                                            onShowMessage = { viewModel.showBanner(it) },
+                                            onOpenAiAdvisor = { showAiAdvisorSheet = true }
                                         )
 
                                         StockoraTab.WORKSPACE -> WorkspaceSettingsScreen(
@@ -423,6 +430,14 @@ private fun AuthenticatedWorkspaceShell(
                                 showCreateWorkspaceDialog = false
                                 viewModel.createCompany(name, industry, cur, tax, lang, tag, vat, color, mods)
                             }
+                        )
+                    }
+
+                    if (showAiAdvisorSheet && data.activeCompany != null) {
+                        StockoraAiAdvisorSheet(
+                            snapshot = data,
+                            aiViewModel = aiViewModel,
+                            onDismiss = { showAiAdvisorSheet = false }
                         )
                     }
                 }

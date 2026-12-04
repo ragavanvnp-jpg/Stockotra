@@ -39,7 +39,8 @@ fun DashboardScreen(
     onSyncNow: () -> Unit,
     onDismissQueueItem: (String) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
-    onSaveDashboardWidgets: (List<String>) -> Unit
+    onSaveDashboardWidgets: (List<String>) -> Unit,
+    onOpenAiAdvisor: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -161,6 +162,18 @@ fun DashboardScreen(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = onOpenAiAdvisor,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ai_advisor_open_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.AutoAwesome,
+                                    contentDescription = "STOCKORA AI Advisor",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             IconButton(
                                 onClick = { showNotificationsDialog = true },
                                 modifier = Modifier
@@ -308,6 +321,9 @@ fun DashboardScreen(
                                 QuickActionChip(strings.navReports, Icons.Default.Assessment) {
                                     onNavigateToReports()
                                 }
+                            }
+                            QuickActionChip("AI Advisor", Icons.Default.AutoAwesome) {
+                                onOpenAiAdvisor()
                             }
                         }
                     }
