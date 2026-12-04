@@ -248,8 +248,8 @@ jobs:
           echo "=== keytool -printcert -jarfile ==="
           keytool -printcert -jarfile "$TARGET_APK" | tee /tmp/keytool-jarcert.txt || true
 
-          APK_SHA1_RAW=$(grep -i "Signer #1 certificate SHA-1 digest:" /tmp/apksigner-certs.txt | awk '{print tolower($NF)}' | tr -d ':')
-          APK_SHA256_RAW=$(grep -i "Signer #1 certificate SHA-256 digest:" /tmp/apksigner-certs.txt | awk '{print tolower($NF)}' | tr -d ':')
+          APK_SHA1_RAW=$(grep -i "certificate SHA-1 digest:" /tmp/apksigner-certs.txt | head -n 1 | awk '{print tolower($NF)}' | tr -d ':')
+          APK_SHA256_RAW=$(grep -i "certificate SHA-256 digest:" /tmp/apksigner-certs.txt | head -n 1 | awk '{print tolower($NF)}' | tr -d ':')
 
           if [ -z "$APK_SHA1_RAW" ] || [ -z "$APK_SHA256_RAW" ]; then
             echo "::error::Unable to extract SHA-1/SHA-256 digests from apksigner output."
