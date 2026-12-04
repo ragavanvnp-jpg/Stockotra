@@ -52,21 +52,25 @@ jobs:
       - name: Configure Firebase google-services.json and signing mode
         id: signing_mode
         env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_GS_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          SECRET_GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          VAR_GS_B64: ${{ vars.GOOGLE_SERVICES_JSON_BASE64 }}
+          VAR_GS_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          GS_INPUT="${GOOGLE_SERVICES_JSON_BASE64:-$GOOGLE_SERVICES_JSON}"
+          GS_INPUT="${SECRET_GS_B64:-${SECRET_GS_JSON:-${VAR_GS_B64:-$VAR_GS_JSON}}}"
           if [ -n "$GS_INPUT" ]; then
             if printf '%s' "$GS_INPUT" | grep -q '"project_info"'; then
               printf '%s\n' "$GS_INPUT" > app/google-services.json
             else
               printf '%s' "$GS_INPUT" | tr -d '\r\n ' | base64 --decode > app/google-services.json
             fi
+            echo "Restored app/google-services.json from GitHub Actions configuration."
           elif [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON_BASE64 (or GOOGLE_SERVICES_JSON) repository secret. Open app/google-services.json in AI Studio and add its contents under GitHub Repo Settings -> Secrets and variables -> Actions -> Repository secrets."
+            echo "::error::Missing app/google-services.json in repo AND empty GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in GitHub Actions Repository Secrets or Variables."
+            echo "::error::Note: AI Studio excludes app/google-services.json when pushing to GitHub. In AI Studio, open app/google-services.json, copy its full text, then in GitHub open Settings -> Secrets and variables -> Actions -> Repository secrets -> New repository secret named GOOGLE_SERVICES_JSON_BASE64."
             exit 1
           fi
 
