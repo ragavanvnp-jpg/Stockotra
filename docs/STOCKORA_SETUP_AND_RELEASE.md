@@ -16,17 +16,19 @@
 - On reconnect, `StockoraRepository.syncPendingOfflineQueue` verifies document existence before applying stock or party balance deltas, preventing duplicate submissions and flagging stock conflicts cleanly.
 
 ## 4. GitHub Actions Build & Release Setup
-1. **Required for Firebase (`GOOGLE_SERVICES_JSON_BASE64`):** Because `app/google-services.json` is excluded when pushing to GitHub, open `app/google-services.json` in the AI Studio code explorer, copy its contents (or base64-encode it), and save it as a GitHub Actions Repository Secret named `GOOGLE_SERVICES_JSON_BASE64` (`Settings -> Secrets and variables -> Actions`). The workflow accepts either raw JSON or base64.
-2. **Optional for Production Play Store Signing (falls back to `STOCKORA-debug.apk` if omitted):**
-   Generate a persistent upload keystore locally (never commit this file):
+1. **Required for Firebase (`GOOGLE_SERVICES_JSON_BASE64`):** Download `google-services.json` from Firebase Console (`gen-lang-client-0012111168`, package `com.aistudio.stockora.qxkmpz`) after registering your release SHA-1 & SHA-256, and store it (raw JSON or base64) in GitHub Actions Repository Secret `GOOGLE_SERVICES_JSON_BASE64`.
+2. **Required for Persistent Release Signing (fails clearly if missing):**
+   Generate a single persistent upload keystore once locally with key alias `upload` (never commit this file):
    ```bash
-   keytool -genkey -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   keytool -genkeypair -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   keytool -list -v -keystore my-upload-key.jks -alias upload
    ```
-   Add these GitHub Actions Repository Secrets:
+   Register the printed **SHA-1** and **SHA-256** in Firebase Console -> Project Settings -> Android app (`com.aistudio.stockora.qxkmpz`), download the updated `google-services.json`, and configure these GitHub Actions Repository Secrets:
+   - `GOOGLE_SERVICES_JSON_BASE64`: Updated `app/google-services.json` (base64 or raw JSON)
    - `SIGNING_KEYSTORE_BASE64`: Base64 contents of `my-upload-key.jks`
    - `STORE_PASSWORD`: Keystore password
    - `KEY_PASSWORD`: `upload` key password
 3. Push to `main` or run **Actions -> STOCKORA Android Release Pipeline -> Run workflow**.
-4. Direct download links published on GitHub Releases:
-   - Debug fallback: `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-debug.apk`
-   - Production signed: `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-release.apk`
+4. The workflow validates `google-services.json` (`client_type = 3` Web Client ID & package match), builds the signed release APK, inspects certificates via `apksigner` + `keytool`, uploads `STOCKORA-release.apk`, `.aab`, and `STOCKORA-release-fingerprint-report.txt` as workflow artifacts, and fails before release publishing if the APK's SHA-1 is not registered in `google-services.json`.
+5. Direct release link published on GitHub Releases:
+   - `https://github.com/<OWNER>/<REPO>/releases/latest/download/STOCKORA-release.apk`

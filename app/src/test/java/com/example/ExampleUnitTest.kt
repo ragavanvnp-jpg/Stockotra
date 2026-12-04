@@ -99,5 +99,15 @@ class ExampleUnitTest {
         )
         val mapped = com.example.ui.auth.mapAuthException(com.example.ui.auth.AuthStage.A_ACCOUNT_SELECTION, apiDevErr)
         assertEquals("DEVELOPER_ERROR_10", mapped.errorCode)
+
+        assertTrue(com.example.ui.auth.isAccountReauthError16("[16] Account reauth failed.", null))
+        assertTrue(com.example.ui.auth.isAccountReauthError16("Cancelled", 16))
+        assertFalse(com.example.ui.auth.isAccountReauthError16("activity is cancelled by the user", null))
+
+        val reauthEx = com.google.android.gms.common.api.ApiException(
+            com.google.android.gms.common.api.Status(16, "Account reauth failed.")
+        )
+        val reauthMapped = com.example.ui.auth.mapAuthException(com.example.ui.auth.AuthStage.A_ACCOUNT_SELECTION, reauthEx)
+        assertEquals("ACCOUNT_REAUTH_FAILED_16", reauthMapped.errorCode)
     }
 }

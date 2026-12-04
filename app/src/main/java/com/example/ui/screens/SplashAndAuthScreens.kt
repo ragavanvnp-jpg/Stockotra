@@ -330,6 +330,7 @@ fun AuthScreen(
 
             Button(
                 onClick = {
+                    val isRetry = authFailure != null
                     isLoading = true
                     authFailure = null
                     showDiagnostics = false
@@ -348,7 +349,8 @@ fun AuthScreen(
                         onAuthCancelled = { details ->
                             isLoading = false
                             authFailure = details
-                        }
+                        },
+                        clearPreviousCredentialState = isRetry
                     )
                 },
                 enabled = !isLoading,

@@ -124,6 +124,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
+    val credentialContext: Context = context.findActivity() ?: context
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -134,7 +135,7 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val cred = credentialManager.getCredential(credentialContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 if (isValidJwtStructure(idToken)) {
@@ -153,6 +154,9 @@ fun attemptAutoSignIn(
                 }
             }
             onUnauthenticated()
+        } catch (e: GetCredentialCancellationException) {
+            Log.w("StockoraAuth", "Silent auto sign-in cancelled/reauth skipped: ${e.message}")
+            onUnauthenticated()
         } catch (e: Exception) {
             Log.d("StockoraAuth", "Silent auto sign-in skipped: ${e::class.java.simpleName}")
             onUnauthenticated()
@@ -166,7 +170,8 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (AuthFailureDetails) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: (AuthFailureDetails?) -> Unit = {}
+    onAuthCancelled: (AuthFailureDetails?) -> Unit = {},
+    clearPreviousCredentialState: Boolean = false
 ) {
     AuthDiagnosticLogger.reset()
 
@@ -175,7 +180,7 @@ fun onGoogleSignInClicked(
             stage = AuthStage.A_ACCOUNT_SELECTION,
             errorCode = "MISSING_FIREBASE_CONFIG",
             title = "Firebase Configuration Missing",
-            message = "This APK was built without google-services.json. Rebuild with the Firebase configuration for com.aistudio.stockora.",
+            message = "This APK was built without google-services.json. Rebuild with the Firebase configuration for com.aistudio.stockora.qxkmpz.",
             trace = AuthDiagnosticLogger.events.value
         )
         AuthDiagnosticLogger.recordFailure(AuthStage.A_ACCOUNT_SELECTION, err.errorCode, err.message)
@@ -219,6 +224,12 @@ fun onGoogleSignInClicked(
     scope.launch {
         var currentStage = AuthStage.A_ACCOUNT_SELECTION
         try {
+            if (clearPreviousCredentialState) {
+                try {
+                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                } catch (_: Exception) {
+                }
+            }
             val response = credentialManager.getCredential(activityContext, request)
             AuthDiagnosticLogger.recordStage(AuthStage.A_ACCOUNT_SELECTION)
 
@@ -298,19 +309,31 @@ fun onGoogleSignInClicked(
             AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED, "Firebase ID token issued")
             onAuthSuccess()
         } catch (e: GetCredentialCancellationException) {
-            // Note: On release builds, Google Play Services also surfaces cancellation when
-            // the APK signing SHA-1/SHA-256 is not registered in Firebase / Google Cloud OAuth.
-            val msg = "Sign-in was cancelled or rejected by Google Play Services. If you selected an account and it returned immediately, verify this release APK's SHA-1 & SHA-256 fingerprints are registered in Firebase Console."
-            AuthDiagnosticLogger.recordFailure(currentStage, "SIGN_IN_CANCELLED_OR_SHA_MISMATCH", e.message ?: "Cancelled", e)
-            onAuthCancelled(
-                AuthFailureDetails(
-                    stage = currentStage,
-                    errorCode = "CANCELLED_OR_SHA_MISMATCH",
-                    title = "Google Sign-In Did Not Complete",
-                    message = msg,
-                    trace = AuthDiagnosticLogger.events.value
+            val rawMessage = e.message.orEmpty()
+            val isReauthError16 = isAccountReauthError16(rawMessage, null)
+            if (isReauthError16) {
+                AuthDiagnosticLogger.recordFailure(currentStage, "ACCOUNT_REAUTH_FAILED_16", rawMessage.ifBlank { "Error 16 - Account reauth failed" }, e)
+                onAuthError(
+                    AuthFailureDetails(
+                        stage = currentStage,
+                        errorCode = "ACCOUNT_REAUTH_FAILED_16",
+                        title = "Google Account Reauth Failed (Error 16)",
+                        message = "Google Play Services rejected credential exchange ([16] Account reauth failed). Verify: (1) this APK's SHA-1 & SHA-256 are registered in Firebase Console for com.aistudio.stockora.qxkmpz and google-services.json is updated; (2) Google Cloud OAuth Consent Screen is Published (or includes your account under Test Users).",
+                        trace = AuthDiagnosticLogger.events.value
+                    )
                 )
-            )
+            } else {
+                AuthDiagnosticLogger.recordFailure(currentStage, "SIGN_IN_CANCELLED", rawMessage.ifBlank { "Cancelled" }, e)
+                onAuthCancelled(
+                    AuthFailureDetails(
+                        stage = currentStage,
+                        errorCode = "SIGN_IN_CANCELLED",
+                        title = "Google Sign-In Cancelled",
+                        message = "Sign-in was cancelled before completing. Tap Sign in with Google to try again.",
+                        trace = AuthDiagnosticLogger.events.value
+                    )
+                )
+            }
         } catch (e: Exception) {
             val mapped = mapAuthException(currentStage, e)
             AuthDiagnosticLogger.recordFailure(currentStage, mapped.errorCode, mapped.message, e)
@@ -323,6 +346,15 @@ internal fun isValidJwtStructure(token: String): Boolean {
     if (token.isBlank()) return false
     val parts = token.split('.')
     return parts.size == 3 && parts.all { it.isNotBlank() }
+}
+
+internal fun isAccountReauthError16(message: String, statusCode: Int?): Boolean {
+    if (statusCode == 16) return true
+    val lower = message.lowercase()
+    return lower.contains("[16]") ||
+        lower.contains("error 16") ||
+        lower.contains("reauth failed") ||
+        lower.contains("account reauth")
 }
 
 internal fun mapAuthException(stage: AuthStage, e: Throwable): AuthFailureDetails {
@@ -354,18 +386,23 @@ internal fun mapAuthException(stage: AuthStage, e: Throwable): AuthFailureDetail
         is GetCredentialException -> mapCredentialStatusError(e.type, rawMsg, apiEx?.statusCode)
         else -> {
             val statusCode = apiEx?.statusCode
-            when (statusCode) {
-                CommonStatusCodes.DEVELOPER_ERROR -> Triple(
+            when {
+                isAccountReauthError16(rawMsg, statusCode) -> Triple(
+                    "ACCOUNT_REAUTH_FAILED_16",
+                    "Google Account Reauth Failed (Error 16)",
+                    "Google Play Services rejected credential exchange ([16] Account reauth failed). Verify APK SHA-1/SHA-256 in Firebase Console, refresh google-services.json, and confirm OAuth Consent Screen publishing/test users."
+                )
+                statusCode == CommonStatusCodes.DEVELOPER_ERROR -> Triple(
                     "DEVELOPER_ERROR_10",
                     "OAuth Configuration Mismatch (Error 10)",
                     "Android package name, release signing SHA-1/SHA-256, or Web OAuth client ID does not match Firebase Console."
                 )
-                12500 -> Triple(
+                statusCode == 12500 -> Triple(
                     "SIGN_IN_FAILED_12500",
                     "Google Sign-In Failed (Error 12500)",
                     "Google Sign-In could not complete. Verify SHA-1/SHA-256 fingerprints and OAuth consent screen configuration in Firebase/Google Cloud."
                 )
-                CommonStatusCodes.NETWORK_ERROR -> Triple(
+                statusCode == CommonStatusCodes.NETWORK_ERROR -> Triple(
                     "NETWORK_ERROR",
                     "Network Connection Error",
                     "Network error communicating with Google Play Services. Check connection and retry."
@@ -431,6 +468,11 @@ internal fun mapFirebaseAuthCode(errorCode: String, rawMsg: String): Triple<Stri
 private fun mapCredentialStatusError(type: String, rawMsg: String, statusCode: Int?): Triple<String, String, String> {
     val upper = "$type $rawMsg".uppercase()
     return when {
+        isAccountReauthError16("$type $rawMsg", statusCode) -> Triple(
+            "ACCOUNT_REAUTH_FAILED_16",
+            "Google Account Reauth Failed (Error 16)",
+            "Google Play Services rejected credential exchange ([16] Account reauth failed). Verify this APK's SHA-1 & SHA-256 are registered in Firebase Console, google-services.json is refreshed, and Google Cloud OAuth Consent Screen allows your account."
+        )
         statusCode == 10 || upper.contains("DEVELOPER_ERROR") || upper.contains("10:") -> Triple(
             "DEVELOPER_ERROR_10",
             "OAuth SHA / Package Mismatch (Error 10)",
