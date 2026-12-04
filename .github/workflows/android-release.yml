@@ -53,18 +53,20 @@ jobs:
         id: signing_mode
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            if printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | grep -q '"project_info"'; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+          GS_INPUT="${GOOGLE_SERVICES_JSON_BASE64:-$GOOGLE_SERVICES_JSON}"
+          if [ -n "$GS_INPUT" ]; then
+            if printf '%s' "$GS_INPUT" | grep -q '"project_info"'; then
+              printf '%s\n' "$GS_INPUT" > app/google-services.json
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+              printf '%s' "$GS_INPUT" | tr -d '\r\n ' | base64 --decode > app/google-services.json
             fi
           elif [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON_BASE64 secret. Copy app/google-services.json from AI Studio and add it (raw JSON or base64) as the GOOGLE_SERVICES_JSON_BASE64 GitHub Actions repository secret."
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON_BASE64 (or GOOGLE_SERVICES_JSON) repository secret. Open app/google-services.json in AI Studio and add its contents under GitHub Repo Settings -> Secrets and variables -> Actions -> Repository secrets."
             exit 1
           fi
 
