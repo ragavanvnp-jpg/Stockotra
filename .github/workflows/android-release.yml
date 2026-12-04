@@ -60,36 +60,37 @@ jobs:
       - name: Configure and validate Firebase google-services.json
         env:
           SECRET_GS_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-          SECRET_GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          SECRET_GS_ALT: ${{ secrets.GOOGLE_SERVICES }}
-          VAR_GS_B64: ${{ vars.GOOGLE_SERVICES_JSON_BASE64 }}
-          VAR_GS_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
         run: |
-          GS_INPUT="${SECRET_GS_B64:-${SECRET_GS_JSON:-${SECRET_GS_ALT:-${VAR_GS_B64:-$VAR_GS_JSON}}}}"
-          if [ -n "$GS_INPUT" ]; then
-            if printf '%s' "$GS_INPUT" | grep -q '"project_info"'; then
-              printf '%s\n' "$GS_INPUT" > app/google-services.json
-            else
-              printf '%s' "$GS_INPUT" | tr -d '\r\n ' | base64 --decode > app/google-services.json
-            fi
-            echo "Restored app/google-services.json from GitHub Actions secret/variable."
-          elif [ ! -f app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json and all GOOGLE_SERVICES_JSON_* secrets/vars are empty."
-            echo "::error::Download the latest google-services.json from Firebase Console (project gen-lang-client-0012111168), base64-encode it, and store it in GitHub Actions secret GOOGLE_SERVICES_JSON_BASE64."
+          set -euo pipefail
+          if [ -z "${SECRET_GS_B64:-}" ]; then
+            echo "::error::Missing required GitHub Repository Secret: GOOGLE_SERVICES_JSON_BASE64"
+            echo "::error::Download google-services.json from Firebase Console (gen-lang-client-0012111168 -> com.aistudio.stockora.qxkmpz), base64-encode it, and store it in GOOGLE_SERVICES_JSON_BASE64."
             exit 1
           fi
+
+          if printf '%s' "$SECRET_GS_B64" | grep -q '"project_info"'; then
+            printf '%s\n' "$SECRET_GS_B64" > app/google-services.json
+          else
+            if ! printf '%s' "$SECRET_GS_B64" | tr -d '\r\n ' | base64 --decode > app/google-services.json; then
+              echo "::error::Failed to base64-decode GOOGLE_SERVICES_JSON_BASE64."
+              exit 1
+            fi
+          fi
+          echo "Decoded app/google-services.json from GitHub Repository Secret GOOGLE_SERVICES_JSON_BASE64."
 
           python3 - <<'PY'
           import json, sys
 
           EXPECTED_PROJECT = "gen-lang-client-0012111168"
+          EXPECTED_APP_ID = "1:101429291360:android:0923960936011ec75d5605"
           EXPECTED_PACKAGE = "com.aistudio.stockora.qxkmpz"
+          EXPECTED_RELEASE_SHA1 = "af9262a6a0697dca31cde379d2041dc2a6e61910"
 
           try:
               with open("app/google-services.json", "r", encoding="utf-8") as f:
                   data = json.load(f)
           except Exception as e:
-              print(f"::error::app/google-services.json is not valid JSON: {e}")
+              print(f"::error::Decoded GOOGLE_SERVICES_JSON_BASE64 is not valid JSON: {e}")
               sys.exit(1)
 
           project_id = data.get("project_info", {}).get("project_id", "")
@@ -103,10 +104,21 @@ jobs:
               if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == EXPECTED_PACKAGE
           ]
           if not matching_clients:
-              print(f"::error::No Android client for package '{EXPECTED_PACKAGE}' found in app/google-services.json.")
+              print(f"::error::No Android client for package '{EXPECTED_PACKAGE}' found in google-services.json.")
               sys.exit(1)
 
-          oauth_clients = matching_clients[0].get("oauth_client", [])
+          client = matching_clients[0]
+          app_id = client.get("client_info", {}).get("mobilesdk_app_id", "")
+          if app_id != EXPECTED_APP_ID:
+              print(f"::error::Firebase mobilesdk_app_id mismatch: found '{app_id}', expected '{EXPECTED_APP_ID}'.")
+              sys.exit(1)
+
+          api_keys = [k.get("current_key", "") for k in client.get("api_key", []) if k.get("current_key")]
+          if not api_keys:
+              print("::error::Missing api_key.current_key in decoded google-services.json.")
+              sys.exit(1)
+
+          oauth_clients = client.get("oauth_client", [])
           android_hashes = [
               o.get("android_info", {}).get("certificate_hash", "").lower()
               for o in oauth_clients
@@ -115,19 +127,18 @@ jobs:
           web_clients = [o for o in oauth_clients if o.get("client_type") == 3 and o.get("client_id")]
 
           if not web_clients:
-              print("::error::Missing Web OAuth client (client_type = 3) in app/google-services.json. Enable Google Sign-In in Firebase Authentication and re-download google-services.json.")
-              sys.exit(1)
-
-          if not android_hashes:
-              print("::error::No Android OAuth client (client_type = 1) with certificate_hash found in app/google-services.json. Register your release SHA-1 and SHA-256 in Firebase Console.")
+              print("::error::Missing Web OAuth client (client_type = 3) in google-services.json. Enable Google Sign-In in Firebase Authentication and re-download google-services.json.")
               sys.exit(1)
 
           print(f"Verified Firebase project_id: {project_id}")
+          print(f"Verified Firebase mobilesdk_app_id: {app_id}")
           print(f"Verified Android package_name: {EXPECTED_PACKAGE}")
-          print(f"Registered Android SHA-1 hashes count: {len(android_hashes)}")
-          for h in android_hashes:
-              print(f"  - {h}")
           print("Web OAuth client (client_type = 3): PRESENT")
+          print(f"Optional Android OAuth client (client_type = 1) hash count: {len(android_hashes)}")
+          if EXPECTED_RELEASE_SHA1 in android_hashes:
+              print(f"Release SHA-1 certificate_hash present in google-services.json: YES ({EXPECTED_RELEASE_SHA1})")
+          else:
+              print(f"::warning::Release SHA-1 ({EXPECTED_RELEASE_SHA1}) was not listed under client_type=1 in google-services.json. Note that some Firebase exports omit client_type=1 hashes; verify AF:92:62:A6:A0:69:7D:CA:31:CD:E3:79:D2:04:1D:C2:A6:E6:19:10 and 1E:62:45:E6:28:48:E4:FD:5B:26:F5:F4:D4:42:78:DD:4A:E1:F8:B4:BF:C0:DD:CA:96:FD:84:6C:F5:89:41:9B are registered in Firebase Console.")
           PY
 
       - name: Configure and verify persistent release signing keystore
@@ -181,6 +192,9 @@ jobs:
           python3 - <<'PY'
           import json, sys, xml.etree.ElementTree as ET
 
+          EXPECTED_PROJECT = "gen-lang-client-0012111168"
+          EXPECTED_APP_ID = "1:101429291360:android:0923960936011ec75d5605"
+
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               gs = json.load(f)
 
@@ -198,21 +212,26 @@ jobs:
 
           gen_web = gen_vals.get("default_web_client_id", "")
           gen_proj = gen_vals.get("project_id", "")
+          gen_app_id = gen_vals.get("google_app_id", "")
           if not gen_web or gen_web not in web_ids:
-              print(f"::error::Generated default_web_client_id does not match Web OAuth client (client_type = 3) in app/google-services.json.")
+              print("::error::Generated default_web_client_id does not match Web OAuth client (client_type = 3) in google-services.json.")
               sys.exit(1)
-          if gen_proj != "gen-lang-client-0012111168":
-              print(f"::error::Generated release project_id '{gen_proj}' does not match 'gen-lang-client-0012111168'.")
+          if gen_proj != EXPECTED_PROJECT:
+              print(f"::error::Generated release project_id '{gen_proj}' does not match '{EXPECTED_PROJECT}'.")
               sys.exit(1)
-          print(f"Verified release resources: project_id={gen_proj}, default_web_client_id matches client_type=3.")
+          if gen_app_id != EXPECTED_APP_ID:
+              print(f"::error::Generated release google_app_id '{gen_app_id}' does not match '{EXPECTED_APP_ID}'.")
+              sys.exit(1)
+          print(f"Verified Google Services Gradle plugin output: project_id={gen_proj}, google_app_id={gen_app_id}, default_web_client_id matches client_type=3.")
           PY
 
       - name: Verify APK signature, inspect certificates & generate SHA fingerprint report
         id: verify_apk
         run: |
+          set -euo pipefail
           mkdir -p release-assets
-          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          RAW_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | sort | sed -n '1p')
+          RAW_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | sort | sed -n '1p')
 
           if [ -z "$RAW_APK" ] || [ ! -f "$RAW_APK" ]; then
             echo "::error::Signed Release APK was not produced."
@@ -225,10 +244,10 @@ jobs:
             cp "$RAW_AAB" release-assets/STOCKORA-release.aab
           fi
 
-          AAPT2=$(find "$ANDROID_HOME/build-tools" "$ANDROID_SDK_ROOT/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -n 1)
+          AAPT2=$(find ${ANDROID_HOME:+"$ANDROID_HOME/build-tools"} ${ANDROID_SDK_ROOT:+"$ANDROID_SDK_ROOT/build-tools"} -name "aapt2" 2>/dev/null | sort -V | tail -n 1 || true)
           APK_PACKAGE="unknown"
           if [ -n "$AAPT2" ]; then
-            APK_PACKAGE=$("$AAPT2" dump badging "$TARGET_APK" | sed -nE "s/^package: name='([^']+)'.*/\1/p" | head -n 1)
+            APK_PACKAGE=$("$AAPT2" dump badging "$TARGET_APK" | sed -nE "s/^package: name='([^']+)'.*/\1/p" | sed -n '1p')
             echo "Verified APK manifest package name: $APK_PACKAGE"
             if [ "$APK_PACKAGE" != "com.aistudio.stockora.qxkmpz" ]; then
               echo "::error::Built APK package '$APK_PACKAGE' does not match expected 'com.aistudio.stockora.qxkmpz'."
@@ -236,7 +255,7 @@ jobs:
             fi
           fi
 
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" "$ANDROID_SDK_ROOT/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
+          APKSIGNER=$(find ${ANDROID_HOME:+"$ANDROID_HOME/build-tools"} ${ANDROID_SDK_ROOT:+"$ANDROID_SDK_ROOT/build-tools"} -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$APKSIGNER" ]; then
             echo "::error::apksigner not found in Android SDK build-tools."
             exit 1
@@ -248,11 +267,21 @@ jobs:
           echo "=== keytool -printcert -jarfile ==="
           keytool -printcert -jarfile "$TARGET_APK" | tee /tmp/keytool-jarcert.txt || true
 
-          APK_SHA1_RAW=$(grep -i "certificate SHA-1 digest:" /tmp/apksigner-certs.txt | head -n 1 | awk '{print tolower($NF)}' | tr -d ':')
-          APK_SHA256_RAW=$(grep -i "certificate SHA-256 digest:" /tmp/apksigner-certs.txt | head -n 1 | awk '{print tolower($NF)}' | tr -d ':')
+          APK_SHA1_RAW=$(awk 'tolower($0) ~ /certificate sha-1 digest:/ {gsub(":", "", $NF); print tolower($NF); exit}' /tmp/apksigner-certs.txt)
+          APK_SHA256_RAW=$(awk 'tolower($0) ~ /certificate sha-256 digest:/ {gsub(":", "", $NF); print tolower($NF); exit}' /tmp/apksigner-certs.txt)
 
           if [ -z "$APK_SHA1_RAW" ] || [ -z "$APK_SHA256_RAW" ]; then
             echo "::error::Unable to extract SHA-1/SHA-256 digests from apksigner output."
+            exit 1
+          fi
+
+          EXPECTED_SHA1_RAW="af9262a6a0697dca31cde379d2041dc2a6e61910"
+          EXPECTED_SHA256_RAW="1e6245e62848e4fd5b26f5f4d44278dd4ae1f8b4bfc0ddca96fd846cf589419b"
+
+          if [ "$APK_SHA1_RAW" != "$EXPECTED_SHA1_RAW" ] || [ "$APK_SHA256_RAW" != "$EXPECTED_SHA256_RAW" ]; then
+            echo "::error::Signed APK certificate does NOT match expected production release signing identity!"
+            echo "::error::Expected SHA-1: $EXPECTED_SHA1_RAW (got $APK_SHA1_RAW)"
+            echo "::error::Expected SHA-256: $EXPECTED_SHA256_RAW (got $APK_SHA256_RAW)"
             exit 1
           fi
 
@@ -270,12 +299,14 @@ jobs:
             echo "=================================================="
             echo "Application ID (APK): $APK_PACKAGE"
             echo "Firebase Project ID:  gen-lang-client-0012111168"
+            echo "Firebase App ID:      1:101429291360:android:0923960936011ec75d5605"
             echo "APK File:             STOCKORA-release.apk"
             echo "Signing SHA-1:        $APK_SHA1_COLON"
             echo "Signing SHA-1 (hex):  $APK_SHA1_RAW"
             echo "Signing SHA-256:      $APK_SHA256_COLON"
             echo "Signing SHA-256 (hex):$APK_SHA256_RAW"
-            echo "Matches google-services.json: $SHA_MATCHED"
+            echo "Matches Expected Release Cert: true"
+            echo "SHA-1 listed in google-services.json client_type=1: $SHA_MATCHED"
             echo ""
             echo "--- apksigner certificate output ---"
             cat /tmp/apksigner-certs.txt
@@ -289,7 +320,8 @@ jobs:
             echo "- **Package Name:** \`$APK_PACKAGE\`"
             echo "- **SHA-1 (for Firebase Console):** \`$APK_SHA1_COLON\`"
             echo "- **SHA-256 (for Firebase Console):** \`$APK_SHA256_COLON\`"
-            echo "- **Registered in \`app/google-services.json\`:** \`$SHA_MATCHED\`"
+            echo "- **Matches Expected Production Keystore:** \`true\`"
+            echo "- **Optional \`client_type=1\` hash in \`google-services.json\`:** \`$SHA_MATCHED\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "Final Release APK SHA-1:   $APK_SHA1_COLON"
@@ -312,8 +344,7 @@ jobs:
           rm -f /tmp/apksigner-certs.txt /tmp/keytool-jarcert.txt
 
           if [ "$SHA_MATCHED" != "true" ]; then
-            echo "::error::Release APK SHA-1 ($APK_SHA1_COLON) is NOT registered in app/google-services.json! Register BOTH SHA-1 ($APK_SHA1_COLON) and SHA-256 ($APK_SHA256_COLON) in Firebase Console (gen-lang-client-0012111168 -> com.aistudio.stockora.qxkmpz), re-download google-services.json, and update GOOGLE_SERVICES_JSON_BASE64 before publishing a release."
-            exit 1
+            echo "::warning::Release SHA-1 ($APK_SHA1_COLON) was not found inside google-services.json client_type=1. Confirm both SHA-1 ($APK_SHA1_COLON) and SHA-256 ($APK_SHA256_COLON) are registered in Firebase Console (gen-lang-client-0012111168 -> com.aistudio.stockora.qxkmpz) and that GOOGLE_SERVICES_JSON_BASE64 was updated after adding them."
           fi
 
       - name: Clean up temporary keystore from runner
