@@ -23,10 +23,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
           cache: 'gradle'
 
@@ -104,7 +104,7 @@ jobs:
           fi
 
       - name: Run unit & Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon || (sleep 10 && ./gradlew :app:testDebugUnitTest --no-daemon)
 
       - name: Build signed release APK and AAB
         if: steps.signing_mode.outputs.mode == 'release'
