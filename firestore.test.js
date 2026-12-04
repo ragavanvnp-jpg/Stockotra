@@ -347,3 +347,39 @@ test("Audit logs are strictly immutable; ghost fields, @DocumentId id key, and f
     })
   );
 });
+
+test("Email address alone never grants Super Admin or cross-tenant access", async () => {
+  const emailSpoofDb = testEnv.authenticatedContext("uid_email_only", {
+    email: "ragavanvnp@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const t = pastTime();
+
+  await assertSucceeds(
+    aliceDb.collection("companies").doc("cmp_isolated").set({
+      name: "Isolated Co",
+      industryType: "RETAIL",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "USD",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD"],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // User with email but no /admins/{uid} or superAdmin claim cannot access or self-promote
+  await assertFails(emailSpoofDb.collection("companies").doc("cmp_isolated").get());
+  await assertFails(emailSpoofDb.collection("admins").doc("uid_email_only").set({ active: true }));
+
+  // Verified superAdmin claim works for admin operations
+  const trueSuperAdminDb = testEnv.authenticatedContext("uid_true_admin", {
+    superAdmin: true,
+  }).firestore();
+  await assertSucceeds(trueSuperAdminDb.collection("companies").doc("cmp_isolated").get());
+});

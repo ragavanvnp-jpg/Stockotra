@@ -73,4 +73,31 @@ class ExampleUnitTest {
         assertFalse(map.containsKey("barcode"))
         assertEquals("cmp_1", map["companyId"])
     }
+
+    @Test
+    fun authTokenValidation_rejectsEmptyOrMalformedTokens() {
+        assertFalse(com.example.ui.auth.isValidJwtStructure(""))
+        assertFalse(com.example.ui.auth.isValidJwtStructure("ya29.access_token_only"))
+        assertFalse(com.example.ui.auth.isValidJwtStructure("header.payload"))
+        assertTrue(com.example.ui.auth.isValidJwtStructure("eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl"))
+    }
+
+    @Test
+    fun authErrorMapping_identifiesFirebaseAndOAuthErrorsCleanly() {
+        val (invCode, _, invMsg) = com.example.ui.auth.mapFirebaseAuthCode("ERROR_INVALID_CREDENTIAL", "bad token")
+        assertEquals("ERROR_INVALID_CREDENTIAL", invCode)
+        assertTrue(invMsg.contains("Web OAuth client"))
+
+        val (disabledCode, _, _) = com.example.ui.auth.mapFirebaseAuthCode("ERROR_USER_DISABLED", "disabled")
+        assertEquals("ERROR_USER_DISABLED", disabledCode)
+
+        val (notAllowedCode, _, _) = com.example.ui.auth.mapFirebaseAuthCode("ERROR_OPERATION_NOT_ALLOWED", "disabled")
+        assertEquals("ERROR_OPERATION_NOT_ALLOWED", notAllowedCode)
+
+        val apiDevErr = com.google.android.gms.common.api.ApiException(
+            com.google.android.gms.common.api.Status(com.google.android.gms.common.api.CommonStatusCodes.DEVELOPER_ERROR)
+        )
+        val mapped = com.example.ui.auth.mapAuthException(com.example.ui.auth.AuthStage.A_ACCOUNT_SELECTION, apiDevErr)
+        assertEquals("DEVELOPER_ERROR_10", mapped.errorCode)
+    }
 }

@@ -52,6 +52,25 @@ class StockoraRepository(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    // --- BACKEND TOKEN & SUPER ADMIN VERIFICATION ---
+
+    suspend fun verifyBackendSessionAndCheckAdmin(userId: String): Boolean {
+        val currentUser = auth.currentUser ?: return false
+        if (currentUser.uid != userId) return false
+        return try {
+            val tokenResult = currentUser.getIdToken(false).await()
+            if (tokenResult.token.isNullOrBlank()) return false
+            val hasAdminClaim = tokenResult.claims["superAdmin"] == true
+            if (hasAdminClaim) return true
+            val adminSnap = db.collection("admins").document(userId).get().await()
+            adminSnap.exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // --- USER PROFILE & PREFERENCES ---
 
     fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flow {

@@ -25,14 +25,12 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'ragavanvnp@gmail.com' && request.auth.token.email_verified == true)
+        request.auth.token.superAdmin == true
       );
     }
 
     function isSuperAdminList() {
-      return isSignedIn() &&
-        request.auth.token.email == 'ragavanvnp@gmail.com' &&
-        request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.superAdmin == true;
     }
 
     function isBoundedStringList(arr, maxLen) {

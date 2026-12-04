@@ -110,7 +110,8 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var authFailure by remember { mutableStateOf<com.example.ui.auth.AuthFailureDetails?>(null) }
+    var showDiagnostics by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -252,25 +253,86 @@ fun AuthScreen(
                 }
             }
 
-            errorMessage?.let { err ->
+            authFailure?.let { err ->
                 Surface(
-                    shape = MaterialTheme.shapes.small,
+                    shape = MaterialTheme.shapes.medium,
                     color = CrimsonSoft,
-                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f))
+                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("auth_error_card")
                 ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CrimsonDanger,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = err.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CrimsonDanger,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = Color.White.copy(alpha = 0.7f)
+                            ) {
+                                Text(
+                                    text = "${err.stage.code} • ${err.errorCode}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonDanger,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = err.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GraphiteGrey
+                        )
+                        if (err.trace.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showDiagnostics = !showDiagnostics },
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text(
+                                    text = if (showDiagnostics) "Hide Auth Diagnostics" else "Show Auth Diagnostics (${err.trace.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = RoyalBlue
+                                )
+                            }
+                            if (showDiagnostics) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        err.trace.forEach { line ->
+                                            Text(
+                                                text = line,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = GraphiteGrey
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             Button(
                 onClick = {
                     isLoading = true
-                    errorMessage = null
+                    authFailure = null
+                    showDiagnostics = false
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
@@ -278,13 +340,14 @@ fun AuthScreen(
                             isLoading = false
                             onAuthSuccess()
                         },
-                        onAuthError = { msg ->
+                        onAuthError = { details ->
                             isLoading = false
-                            errorMessage = msg
+                            authFailure = details
                         },
                         scope = scope,
-                        onAuthCancelled = {
+                        onAuthCancelled = { details ->
                             isLoading = false
+                            authFailure = details
                         }
                     )
                 },

@@ -82,8 +82,8 @@ class StockoraViewModel(
     val currentUserDisplayName: String
 ) : ViewModel() {
 
-    val isSuperAdmin: Boolean =
-        currentUserEmail.equals("ragavanvnp@gmail.com", ignoreCase = true)
+    private val _isSuperAdmin = MutableStateFlow(false)
+    val isSuperAdmin: StateFlow<Boolean> = _isSuperAdmin.asStateFlow()
 
     private val _selectedCompanyIdOverride = MutableStateFlow<String?>(null)
     private val _bannerMessage = MutableStateFlow<String?>(null)
@@ -94,6 +94,11 @@ class StockoraViewModel(
 
     init {
         viewModelScope.launch {
+            com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                com.example.ui.auth.AuthStage.G_BACKEND_AUTH_STARTED,
+                "Ensuring user profile and checking backend admin role"
+            )
+            _isSuperAdmin.value = repository.verifyBackendSessionAndCheckAdmin(currentUserId)
             repository.ensureUserProfile(
                 displayName = currentUserDisplayName,
                 email = currentUserEmail
@@ -120,14 +125,16 @@ class StockoraViewModel(
         repository.observeCompaniesForUser(currentUserId).unwrapFirestoreErrors("companies")
 
     private val superAdminCompaniesFlow: Flow<List<CompanyDoc>> =
-        if (isSuperAdmin) {
-            repository.observeAllCompaniesForSuperAdmin()
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    emit(emptyList())
-                }
-        } else {
-            flowOf(emptyList())
+        _isSuperAdmin.flatMapLatest { admin ->
+            if (admin) {
+                repository.observeAllCompaniesForSuperAdmin()
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        emit(emptyList())
+                    }
+            } else {
+                flowOf(emptyList())
+            }
         }
 
     private val activeCompanySelectionFlow: Flow<Pair<Result<UserProfileDoc?>, Result<List<CompanyDoc>>>> =
@@ -144,6 +151,12 @@ class StockoraViewModel(
             val (overrideId, adminCompanies) = extra
             val err = profileRes.exceptionOrNull() ?: companiesRes.exceptionOrNull()
             if (err != null) {
+                com.example.ui.auth.AuthDiagnosticLogger.recordFailure(
+                    com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
+                    "WORKSPACE_LOAD_ERROR",
+                    err.localizedMessage ?: "Failed to load workspace",
+                    err
+                )
                 flowOf(UiState.Error(err.localizedMessage ?: "Failed to load workspace"))
             } else {
                 val profile = profileRes.getOrNull()
@@ -152,7 +165,16 @@ class StockoraViewModel(
                 val activeCompany = companies.firstOrNull { it.id == preferredId }
                     ?: companies.firstOrNull()
 
+                com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                    com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
+                    "Companies=${companies.size}"
+                )
+
                 if (activeCompany == null) {
+                    com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                        com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
+                        "Onboarding / no company membership"
+                    )
                     flowOf(
                         UiState.Success(
                             WorkspaceSnapshot(
@@ -164,6 +186,10 @@ class StockoraViewModel(
                         )
                     )
                 } else {
+                    com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                        com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
+                        "Entered tenant workspace"
+                    )
                     observeCompanyWorkspace(profile, companies, activeCompany, adminCompanies)
                 }
             }

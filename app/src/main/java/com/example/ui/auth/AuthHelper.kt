@@ -2,25 +2,106 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+enum class AuthStage(val code: String, val label: String) {
+    A_ACCOUNT_SELECTION("A", "Google account selection completed"),
+    B_CREDENTIAL_RECEIVED("B", "Google ID token credential received"),
+    C_TOKEN_VALIDATED("C", "ID token validation and credential parsing completed"),
+    D_FIREBASE_SIGNIN_STARTED("D", "Firebase signInWithCredential started"),
+    E_FIREBASE_SIGNIN_RESULT("E", "Firebase signInWithCredential completed"),
+    F_CURRENT_USER_RETRIEVED("F", "Firebase currentUser retrieved"),
+    G_BACKEND_AUTH_STARTED("G", "STOCKORA backend token verification started"),
+    H_TENANT_CHECKED("H", "Company/tenant membership checked"),
+    I_DASHBOARD_READY("I", "Dashboard navigation completed")
+}
+
+data class AuthFailureDetails(
+    val stage: AuthStage,
+    val errorCode: String,
+    val title: String,
+    val message: String,
+    val trace: List<String>
+)
+
+object AuthDiagnosticLogger {
+    private const val TAG = "StockoraAuth"
+    private val _events = MutableStateFlow<List<String>>(emptyList())
+    val events: StateFlow<List<String>> = _events.asStateFlow()
+
+    fun reset() {
+        _events.value = emptyList()
+    }
+
+    fun recordStage(stage: AuthStage, detail: String = "OK") {
+        val entry = "[${stage.code}] ${stage.label}: ${sanitize(detail)}"
+        Log.i(TAG, entry)
+        _events.value = (_events.value + entry).takeLast(20)
+    }
+
+    fun recordFailure(stage: AuthStage, code: String, detail: String, throwable: Throwable? = null) {
+        val entry = "[${stage.code}] FAILED ($code): ${sanitize(detail)}"
+        if (throwable != null) {
+            Log.e(TAG, entry, throwable)
+        } else {
+            Log.e(TAG, entry)
+        }
+        _events.value = (_events.value + entry).takeLast(20)
+    }
+
+    private fun sanitize(input: String): String {
+        return input
+            .replace(Regex("eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+"), "[REDACTED_JWT]")
+            .replace(Regex("AIza[0-9A-Za-z_\\-]{20,}"), "[REDACTED_KEY]")
+            .take(220)
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun resolveWebClientId(context: Context): String? {
+    return try {
+        val id = context.getString(R.string.default_web_client_id).trim()
+        id.takeIf { it.isNotBlank() && it.contains("-") && it.contains(".") }
+    } catch (_: Exception) {
+        null
+    }
+}
 
 fun attemptAutoSignIn(
     context: Context,
@@ -29,13 +110,17 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onUnauthenticated()
+        return
+    }
+    val existingUser = Firebase.auth.currentUser
+    if (existingUser != null) {
+        AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Persisted session active")
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -51,13 +136,25 @@ fun attemptAutoSignIn(
         try {
             val cred = credentialManager.getCredential(context, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
+                val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                if (isValidJwtStructure(idToken)) {
+                    AuthDiagnosticLogger.recordStage(AuthStage.D_FIREBASE_SIGNIN_STARTED, "Auto sign-in")
+                    val result = Firebase.auth.signInWithCredential(
+                        GoogleAuthProvider.getCredential(idToken, null)
+                    ).await()
+                    val user = result.user ?: Firebase.auth.currentUser
+                    if (user != null) {
+                        user.getIdToken(false).await()
+                        AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Auto sign-in succeeded")
+                        AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Session established")
+                        onAuthSuccess()
+                        return@launch
+                    }
+                }
             }
-        } catch (_: Exception) {
+            onUnauthenticated()
+        } catch (e: Exception) {
+            Log.d("StockoraAuth", "Silent auto sign-in skipped: ${e::class.java.simpleName}")
             onUnauthenticated()
         }
     }
@@ -67,39 +164,293 @@ fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
     onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
+    onAuthError: (AuthFailureDetails) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (AuthFailureDetails?) -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    AuthDiagnosticLogger.reset()
+
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        val err = AuthFailureDetails(
+            stage = AuthStage.A_ACCOUNT_SELECTION,
+            errorCode = "MISSING_FIREBASE_CONFIG",
+            title = "Firebase Configuration Missing",
+            message = "This APK was built without google-services.json. Rebuild with the Firebase configuration for com.aistudio.stockora.",
+            trace = AuthDiagnosticLogger.events.value
+        )
+        AuthDiagnosticLogger.recordFailure(AuthStage.A_ACCOUNT_SELECTION, err.errorCode, err.message)
+        onAuthError(err)
         return
     }
+
+    val clientId = resolveWebClientId(context)
+    if (clientId == null) {
+        val err = AuthFailureDetails(
+            stage = AuthStage.A_ACCOUNT_SELECTION,
+            errorCode = "MISSING_OAUTH_CLIENT",
+            title = "Missing Web OAuth Client ID",
+            message = "default_web_client_id resource is missing or invalid. Verify Web OAuth client (client_type = 3) in google-services.json.",
+            trace = AuthDiagnosticLogger.events.value
+        )
+        AuthDiagnosticLogger.recordFailure(AuthStage.A_ACCOUNT_SELECTION, err.errorCode, err.message)
+        onAuthError(err)
+        return
+    }
+
+    val activityContext = context.findActivity()
+    if (activityContext == null) {
+        val err = AuthFailureDetails(
+            stage = AuthStage.A_ACCOUNT_SELECTION,
+            errorCode = "MISSING_ACTIVITY_CONTEXT",
+            title = "Unable to Launch Account Picker",
+            message = "Google Sign-In requires an active screen context. Please reopen STOCKORA and try again.",
+            trace = AuthDiagnosticLogger.events.value
+        )
+        AuthDiagnosticLogger.recordFailure(AuthStage.A_ACCOUNT_SELECTION, err.errorCode, err.message)
+        onAuthError(err)
+        return
+    }
+
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
+
     scope.launch {
+        var currentStage = AuthStage.A_ACCOUNT_SELECTION
         try {
-            val activityContext = context as? Activity
-                ?: throw IllegalStateException("Google Sign-In requires an Activity context.")
-            val cred = credentialManager.getCredential(activityContext, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Unexpected credential type returned by Google Sign-In.")
+            val response = credentialManager.getCredential(activityContext, request)
+            AuthDiagnosticLogger.recordStage(AuthStage.A_ACCOUNT_SELECTION)
+
+            currentStage = AuthStage.B_CREDENTIAL_RECEIVED
+            val cred = response.credential
+            if (cred !is CustomCredential || cred.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val failure = AuthFailureDetails(
+                    stage = currentStage,
+                    errorCode = "UNEXPECTED_CREDENTIAL_TYPE",
+                    title = "Invalid Google Credential Type",
+                    message = "Expected a Google ID token credential, received ${cred.type}.",
+                    trace = AuthDiagnosticLogger.events.value
+                )
+                AuthDiagnosticLogger.recordFailure(currentStage, failure.errorCode, failure.message)
+                onAuthError(failure)
+                return@launch
             }
+            AuthDiagnosticLogger.recordStage(AuthStage.B_CREDENTIAL_RECEIVED, "Type=${cred.type}")
+
+            currentStage = AuthStage.C_TOKEN_VALIDATED
+            val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
+            val idToken = googleCred.idToken
+            if (idToken.isBlank() || !isValidJwtStructure(idToken)) {
+                val failure = AuthFailureDetails(
+                    stage = currentStage,
+                    errorCode = "EMPTY_OR_MALFORMED_ID_TOKEN",
+                    title = "Invalid Google ID Token",
+                    message = "Google returned an empty or malformed ID token. Confirm serverClientId uses the Web OAuth client ID.",
+                    trace = AuthDiagnosticLogger.events.value
+                )
+                AuthDiagnosticLogger.recordFailure(currentStage, failure.errorCode, failure.message)
+                onAuthError(failure)
+                return@launch
+            }
+            AuthDiagnosticLogger.recordStage(AuthStage.C_TOKEN_VALIDATED, "JWT structure verified")
+
+            currentStage = AuthStage.D_FIREBASE_SIGNIN_STARTED
+            AuthDiagnosticLogger.recordStage(AuthStage.D_FIREBASE_SIGNIN_STARTED)
+            val authResult = Firebase.auth.signInWithCredential(
+                GoogleAuthProvider.getCredential(idToken, null)
+            ).await()
+
+            currentStage = AuthStage.E_FIREBASE_SIGNIN_RESULT
+            AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Firebase accepted Google credential")
+
+            currentStage = AuthStage.F_CURRENT_USER_RETRIEVED
+            val firebaseUser = authResult.user ?: Firebase.auth.currentUser
+            if (firebaseUser == null) {
+                val failure = AuthFailureDetails(
+                    stage = currentStage,
+                    errorCode = "NULL_CURRENT_USER",
+                    title = "Firebase Session Unavailable",
+                    message = "Firebase signInWithCredential completed, but currentUser is null.",
+                    trace = AuthDiagnosticLogger.events.value
+                )
+                AuthDiagnosticLogger.recordFailure(currentStage, failure.errorCode, failure.message)
+                onAuthError(failure)
+                return@launch
+            }
+            AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "UID length=${firebaseUser.uid.length}")
+
+            currentStage = AuthStage.G_BACKEND_AUTH_STARTED
+            AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED)
+            val tokenResult = firebaseUser.getIdToken(true).await()
+            if (tokenResult.token.isNullOrBlank()) {
+                val failure = AuthFailureDetails(
+                    stage = currentStage,
+                    errorCode = "EMPTY_FIREBASE_ID_TOKEN",
+                    title = "Backend Token Verification Failed",
+                    message = "Signed into Google, but could not obtain a valid Firebase ID token for STOCKORA.",
+                    trace = AuthDiagnosticLogger.events.value
+                )
+                AuthDiagnosticLogger.recordFailure(currentStage, failure.errorCode, failure.message)
+                onAuthError(failure)
+                return@launch
+            }
+            AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED, "Firebase ID token issued")
+            onAuthSuccess()
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            // Note: On release builds, Google Play Services also surfaces cancellation when
+            // the APK signing SHA-1/SHA-256 is not registered in Firebase / Google Cloud OAuth.
+            val msg = "Sign-in was cancelled or rejected by Google Play Services. If you selected an account and it returned immediately, verify this release APK's SHA-1 & SHA-256 fingerprints are registered in Firebase Console."
+            AuthDiagnosticLogger.recordFailure(currentStage, "SIGN_IN_CANCELLED_OR_SHA_MISMATCH", e.message ?: "Cancelled", e)
+            onAuthCancelled(
+                AuthFailureDetails(
+                    stage = currentStage,
+                    errorCode = "CANCELLED_OR_SHA_MISMATCH",
+                    title = "Google Sign-In Did Not Complete",
+                    message = msg,
+                    trace = AuthDiagnosticLogger.events.value
+                )
+            )
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            val mapped = mapAuthException(currentStage, e)
+            AuthDiagnosticLogger.recordFailure(currentStage, mapped.errorCode, mapped.message, e)
+            onAuthError(mapped)
         }
+    }
+}
+
+internal fun isValidJwtStructure(token: String): Boolean {
+    if (token.isBlank()) return false
+    val parts = token.split('.')
+    return parts.size == 3 && parts.all { it.isNotBlank() }
+}
+
+internal fun mapAuthException(stage: AuthStage, e: Throwable): AuthFailureDetails {
+    val apiEx = generateSequence(e) { it.cause }.filterIsInstance<ApiException>().firstOrNull()
+    val rawMsg = e.localizedMessage ?: e::class.java.simpleName
+
+    val (code, title, message) = when (e) {
+        is GetCredentialProviderConfigurationException -> Triple(
+            "PROVIDER_CONFIG_MISSING",
+            "Google Play Services Credential Config Missing",
+            "Credential Manager provider is unavailable or misconfigured on this device. Update Google Play Services and verify google-services.json."
+        )
+        is NoCredentialException -> Triple(
+            "NO_CREDENTIAL_AVAILABLE",
+            "No Eligible Google Credential",
+            "No Google account or matching OAuth credential was returned. Confirm package name and release SHA-1/SHA-256 are registered in Firebase."
+        )
+        is GoogleIdTokenParsingException -> Triple(
+            "TOKEN_PARSING_ERROR",
+            "Google ID Token Parsing Error",
+            "Could not parse the Google ID token credential returned by Play Services (${e::class.java.simpleName})."
+        )
+        is FirebaseNetworkException -> Triple(
+            "NETWORK_ERROR",
+            "Network Connection Error",
+            "Unable to reach Google or Firebase authentication servers. Check internet connectivity and retry."
+        )
+        is FirebaseAuthException -> mapFirebaseAuthCode(e.errorCode, rawMsg)
+        is GetCredentialException -> mapCredentialStatusError(e.type, rawMsg, apiEx?.statusCode)
+        else -> {
+            val statusCode = apiEx?.statusCode
+            when (statusCode) {
+                CommonStatusCodes.DEVELOPER_ERROR -> Triple(
+                    "DEVELOPER_ERROR_10",
+                    "OAuth Configuration Mismatch (Error 10)",
+                    "Android package name, release signing SHA-1/SHA-256, or Web OAuth client ID does not match Firebase Console."
+                )
+                12500 -> Triple(
+                    "SIGN_IN_FAILED_12500",
+                    "Google Sign-In Failed (Error 12500)",
+                    "Google Sign-In could not complete. Verify SHA-1/SHA-256 fingerprints and OAuth consent screen configuration in Firebase/Google Cloud."
+                )
+                CommonStatusCodes.NETWORK_ERROR -> Triple(
+                    "NETWORK_ERROR",
+                    "Network Connection Error",
+                    "Network error communicating with Google Play Services. Check connection and retry."
+                )
+                else -> Triple(
+                    statusCode?.let { "ERROR_$it" } ?: e::class.java.simpleName.uppercase(),
+                    "Authentication Failed",
+                    rawMsg
+                )
+            }
+        }
+    }
+
+    return AuthFailureDetails(
+        stage = stage,
+        errorCode = code,
+        title = title,
+        message = message,
+        trace = AuthDiagnosticLogger.events.value
+    )
+}
+
+internal fun mapFirebaseAuthCode(errorCode: String, rawMsg: String): Triple<String, String, String> {
+    return when (errorCode) {
+        "ERROR_INVALID_CREDENTIAL", "INVALID_CREDENTIAL" -> Triple(
+            errorCode,
+            "Invalid Firebase Credential",
+            "Firebase rejected the Google ID token ($errorCode). Verify Web OAuth client (client_type = 3) in Firebase matches default_web_client_id."
+        )
+        "ERROR_INVALID_CUSTOM_TOKEN" -> Triple(
+            errorCode,
+            "Invalid Authentication Token",
+            "Firebase rejected the token format ($errorCode). Ensure Google ID token authentication is used."
+        )
+        "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" -> Triple(
+            errorCode,
+            "Account Uses Different Sign-In Method",
+            "An account with this email already exists using a different sign-in provider ($errorCode)."
+        )
+        "ERROR_OPERATION_NOT_ALLOWED" -> Triple(
+            errorCode,
+            "Google Sign-In Disabled in Firebase",
+            "Google Sign-In provider is not enabled in Firebase Authentication Console ($errorCode)."
+        )
+        "ERROR_USER_DISABLED" -> Triple(
+            errorCode,
+            "Account Disabled",
+            "This user account has been disabled in Firebase Authentication ($errorCode)."
+        )
+        "ERROR_NETWORK_REQUEST_FAILED" -> Triple(
+            "NETWORK_ERROR",
+            "Network Error",
+            "Unable to contact Firebase Authentication ($errorCode). Check your internet connection."
+        )
+        else -> Triple(
+            errorCode.ifBlank { "FIREBASE_AUTH_ERROR" },
+            "Firebase Authentication Error",
+            "$errorCode: $rawMsg"
+        )
+    }
+}
+
+private fun mapCredentialStatusError(type: String, rawMsg: String, statusCode: Int?): Triple<String, String, String> {
+    val upper = "$type $rawMsg".uppercase()
+    return when {
+        statusCode == 10 || upper.contains("DEVELOPER_ERROR") || upper.contains("10:") -> Triple(
+            "DEVELOPER_ERROR_10",
+            "OAuth SHA / Package Mismatch (Error 10)",
+            "Google Play Services returned DEVELOPER_ERROR (10). Confirm this release APK's SHA-1 & SHA-256 and package name are registered in Firebase and google-services.json is updated."
+        )
+        statusCode == 12500 || upper.contains("12500") || upper.contains("SIGN_IN_FAILED") -> Triple(
+            "SIGN_IN_FAILED_12500",
+            "Google Sign-In Failed (12500)",
+            "Google Sign-In failed with status 12500. Verify OAuth client configuration, SHA fingerprints, and Firebase Google provider settings."
+        )
+        upper.contains("NETWORK") || statusCode == CommonStatusCodes.NETWORK_ERROR -> Triple(
+            "NETWORK_ERROR",
+            "Network Connection Error",
+            "Network error during Google Sign-In. Check connection and try again."
+        )
+        else -> Triple(
+            statusCode?.let { "CREDENTIAL_ERROR_$it" } ?: "CREDENTIAL_ERROR",
+            "Google Credential Error",
+            rawMsg
+        )
     }
 }
 
@@ -113,9 +464,10 @@ fun signOut(
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
+                Log.w("StockoraAuth", "Failed to clear credential state: ${e.message}")
             } finally {
                 Firebase.auth.signOut()
+                AuthDiagnosticLogger.reset()
                 onSignOutComplete()
             }
         }

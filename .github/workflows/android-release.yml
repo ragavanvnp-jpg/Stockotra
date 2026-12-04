@@ -144,7 +144,19 @@ jobs:
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" "$ANDROID_SDK_ROOT/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose "$TARGET_APK"
+            "$APKSIGNER" verify --verbose --print-certs "$TARGET_APK" | tee apk-certs.txt
+            APK_SHA1=$(grep -i "Signer #1 certificate SHA-1 digest:" apk-certs.txt | awk '{print tolower($NF)}' | tr -d ':')
+            APK_SHA256=$(grep -i "Signer #1 certificate SHA-256 digest:" apk-certs.txt | awk '{print tolower($NF)}' | tr -d ':')
+            echo "APK SHA-1 (no colons): $APK_SHA1"
+            echo "APK SHA-256 (no colons): $APK_SHA256"
+            if [ -n "$APK_SHA1" ] && [ -f app/google-services.json ]; then
+              if ! grep -qi "$APK_SHA1" app/google-services.json; then
+                echo "::warning::Signing certificate SHA-1 ($APK_SHA1) is NOT listed in app/google-services.json! Google Sign-In on devices will fail until this SHA-1 and SHA-256 are registered in Firebase Console and GOOGLE_SERVICES_JSON_BASE64 is updated."
+              else
+                echo "Verified APK signing SHA-1 is registered in app/google-services.json."
+              fi
+            fi
+            rm -f apk-certs.txt
           fi
 
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')

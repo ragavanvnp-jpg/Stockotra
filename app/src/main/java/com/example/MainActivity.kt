@@ -65,16 +65,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun StockoraRootApp() {
+    val context = LocalContext.current
+    val firebaseInitialized = remember(context) {
+        com.google.firebase.FirebaseApp.getApps(context).isNotEmpty()
+    }
     var showSplash by remember { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+    var currentUser by remember {
+        mutableStateOf<FirebaseUser?>(if (firebaseInitialized) Firebase.auth.currentUser else null)
+    }
     var preAuthLanguage by remember { mutableStateOf(AppLanguage.EN) }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    if (firebaseInitialized) {
+        DisposableEffect(Unit) {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            Firebase.auth.addAuthStateListener(listener)
+            onDispose { Firebase.auth.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     if (showSplash) {
@@ -95,7 +103,11 @@ fun StockoraRootApp() {
                 AuthScreen(
                     selectedLanguage = preAuthLanguage,
                     onLanguageSelected = { preAuthLanguage = it },
-                    onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                    onAuthSuccess = {
+                        if (firebaseInitialized) {
+                            currentUser = Firebase.auth.currentUser
+                        }
+                    }
                 )
             }
         }
@@ -146,6 +158,7 @@ private fun AuthenticatedWorkspaceShell(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isSuperAdmin by viewModel.isSuperAdmin.collectAsStateWithLifecycle()
 
     val snapshot = (uiState as? UiState.Success)?.data
     val activeCompany = snapshot?.activeCompany
@@ -247,15 +260,66 @@ private fun AuthenticatedWorkspaceShell(
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     StockoraBrandBadge()
+                                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Google Sign-In Verified • No Company Workspace Yet",
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                text = "Signed in as ${currentUserEmail ?: currentUserDisplayName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "User ID for admin invites: $currentUserId",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
                                     EmptyStateView(
                                         title = "Launch Your First Company Workspace",
-                                        hint = "Create an isolated multi-tenant workspace with industry templates, inventory tracking, VAT rules, and role permissions.",
+                                        hint = "Create an isolated multi-tenant workspace now, or share your User ID above with a Company Admin to join an existing workspace.",
                                         actionLabel = localizedStrings.createWorkspace,
                                         onAction = { showCreateWorkspaceDialog = true }
                                     )
                                     TextButton(
                                         onClick = { signOut(credentialManager, scope) }
                                     ) {
+                                        Text(localizedStrings.signOut)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (data.activeMember != null && !data.activeMember!!.active && data.activeCompany.ownerId != currentUserId) {
+                        Scaffold(
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            contentWindowInsets = WindowInsets.safeDrawing
+                        ) { padding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(padding)
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    modifier = Modifier.widthIn(max = 520.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    StockoraBrandBadge()
+                                    EmptyStateView(
+                                        title = "Workspace Access Pending or Inactive",
+                                        hint = "Your membership in ${data.activeCompany.name} is currently inactive. Contact your Company Admin or launch a new workspace.",
+                                        actionLabel = localizedStrings.createWorkspace,
+                                        onAction = { showCreateWorkspaceDialog = true }
+                                    )
+                                    TextButton(onClick = { signOut(credentialManager, scope) }) {
                                         Text(localizedStrings.signOut)
                                     }
                                 }
@@ -322,7 +386,7 @@ private fun AuthenticatedWorkspaceShell(
 
                                         StockoraTab.WORKSPACE -> WorkspaceSettingsScreen(
                                             snapshot = data,
-                                            isSuperAdmin = viewModel.isSuperAdmin,
+                                            isSuperAdmin = isSuperAdmin,
                                             selectedLanguage = activeLanguage,
                                             selectedTheme = themeMode,
                                             onLanguageChange = { lang ->
