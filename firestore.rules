@@ -71,6 +71,37 @@ service cloud.firestore {
       );
     }
 
+    function isV2CompanyAdmin(companyId) {
+      return isSignedIn() && (
+        isSuperAdmin() ||
+        (hasMemberDoc(companyId) &&
+          memberDoc(companyId).active == true &&
+          memberDoc(companyId).role == 'COMPANY_ADMIN') ||
+        (isCompanyOwner(companyId) &&
+          (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER'))
+      );
+    }
+
+    function hasV2OperationalPerm(companyId, perm) {
+      return isSignedIn() && (
+        isV2CompanyAdmin(companyId) ||
+        (hasMemberDoc(companyId) &&
+          memberDoc(companyId).active == true &&
+          memberDoc(companyId).role != 'COMPANY_OWNER' &&
+          perm in memberDoc(companyId).permissions)
+      );
+    }
+
+    function hasAnyV2OperationalPerm(companyId, perms) {
+      return isSignedIn() && (
+        isV2CompanyAdmin(companyId) ||
+        (hasMemberDoc(companyId) &&
+          memberDoc(companyId).active == true &&
+          memberDoc(companyId).role != 'COMPANY_OWNER' &&
+          memberDoc(companyId).permissions.hasAny(perms))
+      );
+    }
+
     // --- VALIDATION HELPERS ---
 
     function isValidUserProfile(data) {
@@ -113,6 +144,10 @@ service cloud.firestore {
         isBoundedStringList(data.permissions, 20) &&
         (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
         data.active is bool &&
+        (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
+        (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64)) &&
+        (!('assignedShiftId' in data) || (data.assignedShiftId is string && data.assignedShiftId.size() <= 128)) &&
+        (!('assignedModules' in data) || isBoundedStringList(data.assignedModules, 30)) &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -148,6 +183,11 @@ service cloud.firestore {
         (!('cylinderCapacity' in data) || (data.cylinderCapacity is string && data.cylinderCapacity.size() <= 32)) &&
         (!('batchNumber' in data) || (data.batchNumber is string && data.batchNumber.size() <= 64)) &&
         (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 64)) &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 80)) &&
+        (!('imageRef' in data) || (data.imageRef is string && data.imageRef.size() <= 240)) &&
+        (!('costingMethod' in data) || (data.costingMethod in ['WEIGHTED_AVG', 'FIFO', 'LATEST'])) &&
+        (!('mfgDateEpochMs' in data) || (data.mfgDateEpochMs is int && data.mfgDateEpochMs >= 0)) &&
+        (!('expiryDateEpochMs' in data) || (data.expiryDateEpochMs is int && data.expiryDateEpochMs >= 0)) &&
         data.active is bool &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -232,6 +272,123 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSupplier(data, companyId) {
+      return data.companyId == companyId &&
+        data.supplierCode is string && data.supplierCode.size() >= 1 && data.supplierCode.size() <= 32 &&
+        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+        data.paymentTermsDays is int && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365 &&
+        data.creditLimit is number && data.creditLimit >= 0 &&
+        data.openingBalance is number &&
+        data.currentBalance is number &&
+        data.totalPurchased is number && data.totalPurchased >= 0 &&
+        data.totalPaid is number && data.totalPaid >= 0 &&
+        data.active is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPurchaseOrder(data, companyId) {
+      return data.companyId == companyId &&
+        data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 48 &&
+        data.status in ['DRAFT', 'PURCHASE_ORDER', 'PARTIALLY_RECEIVED', 'RECEIVED', 'RETURNED', 'CANCELLED'] &&
+        data.supplierId is string && data.supplierId.size() >= 1 && data.supplierId.size() <= 128 &&
+        data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 120 &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.discountTotal is number && data.discountTotal >= 0 &&
+        data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100 &&
+        data.vatAmount is number && data.vatAmount >= 0 &&
+        data.grandTotal is number && data.grandTotal >= 0 &&
+        data.paidAmount is number && data.paidAmount >= 0 &&
+        data.items is list && data.items.size() <= 50 &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTrackedItem(data, companyId) {
+      return data.companyId == companyId &&
+        data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 64 &&
+        data.activeQrCode is string && data.activeQrCode.size() >= 1 && data.activeQrCode.size() <= 128 &&
+        data.qrHistory is list && data.qrHistory.size() <= 50 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.status in ['AVAILABLE', 'FULL', 'EMPTY', 'RESERVED', 'IN_TRANSIT', 'DELIVERED', 'DAMAGED', 'RETIRED'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockMovement(data, companyId) {
+      return data.companyId == companyId &&
+        data.movementType in ['PURCHASE_IN', 'PURCHASE_RETURN', 'SALE_OUT', 'TRANSFER_OUT', 'TRANSFER_IN', 'CYCLE_ADJUSTMENT', 'QR_SCAN_OP', 'MANUAL_ADJUSTMENT'] &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.qtyIn is int && data.qtyIn >= 0 &&
+        data.qtyOut is int && data.qtyOut >= 0 &&
+        data.previousStock is int &&
+        data.newStock is int &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
+        data.createdByUid == request.auth.uid &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidShiftConfig(data, companyId) {
+      return data.companyId == companyId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.shiftType in ['MORNING', 'EVENING', 'NIGHT', 'CUSTOM'] &&
+        data.startMinuteOfDay is int && data.startMinuteOfDay >= 0 && data.startMinuteOfDay <= 1439 &&
+        data.endMinuteOfDay is int && data.endMinuteOfDay >= 0 && data.endMinuteOfDay <= 1439 &&
+        data.crossesMidnight is bool &&
+        data.graceMinutes is int && data.graceMinutes >= 0 && data.graceMinutes <= 180 &&
+        data.breakDurationMinutes is int && data.breakDurationMinutes >= 0 && data.breakDurationMinutes <= 240 &&
+        data.overtimeThresholdMinutes is int && data.overtimeThresholdMinutes >= 60 && data.overtimeThresholdMinutes <= 960 &&
+        data.active is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAttendancePolicy(data, companyId) {
+      return data.companyId == companyId &&
+        data.geofenceEnabled is bool &&
+        data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 80 &&
+        data.latitude is number && data.longitude is number &&
+        data.radiusMeters is number && data.radiusMeters >= 25 && data.radiusMeters <= 25000 &&
+        data.selfieRetentionDays is int && data.selfieRetentionDays >= 7 && data.selfieRetentionDays <= 365 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAttendancePunch(data, companyId) {
+      return data.companyId == companyId &&
+        data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+        data.punchType in ['DUTY_IN', 'DUTY_OUT', 'BREAK_START', 'BREAK_END'] &&
+        data.localDateYmd is string && data.localDateYmd.size() == 10 &&
+        data.deviceCapturedEpochMs is int && data.deviceCapturedEpochMs > 0 &&
+        data.gpsStatus in ['VERIFIED', 'OUTSIDE_GEOFENCE', 'UNAVAILABLE_EXCEPTION'] &&
+        data.verificationStatus in ['SERVER_VERIFIED', 'PENDING_VERIFICATION'] &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockVerification(data, companyId) {
+      return data.companyId == companyId &&
+        data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.systemStock is int &&
+        data.countedStock is int && data.countedStock >= 0 &&
+        data.status in ['PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
+        data.countedByUid is string && data.countedByUid.size() >= 1 && data.countedByUid.size() <= 128 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- COLLECTION RULES ---
 
     match /admins/{adminId} {
@@ -287,7 +444,7 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(memberId) &&
           isValidCompanyMember(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['companyId', 'userId', 'email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['companyId', 'userId', 'email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules', 'memberUids', 'createdAt', 'updatedAt']) &&
           (
             isSuperAdmin() ||
             isCompanyOwner(companyId) ||
@@ -298,8 +455,10 @@ service cloud.firestore {
           incoming().companyId == existing().companyId &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'memberUids', 'updatedAt']);
+          (
+            (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'permissions', 'branchId', 'active', 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules', 'memberUids', 'updatedAt'])
+          );
         allow delete: if isSignedIn() && isValidId(memberId) &&
           (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
       }
@@ -328,14 +487,14 @@ service cloud.firestore {
           isValidProduct(incoming(), companyId) &&
           (hasCompanyPermission(companyId, 'CREATE') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
           incoming().keys().hasAll(['companyId', 'sku', 'name', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'trackBatch', 'trackSerial', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['companyId', 'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'active', 'memberUids', 'createdAt', 'updatedAt']);
+          incoming().keys().hasOnly(['companyId', 'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs', 'active', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(productId) &&
           isValidProduct(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (
-            (hasCompanyPermission(companyId, 'EDIT') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'active', 'memberUids', 'updatedAt'])
+            (hasCompanyPermission(companyId, 'EDIT') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'CREATE')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs', 'active', 'memberUids', 'updatedAt'])
           );
         allow delete: if isSignedIn() && isValidId(productId) && hasCompanyPermission(companyId, 'DELETE');
       }
@@ -426,6 +585,131 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['markedRead', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(notificationId) && isCompanyMember(companyId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(supplierId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(supplierId) &&
+          isValidSupplier(incoming(), companyId) &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE']);
+        allow update: if isSignedIn() && isValidId(supplierId) &&
+          isValidSupplier(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          hasAnyV2OperationalPerm(companyId, ['EDIT', 'CREATE']);
+        allow delete: if isSignedIn() && isValidId(supplierId) && isV2CompanyAdmin(companyId);
+      }
+
+      match /purchaseOrders/{poId} {
+        allow get: if isValidId(poId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(poId) &&
+          isValidPurchaseOrder(incoming(), companyId) &&
+          incoming().createdByUid == request.auth.uid &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE']);
+        allow update: if isSignedIn() && isValidId(poId) &&
+          isValidPurchaseOrder(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          hasAnyV2OperationalPerm(companyId, ['EDIT', 'APPROVE']);
+        allow delete: if isSignedIn() && isValidId(poId) && isV2CompanyAdmin(companyId);
+      }
+
+      match /trackedItems/{itemId} {
+        allow get: if isValidId(itemId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(itemId) &&
+          isValidTrackedItem(incoming(), companyId) &&
+          incoming().createdByUid == request.auth.uid &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
+        allow update: if isSignedIn() && isValidId(itemId) &&
+          isValidTrackedItem(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().itemId == existing().itemId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isV2CompanyAdmin(companyId) ||
+            (
+              incoming().activeQrCode == existing().activeQrCode &&
+              incoming().qrHistory == existing().qrHistory &&
+              hasAnyV2OperationalPerm(companyId, ['EDIT', 'CREATE', 'MANAGE_INVENTORY'])
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /stockMovements/{movementId} {
+        allow get: if isValidId(movementId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(movementId) &&
+          isValidStockMovement(incoming(), companyId) &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
+        allow update, delete: if false;
+      }
+
+      match /shiftConfigs/{shiftId} {
+        allow get: if isValidId(shiftId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create, update: if isSignedIn() && isValidId(shiftId) &&
+          isValidShiftConfig(incoming(), companyId) &&
+          isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(shiftId) && isV2CompanyAdmin(companyId);
+      }
+
+      match /attendancePolicies/{policyId} {
+        allow get: if isValidId(policyId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create, update: if isSignedIn() && isValidId(policyId) &&
+          isValidAttendancePolicy(incoming(), companyId) &&
+          isV2CompanyAdmin(companyId);
+        allow delete: if false;
+      }
+
+      match /attendancePunches/{punchId} {
+        allow get: if isValidId(punchId) && isSignedIn() && (
+          isSuperAdmin() ||
+          isV2CompanyAdmin(companyId) ||
+          (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role in ['COMPANY_OWNER', 'MANAGER', 'SUPERVISOR']) ||
+          (isCompanyMember(companyId) && existing().staffUid == request.auth.uid)
+        );
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList()) && (
+          isSuperAdmin() ||
+          isV2CompanyAdmin(companyId) ||
+          (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role in ['COMPANY_OWNER', 'MANAGER', 'SUPERVISOR']) ||
+          resource.data.staffUid == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(punchId) &&
+          isValidAttendancePunch(incoming(), companyId) &&
+          incoming().staffUid == request.auth.uid &&
+          isCompanyMember(companyId) &&
+          (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER');
+        allow update: if isSignedIn() && isValidId(punchId) &&
+          isV2CompanyAdmin(companyId) &&
+          isValidAttendancePunch(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().staffUid == existing().staffUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().correctedByUid == request.auth.uid &&
+          incoming().correctionReason is string && incoming().correctionReason.size() >= 3 &&
+          incoming().originalPunchEpochMs is int && incoming().originalPunchEpochMs > 0;
+        allow delete: if false;
+      }
+
+      match /stockVerifications/{verificationId} {
+        allow get: if isValidId(verificationId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(verificationId) &&
+          isValidStockVerification(incoming(), companyId) &&
+          incoming().countedByUid == request.auth.uid &&
+          incoming().status == 'PENDING_APPROVAL' &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
+        allow update: if isSignedIn() && isValidId(verificationId) &&
+          isValidStockVerification(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().createdAt == existing().createdAt &&
+          isV2CompanyAdmin(companyId);
+        allow delete: if false;
       }
     }
   }

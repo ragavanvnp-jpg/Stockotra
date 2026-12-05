@@ -4,16 +4,54 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [OfflineQueueEntity::class, CachedProductEntity::class],
-    version = 1,
+    entities = [
+        OfflineQueueEntity::class,
+        CachedProductEntity::class,
+        OfflineAttendancePunchEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class StockoraDatabase : RoomDatabase() {
     abstract fun stockoraDao(): StockoraDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_attendance_punches` (
+                        `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                        `companyId` TEXT NOT NULL,
+                        `staffUid` TEXT NOT NULL,
+                        `staffName` TEXT NOT NULL,
+                        `staffRole` TEXT NOT NULL,
+                        `shiftId` TEXT,
+                        `shiftName` TEXT,
+                        `punchType` TEXT NOT NULL,
+                        `localDateYmd` TEXT NOT NULL,
+                        `deviceCapturedEpochMs` INTEGER NOT NULL,
+                        `latitude` REAL,
+                        `longitude` REAL,
+                        `accuracyMeters` REAL,
+                        `gpsStatus` TEXT NOT NULL,
+                        `gpsDistanceMeters` REAL,
+                        `geofenceOverrideReason` TEXT,
+                        `selfieLocalRef` TEXT,
+                        `selfieSha256` TEXT,
+                        `syncState` TEXT NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `lastError` TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StockoraDatabase? = null
 
@@ -23,7 +61,8 @@ abstract class StockoraDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockoraDatabase::class.java,
                     "stockora_offline.db"
-                ).fallbackToDestructiveMigration(dropAllTables = false)
+                ).addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -44,7 +44,10 @@ enum class SaasModule(val title: String) {
     USERS_ROLES("User & Role Security"),
     BATCH_TRACKING("Batch Tracking"),
     SERIAL_TRACKING("Serial Numbers"),
-    CYLINDER_EXCHANGE("Cylinder Exchange");
+    CYLINDER_EXCHANGE("Cylinder Exchange"),
+    PURCHASE_COMPANIES("Purchase Companies"),
+    STAFF_ATTENDANCE("Staff Duty & Attendance"),
+    STOCK_VERIFICATION("Stock Verification");
 
     companion object {
         fun defaultFor(industry: IndustryType): List<String> {
@@ -54,6 +57,7 @@ enum class SaasModule(val title: String) {
                 CATEGORIES.name,
                 INVENTORY.name,
                 PURCHASES.name,
+                PURCHASE_COMPANIES.name,
                 SALES.name,
                 CUSTOMERS.name,
                 SUPPLIERS.name,
@@ -62,6 +66,8 @@ enum class SaasModule(val title: String) {
                 TRANSFERS.name,
                 RETURNS.name,
                 QR_BARCODE.name,
+                STOCK_VERIFICATION.name,
+                STAFF_ATTENDANCE.name,
                 EXPENSES.name,
                 PAYMENTS.name,
                 TAX_VAT.name,
@@ -189,6 +195,108 @@ enum class PartyType(val label: String) {
     companion object {
         fun fromRaw(raw: String?): PartyType =
             entries.firstOrNull { it.name == raw } ?: CUSTOMER
+    }
+}
+
+enum class PurchaseStatus(val label: String, val increasesStock: Boolean) {
+    DRAFT("Draft", false),
+    PURCHASE_ORDER("Purchase Order", false),
+    PARTIALLY_RECEIVED("Partially Received", true),
+    RECEIVED("Received", true),
+    RETURNED("Purchase Return", false),
+    CANCELLED("Cancelled", false);
+
+    companion object {
+        fun fromRaw(raw: String?): PurchaseStatus =
+            entries.firstOrNull { it.name == raw } ?: DRAFT
+    }
+}
+
+enum class TrackedItemStatus(val label: String) {
+    AVAILABLE("Available"),
+    FULL("Full"),
+    EMPTY("Empty"),
+    RESERVED("Reserved"),
+    IN_TRANSIT("In Transit"),
+    DELIVERED("Delivered"),
+    DAMAGED("Damaged"),
+    RETIRED("Retired");
+
+    companion object {
+        fun fromRaw(raw: String?): TrackedItemStatus =
+            entries.firstOrNull { it.name == raw } ?: AVAILABLE
+    }
+}
+
+enum class StockMovementType(val label: String) {
+    PURCHASE_IN("Purchase Receiving"),
+    PURCHASE_RETURN("Purchase Return"),
+    SALE_OUT("Sale Issue"),
+    TRANSFER_OUT("Transfer Out"),
+    TRANSFER_IN("Transfer In"),
+    CYCLE_ADJUSTMENT("Cycle Count Adjustment"),
+    QR_SCAN_OP("QR Scan Operation"),
+    MANUAL_ADJUSTMENT("Manual Adjustment");
+
+    companion object {
+        fun fromRaw(raw: String?): StockMovementType =
+            entries.firstOrNull { it.name == raw } ?: MANUAL_ADJUSTMENT
+    }
+}
+
+enum class CostingMethod(val label: String) {
+    WEIGHTED_AVG("Weighted Average"),
+    FIFO("FIFO"),
+    LATEST("Latest Cost");
+
+    companion object {
+        fun fromRaw(raw: String?): CostingMethod =
+            entries.firstOrNull { it.name == raw } ?: WEIGHTED_AVG
+    }
+}
+
+enum class PunchType(val label: String) {
+    DUTY_IN("Duty IN"),
+    DUTY_OUT("Duty OUT"),
+    BREAK_START("Break Start"),
+    BREAK_END("Break End");
+
+    companion object {
+        fun fromRaw(raw: String?): PunchType =
+            entries.firstOrNull { it.name == raw } ?: DUTY_IN
+    }
+}
+
+enum class ShiftType(val label: String) {
+    MORNING("Morning Shift"),
+    EVENING("Evening Shift"),
+    NIGHT("Night Shift"),
+    CUSTOM("Custom Shift");
+
+    companion object {
+        fun fromRaw(raw: String?): ShiftType =
+            entries.firstOrNull { it.name == raw } ?: MORNING
+    }
+}
+
+enum class GpsVerificationStatus(val label: String) {
+    VERIFIED("Verified"),
+    OUTSIDE_GEOFENCE("Outside Geofence"),
+    UNAVAILABLE_EXCEPTION("GPS Unavailable (Exception)");
+
+    companion object {
+        fun fromRaw(raw: String?): GpsVerificationStatus =
+            entries.firstOrNull { it.name == raw } ?: UNAVAILABLE_EXCEPTION
+    }
+}
+
+enum class PunchVerificationStatus(val label: String) {
+    SERVER_VERIFIED("Verified"),
+    PENDING_VERIFICATION("Pending Verification");
+
+    companion object {
+        fun fromRaw(raw: String?): PunchVerificationStatus =
+            entries.firstOrNull { it.name == raw } ?: SERVER_VERIFIED
     }
 }
 

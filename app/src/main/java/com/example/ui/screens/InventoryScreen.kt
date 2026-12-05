@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
@@ -32,14 +33,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.barcode.BarcodeGraphic
+import com.example.core.barcode.DualQrCodeCodec
 import com.example.core.barcode.QrMatrixGraphic
 import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.logic.AttendanceCalculator
+import com.example.domain.logic.ExpiryAlertState
+import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.WorkspaceSnapshot
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 @Composable
 fun InventoryScreen(
@@ -47,7 +54,8 @@ fun InventoryScreen(
     onSaveProduct: (ProductDoc) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onSaveCategory: (CategoryDoc) -> Unit,
-    onSaveLocation: (LocationDoc) -> Unit
+    onSaveLocation: (LocationDoc) -> Unit,
+    onOpenSmartScan: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -153,6 +161,19 @@ fun InventoryScreen(
                         }
                     }
 
+                    if (snapshot.isModuleEnabled(SaasModule.QR_BARCODE)) {
+                        item {
+                            OutlinedButton(
+                                onClick = onOpenSmartScan,
+                                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("inventory_open_smart_scan_button")
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("STOCKORA SMART SCAN (Dual QR / Cycle Count / Labels)")
+                            }
+                        }
+                    }
+
                     if (canManageInventory) {
                         item {
                             Button(
@@ -230,6 +251,18 @@ fun InventoryScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.Medium
                                             )
+                                            if (!prod.brand.isNullOrBlank()) {
+                                                Text("Brand: ${prod.brand} • ${CostingMethod.fromRaw(prod.costingMethod).label}", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
+                                            }
+                                            val expState = StockInventoryLogic.classifyExpiry(prod.expiryDateEpochMs)
+                                            if (expState == ExpiryAlertState.EXPIRED || expState == ExpiryAlertState.EXPIRING_SOON) {
+                                                Text(
+                                                    "Expiry Alert: ${expState.label} (${prod.expiryDateEpochMs?.let { AttendanceCalculator.formatDubaiDateYmd(it) } ?: ""})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = CrimsonDanger,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                             if (!prod.cylinderCapacity.isNullOrBlank()) {
                                                 Text("Cylinder: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = ElectricBlue)
                                             }
@@ -458,7 +491,7 @@ fun InventoryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(prod.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    QrMatrixGraphic(payload = "${company.id}|${prod.sku}|$codeValue")
+                    QrMatrixGraphic(payload = DualQrCodeCodec.encodeProductQr(company.id, prod.id, prod.sku))
                     BarcodeGraphic(code = codeValue, modifier = Modifier.fillMaxWidth())
                     Text(
                         formatMoney(prod.sellingPrice, company.currencyCode),
@@ -496,9 +529,21 @@ private fun ProductEditorDialog(
     var sellText by remember { mutableStateOf(initial.sellingPrice.toString()) }
     var qtyText by remember { mutableStateOf(initial.stockQuantity.toString()) }
     var reorderText by remember { mutableStateOf(initial.reorderLevel.toString()) }
+    var brand by remember { mutableStateOf(initial.brand.orEmpty()) }
+    var imageRef by remember { mutableStateOf(initial.imageRef.orEmpty()) }
+    var costingMethod by remember { mutableStateOf(CostingMethod.fromRaw(initial.costingMethod)) }
+    var expiryDateText by remember {
+        mutableStateOf(
+            initial.expiryDateEpochMs?.takeIf { it > 0L }?.let { AttendanceCalculator.formatDubaiDateYmd(it) }.orEmpty()
+        )
+    }
     var cylinderCapacity by remember { mutableStateOf(initial.cylinderCapacity.orEmpty()) }
     var batchNo by remember { mutableStateOf(initial.batchNumber.orEmpty()) }
     var serialNo by remember { mutableStateOf(initial.serialNumber.orEmpty()) }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { imageRef = it.toString() }
+    }
 
     val uoms = listOf("PCS", "KG", "LITER", "BOX", "METER", "SET", "CYLINDER")
 
@@ -517,6 +562,16 @@ private fun ProductEditorDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU *") }, singleLine = true, modifier = Modifier.weight(1f).testTag("product_sku_input"))
                     OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text("Barcode") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = brand, onValueChange = { brand = it }, label = { Text("Brand") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = expiryDateText, onValueChange = { expiryDateText = it }, label = { Text("Expiry (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Text("Costing Valuation Method", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CostingMethod.entries.forEach { m ->
+                        FilterChip(selected = costingMethod == m, onClick = { costingMethod = m }, label = { Text(m.label) })
+                    }
                 }
                 if (categories.isNotEmpty()) {
                     Text("Category", style = MaterialTheme.typography.labelMedium)
@@ -540,6 +595,12 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Stock Qty") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = reorderText, onValueChange = { reorderText = it }, label = { Text("Reorder At") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                OutlinedButton(
+                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (imageRef.isBlank()) "Pick Product Photo (Photo Picker)" else "Product Image Attached ✓")
+                }
                 if (showGasFields) {
                     OutlinedTextField(value = cylinderCapacity, onValueChange = { cylinderCapacity = it }, label = { Text("Cylinder Capacity (e.g. 12 KG)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
@@ -556,11 +617,22 @@ private fun ProductEditorDialog(
                 enabled = name.trim().isNotEmpty() && sku.trim().isNotEmpty(),
                 modifier = Modifier.testTag("save_product_button"),
                 onClick = {
+                    val parsedExpiry = expiryDateText.trim().takeIf { it.length == 10 }?.let { raw ->
+                        runCatching {
+                            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                                timeZone = AttendanceCalculator.dubaiTimeZone
+                            }.parse(raw)?.time
+                        }.getOrNull()
+                    }
                     onSave(
                         initial.copy(
                             sku = sku.trim().uppercase(),
                             barcode = barcode.trim().ifBlank { null },
                             name = name.trim(),
+                            brand = brand.trim().ifBlank { null },
+                            imageRef = imageRef.trim().ifBlank { null },
+                            costingMethod = costingMethod.name,
+                            expiryDateEpochMs = parsedExpiry,
                             categoryName = categoryName.ifBlank { null },
                             unitOfMeasure = uom,
                             costPrice = (costText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),

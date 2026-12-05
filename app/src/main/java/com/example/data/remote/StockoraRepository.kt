@@ -217,15 +217,15 @@ class StockoraRepository(
             // 1. Create tenant company document first
             db.collection("companies").document(companyId).set(company.toCreateMap()).await()
 
-            // 2. Create Company Owner RBAC membership doc
+            // 2. Create Company Admin RBAC membership doc for workspace creator (preserves ownerId)
             val ownerMember = CompanyMemberDoc(
                 id = uid,
                 companyId = companyId,
                 userId = uid,
                 email = ownerEmail,
-                displayName = ownerDisplayName.ifBlank { "Owner" },
-                role = CompanyRole.COMPANY_OWNER.name,
-                permissions = Permission.defaultsFor(CompanyRole.COMPANY_OWNER),
+                displayName = ownerDisplayName.ifBlank { "Admin" },
+                role = CompanyRole.COMPANY_ADMIN.name,
+                permissions = Permission.defaultsFor(CompanyRole.COMPANY_ADMIN),
                 active = true,
                 memberUids = listOf(uid)
             )
@@ -453,17 +453,22 @@ class StockoraRepository(
                 .collection("members").document(targetMemberId)
             val snap = memberDocRef.get().await()
             if (snap.exists()) {
-                memberDocRef.update(
-                    mapOf(
-                        "displayName" to member.displayName.take(80),
-                        "email" to (member.email ?: ""),
-                        "role" to CompanyRole.fromRaw(member.role).name,
-                        "permissions" to member.permissions.distinct().take(20),
-                        "active" to member.active,
-                        "memberUids" to updatedMemberUids,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "displayName" to member.displayName.take(80),
+                    "email" to (member.email ?: ""),
+                    "role" to CompanyRole.fromRaw(member.role).name,
+                    "permissions" to member.permissions.distinct().take(20),
+                    "active" to member.active,
+                    "memberUids" to updatedMemberUids,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                member.pinHash?.takeIf { it.isNotBlank() }?.let { updates["pinHash"] = it.take(128) }
+                member.pinSalt?.takeIf { it.isNotBlank() }?.let { updates["pinSalt"] = it.take(64) }
+                member.assignedShiftId?.takeIf { it.isNotBlank() }?.let { updates["assignedShiftId"] = it.take(128) }
+                if (member.assignedModules.isNotEmpty()) {
+                    updates["assignedModules"] = member.assignedModules.distinct().take(30)
+                }
+                memberDocRef.update(updates).await()
             } else {
                 val toWrite = member.copy(
                     companyId = company.id,
@@ -564,6 +569,11 @@ class StockoraRepository(
                 payload.cylinderCapacity?.takeIf { it.isNotBlank() }?.let { updates["cylinderCapacity"] = it.take(32) }
                 payload.batchNumber?.takeIf { it.isNotBlank() }?.let { updates["batchNumber"] = it.take(64) }
                 payload.serialNumber?.takeIf { it.isNotBlank() }?.let { updates["serialNumber"] = it.take(64) }
+                payload.brand?.takeIf { it.isNotBlank() }?.let { updates["brand"] = it.take(80) }
+                payload.imageRef?.takeIf { it.isNotBlank() }?.let { updates["imageRef"] = it.take(240) }
+                payload.costingMethod?.takeIf { it.isNotBlank() }?.let { updates["costingMethod"] = it.take(24) }
+                payload.mfgDateEpochMs?.takeIf { it > 0L }?.let { updates["mfgDateEpochMs"] = it }
+                payload.expiryDateEpochMs?.takeIf { it > 0L }?.let { updates["expiryDateEpochMs"] = it }
                 docRef.update(updates).await()
                 appendAuditLog(company.id, memberUids, actorName, "PRODUCT_UPDATED", "Product", prodId, "Updated SKU ${payload.sku}")
             }
@@ -793,6 +803,38 @@ class StockoraRepository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+
+                    val movType = when (type) {
+                        TransactionType.PURCHASE -> StockMovementType.PURCHASE_IN
+                        TransactionType.SALE -> StockMovementType.SALE_OUT
+                        TransactionType.RETURN -> StockMovementType.PURCHASE_RETURN
+                        else -> StockMovementType.MANUAL_ADJUSTMENT
+                    }
+                    val movement = StockMovementDoc(
+                        companyId = company.id,
+                        movementType = movType.name,
+                        productId = prodId,
+                        productSku = prod.sku,
+                        productName = prod.name,
+                        qtyIn = if (delta > 0L) delta else 0L,
+                        qtyOut = if (delta < 0L) -delta else 0L,
+                        previousStock = prod.stockQuantity,
+                        newStock = newStock,
+                        unitCost = tx.unitPrice.coerceAtLeast(prod.costPrice),
+                        fromLocationId = tx.sourceLocationId,
+                        toLocationId = tx.targetLocationId,
+                        referenceType = "Transaction",
+                        referenceId = txId,
+                        referenceNo = tx.referenceNo,
+                        idempotencyKey = "tx_$txId",
+                        notes = tx.notes,
+                        createdByUid = uid,
+                        createdByName = actorName,
+                        memberUids = memberUids
+                    )
+                    db.collection("companies").document(company.id)
+                        .collection("stockMovements").document("mov_$txId")
+                        .set(movement.toCreateMap()).await()
 
                     if (newStock <= prod.reorderLevel) {
                         createNotification(

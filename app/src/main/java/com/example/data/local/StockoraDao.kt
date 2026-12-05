@@ -34,4 +34,19 @@ interface StockoraDao {
 
     @Query("DELETE FROM cached_products WHERE companyId = :companyId")
     suspend fun clearCachedProducts(companyId: String)
+
+    @Query("SELECT * FROM offline_attendance_punches WHERE companyId = :companyId ORDER BY deviceCapturedEpochMs DESC")
+    fun observeOfflineAttendance(companyId: String): Flow<List<OfflineAttendancePunchEntity>>
+
+    @Query("SELECT * FROM offline_attendance_punches WHERE companyId = :companyId AND syncState IN ('PENDING_VERIFICATION', 'FAILED') ORDER BY deviceCapturedEpochMs ASC")
+    suspend fun getPendingOfflineAttendance(companyId: String): List<OfflineAttendancePunchEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOfflineAttendance(item: OfflineAttendancePunchEntity)
+
+    @Query("UPDATE offline_attendance_punches SET syncState = :state, attempts = attempts + 1, lastError = :error WHERE clientOfflineId = :id")
+    suspend fun updateOfflineAttendanceState(id: String, state: String, error: String?)
+
+    @Query("DELETE FROM offline_attendance_punches WHERE clientOfflineId = :id")
+    suspend fun deleteOfflineAttendance(id: String)
 }

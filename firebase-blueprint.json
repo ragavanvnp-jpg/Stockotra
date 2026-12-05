@@ -54,6 +54,10 @@
         "permissions": { "type": "array" },
         "branchId": { "type": "string" },
         "active": { "type": "boolean" },
+        "pinHash": { "type": "string" },
+        "pinSalt": { "type": "string" },
+        "assignedShiftId": { "type": "string" },
+        "assignedModules": { "type": "array" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -99,6 +103,11 @@
         "cylinderCapacity": { "type": "string" },
         "batchNumber": { "type": "string" },
         "serialNumber": { "type": "string" },
+        "brand": { "type": "string" },
+        "imageRef": { "type": "string" },
+        "costingMethod": { "type": "string" },
+        "mfgDateEpochMs": { "type": "integer" },
+        "expiryDateEpochMs": { "type": "integer" },
         "active": { "type": "boolean" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -208,6 +217,103 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyId", "title", "message", "severity", "markedRead", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Purchase company supplier directory and payable balance record.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "supplierCode": { "type": "string" },
+        "companyName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "memberUids": { "type": "array" }
+      },
+      "required": ["companyId", "supplierCode", "companyName", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Multi-line purchase order, draft, receiving, and return record.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "poNumber": { "type": "string" },
+        "status": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "grandTotal": { "type": "number" },
+        "memberUids": { "type": "array" }
+      },
+      "required": ["companyId", "poNumber", "status", "supplierId", "supplierName", "grandTotal", "paidAmount", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "TrackedItem": {
+      "title": "TrackedItem",
+      "description": "Individual physical serialized item QR tracking with permanent itemId and QR replacement history.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "activeQrCode": { "type": "string" },
+        "productId": { "type": "string" },
+        "status": { "type": "string" },
+        "memberUids": { "type": "array" }
+      },
+      "required": ["companyId", "itemId", "activeQrCode", "productId", "status", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable stock movement ledger with previous/new stock, idempotency key, and optional itemId.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "movementType": { "type": "string" },
+        "productId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "memberUids": { "type": "array" }
+      },
+      "required": ["companyId", "movementType", "productId", "qtyIn", "qtyOut", "previousStock", "newStock", "idempotencyKey", "createdByUid", "memberUids", "createdAt"]
+    },
+    "ShiftConfig": {
+      "title": "ShiftConfig",
+      "description": "Staff shift schedule, grace period, break duration, and overtime threshold.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "name": { "type": "string" },
+        "shiftType": { "type": "string" }
+      },
+      "required": ["companyId", "name", "shiftType", "startMinuteOfDay", "endMinuteOfDay", "crossesMidnight", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AttendancePolicy": {
+      "title": "AttendancePolicy",
+      "description": "Workplace geofence coordinates, radius, selfie retention days, and holidays.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "geofenceEnabled": { "type": "boolean" }
+      },
+      "required": ["companyId", "geofenceEnabled", "latitude", "longitude", "radiusMeters", "selfieRetentionDays", "memberUids", "updatedAt"]
+    },
+    "AttendancePunch": {
+      "title": "AttendancePunch",
+      "description": "PIN + GPS + Selfie attendance punch record with Asia/Dubai local date and admin audit fields.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "punchType": { "type": "string" }
+      },
+      "required": ["companyId", "staffUid", "staffName", "punchType", "localDateYmd", "deviceCapturedEpochMs", "gpsStatus", "verificationStatus", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StockVerification": {
+      "title": "StockVerification",
+      "description": "Physical cycle count variance verification requiring admin approval.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "productId": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["companyId", "referenceNo", "productId", "systemStock", "countedStock", "status", "countedByUid", "memberUids", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -250,6 +356,38 @@
     "/companies/{companyId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Tenant operational alerts and notifications."
+    },
+    "/companies/{companyId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Purchase companies supplier master."
+    },
+    "/companies/{companyId}/purchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Multi-line purchase orders, drafts, receiving, and returns."
+    },
+    "/companies/{companyId}/trackedItems/{itemId}": {
+      "schema": { "$ref": "#/entities/TrackedItem" },
+      "description": "Individual physical serialized item QR tracking."
+    },
+    "/companies/{companyId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable unified stock movement ledger."
+    },
+    "/companies/{companyId}/shiftConfigs/{shiftId}": {
+      "schema": { "$ref": "#/entities/ShiftConfig" },
+      "description": "Work shift schedules and overtime thresholds."
+    },
+    "/companies/{companyId}/attendancePolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/AttendancePolicy" },
+      "description": "Geofence, selfie retention, and holiday calendar."
+    },
+    "/companies/{companyId}/attendancePunches/{punchId}": {
+      "schema": { "$ref": "#/entities/AttendancePunch" },
+      "description": "Staff Duty IN/OUT punches with GPS and private selfie digest."
+    },
+    "/companies/{companyId}/stockVerifications/{verificationId}": {
+      "schema": { "$ref": "#/entities/StockVerification" },
+      "description": "Physical cycle count verifications pending admin approval."
     }
   }
 }

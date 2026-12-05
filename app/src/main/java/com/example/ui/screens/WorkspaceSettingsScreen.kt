@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -21,6 +22,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.domain.model.*
@@ -39,6 +42,8 @@ fun WorkspaceSettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onSaveCompanyCustomization: (CompanyDoc) -> Unit,
     onSaveMember: (CompanyMemberDoc) -> Unit,
+    onSetMemberPin: (CompanyMemberDoc, String, String?, List<String>) -> Unit = { _, _, _, _ -> },
+    onOpenAttendanceDashboard: () -> Unit = {},
     onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onSignOut: () -> Unit
@@ -181,8 +186,9 @@ fun WorkspaceSettingsScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                val pinLabel = if (!member.pinHash.isNullOrBlank()) "PIN ✓" else "No PIN"
                                 Text(
-                                    "${CompanyRole.fromRaw(member.role).label} • ${member.permissions.size} permissions",
+                                    "${CompanyRole.fromRaw(member.role).label} • ${member.permissions.size} perms • $pinLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -192,6 +198,13 @@ fun WorkspaceSettingsScreen(
                                 containerColor = if (member.active) EmeraldSoft else CrimsonSoft,
                                 contentColor = if (member.active) Color(0xFF065F46) else CrimsonDanger
                             )
+                        }
+                    }
+                    if (snapshot.canViewAllStaffSelfies && snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
+                        OutlinedButton(onClick = onOpenAttendanceDashboard, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Groups, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Attendance & Shift Configurator")
                         }
                     }
                 }
@@ -260,10 +273,14 @@ fun WorkspaceSettingsScreen(
     editingMember?.let { initial ->
         MemberRoleEditorDialog(
             initial = initial,
+            shifts = snapshot.shiftConfigs,
             onDismiss = { editingMember = null },
-            onSave = { m ->
+            onSave = { m, rawPin, shiftId, mods ->
                 editingMember = null
-                onSaveMember(m)
+                onSaveMember(m.copy(assignedShiftId = shiftId, assignedModules = mods))
+                if (rawPin.length in 4..8 && rawPin.all { it.isDigit() }) {
+                    onSetMemberPin(m, rawPin, shiftId, mods)
+                }
             }
         )
     }
@@ -455,15 +472,19 @@ private fun CompanyCustomizationDialog(
 @Composable
 private fun MemberRoleEditorDialog(
     initial: CompanyMemberDoc,
+    shifts: List<ShiftConfigDoc>,
     onDismiss: () -> Unit,
-    onSave: (CompanyMemberDoc) -> Unit
+    onSave: (CompanyMemberDoc, String, String?, List<String>) -> Unit
 ) {
     var userId by remember { mutableStateOf(initial.userId) }
     var displayName by remember { mutableStateOf(initial.displayName) }
     var email by remember { mutableStateOf(initial.email.orEmpty()) }
     var role by remember { mutableStateOf(CompanyRole.fromRaw(initial.role)) }
     var active by remember { mutableStateOf(initial.active) }
+    var newPin by remember { mutableStateOf("") }
+    var selectedShiftId by remember { mutableStateOf(initial.assignedShiftId) }
     val perms = remember { mutableStateListOf<String>().apply { addAll(initial.permissions) } }
+    val assignedMods = remember { mutableStateListOf<String>().apply { addAll(initial.assignedModules) } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -472,7 +493,7 @@ private fun MemberRoleEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -486,7 +507,7 @@ private fun MemberRoleEditorDialog(
                 OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name *") }, singleLine = true)
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
 
-                Text("Role Template", style = MaterialTheme.typography.labelLarge)
+                Text("Role Template (Owner = Monitoring View-Only on v2 Ops)", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CompanyRole.entries.forEach { r ->
                         FilterChip(
@@ -498,6 +519,28 @@ private fun MemberRoleEditorDialog(
                             },
                             label = { Text(r.label) }
                         )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(8) },
+                    label = { Text(if (initial.pinHash.isNullOrBlank()) "Set Attendance PIN (4-8 digits)" else "Reset Attendance PIN (leave blank to keep)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true
+                )
+
+                if (shifts.isNotEmpty()) {
+                    Text("Assigned Shift", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        shifts.forEach { s ->
+                            FilterChip(
+                                selected = selectedShiftId == s.id,
+                                onClick = { selectedShiftId = s.id },
+                                label = { Text(s.name) }
+                            )
+                        }
                     }
                 }
 
@@ -525,7 +568,7 @@ private fun MemberRoleEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = userId.trim().isNotBlank() && displayName.trim().isNotBlank(),
+                enabled = userId.trim().isNotBlank() && displayName.trim().isNotBlank() && (newPin.isEmpty() || newPin.length in 4..8),
                 onClick = {
                     onSave(
                         initial.copy(
@@ -535,7 +578,10 @@ private fun MemberRoleEditorDialog(
                             role = role.name,
                             active = active,
                             permissions = perms.toList()
-                        )
+                        ),
+                        newPin,
+                        selectedShiftId,
+                        assignedMods.toList()
                     )
                 }
             ) { Text("Save Member") }

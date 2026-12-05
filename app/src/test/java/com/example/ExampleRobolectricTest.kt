@@ -95,4 +95,152 @@ class ExampleRobolectricTest {
         assertTrue(csvFile.exists() && csvFile.readText().contains("Acme Logistics Ltd"))
         assertTrue(xlsFile.exists() && xlsFile.readText().contains("Workbook"))
     }
+
+    @Test
+    fun `room MIGRATION_1_2 preserves existing offline queue and enables offline attendance punches`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_mig_v1_v2.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawSql = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_queue` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `referenceNo` TEXT NOT NULL,
+                `txType` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `productId` TEXT,
+                `productName` TEXT,
+                `quantity` INTEGER NOT NULL,
+                `unitPrice` REAL NOT NULL,
+                `taxAmount` REAL NOT NULL,
+                `discountAmount` REAL NOT NULL,
+                `totalAmount` REAL NOT NULL,
+                `paidAmount` REAL NOT NULL,
+                `partyId` TEXT,
+                `partyName` TEXT,
+                `sourceLocationId` TEXT,
+                `targetLocationId` TEXT,
+                `notes` TEXT,
+                `createdByUid` TEXT NOT NULL,
+                `createdByName` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT,
+                `createdAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_products` (
+                `productId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `sku` TEXT NOT NULL,
+                `barcode` TEXT,
+                `name` TEXT NOT NULL,
+                `categoryName` TEXT,
+                `unitOfMeasure` TEXT NOT NULL,
+                `sellingPrice` REAL NOT NULL,
+                `stockQuantity` INTEGER NOT NULL,
+                `reorderLevel` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            INSERT INTO `offline_queue` VALUES (
+                'legacy_1', 'cmp_1', 'SAL-001', 'SALE', 'COMPLETED', 'p1', 'Item 1',
+                2, 10.0, 1.0, 0.0, 21.0, 21.0, NULL, NULL, NULL, NULL, 'legacy',
+                'u1', 'User 1', 'PENDING', 0, NULL, 1700000000000
+            )
+            """.trimIndent()
+        )
+        rawSql.version = 1
+        rawSql.close()
+
+        val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
+            .addMigrations(StockoraDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = migratedDb.stockoraDao()
+            val preserved = dao.observeQueueForCompany("cmp_1").first()
+            assertEquals(1, preserved.size)
+            assertEquals("legacy_1", preserved.first().clientOfflineId)
+
+            dao.upsertOfflineAttendance(
+                com.example.data.local.OfflineAttendancePunchEntity(
+                    clientOfflineId = "punch_offline_1",
+                    companyId = "cmp_1",
+                    staffUid = "u1",
+                    staffName = "User 1",
+                    staffRole = "STAFF",
+                    shiftId = null,
+                    shiftName = null,
+                    punchType = "DUTY_IN",
+                    localDateYmd = "2026-12-05",
+                    deviceCapturedEpochMs = 1700000000000L,
+                    latitude = 25.2048,
+                    longitude = 55.2708,
+                    accuracyMeters = 12f,
+                    gpsStatus = "VERIFIED",
+                    gpsDistanceMeters = 18.0,
+                    geofenceOverrideReason = null,
+                    selfieLocalRef = "attendance_selfies/cmp_1/punch_offline_1.jpg",
+                    selfieSha256 = "abc123",
+                    syncState = "PENDING_VERIFICATION",
+                    attempts = 0,
+                    lastError = null
+                )
+            )
+            val offlinePunches = dao.observeOfflineAttendance("cmp_1").first()
+            assertEquals(1, offlinePunches.size)
+            assertEquals("PENDING_VERIFICATION", offlinePunches.first().syncState)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `selfieStorageManager saves in private storage computes SHA256 and blocks path traversal`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sampleBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0x02, 0x03)
+        val saved = com.example.core.media.SelfieStorageManager
+            .savePrivateSelfieJpeg(context, "cmp_sec", "punch_001", sampleBytes)
+            .getOrThrow()
+
+        assertTrue(saved.relativeRef.startsWith("attendance_selfies/cmp_sec/"))
+        assertEquals(64, saved.sha256Hex.length)
+
+        val resolved = com.example.core.media.SelfieStorageManager.resolvePrivateSelfieFile(context, saved.relativeRef)
+        assertNotNull(resolved)
+        assertTrue(resolved!!.absolutePath.contains(context.filesDir.absolutePath))
+
+        // Path traversal must be rejected
+        assertNull(com.example.core.media.SelfieStorageManager.resolvePrivateSelfieFile(context, "../../etc/passwd"))
+        assertNull(com.example.core.media.SelfieStorageManager.resolvePrivateSelfieFile(context, "/sdcard/DCIM/test.jpg"))
+    }
+
+    @Test
+    fun `reportExporter generates printable dual QR and Code128B PDF label sheet`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val company = CompanyDoc(id = "cmp_lbl", name = "Gulf Gas Co", currencyCode = "AED")
+        val labels = listOf(
+            com.example.core.barcode.QrLabelSpec(
+                title = "12kg LPG Cylinder",
+                subtitle = "SKU-LPG-12",
+                qrPayload = "STOCKORA:ITM:cmp_lbl:CYL-001:QR-CYL-001",
+                barcodeText = "QR-CYL-001",
+                footer = "CYL-001 • Gulf Gas Co"
+            )
+        )
+        val pdfFile = ReportExporter.exportQrLabelsPdf(context, company, labels).getOrThrow()
+        assertTrue(pdfFile.exists() && pdfFile.length() > 100)
+    }
 }

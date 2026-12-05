@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.core.i18n.StockoraLocalization
 import com.example.data.local.StockoraDatabase
+import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
@@ -53,6 +54,14 @@ enum class StockoraTab {
     OPERATIONS,
     REPORTS,
     WORKSPACE
+}
+
+enum class StockoraSubRoute {
+    PURCHASE_COMPANIES,
+    SMART_PURCHASE,
+    SMART_SCAN,
+    DUTY_PUNCH,
+    ATTENDANCE_DASHBOARD
 }
 
 class MainActivity : ComponentActivity() {
@@ -148,11 +157,18 @@ private fun AuthenticatedWorkspaceShell(
                 val db = FirebaseFirestore.getInstance(databaseId)
                 val dao = StockoraDatabase.getInstance(app).stockoraDao()
                 val repo = StockoraRepository(db = db, dao = dao, appContext = app)
+                val opsRepo = StockoraOperationsRepository(
+                    db = db,
+                    dao = dao,
+                    appContext = app,
+                    auth = Firebase.auth
+                )
                 StockoraViewModel(
                     repository = repo,
                     currentUserId = currentUserId,
                     currentUserEmail = currentUserEmail,
-                    currentUserDisplayName = currentUserDisplayName
+                    currentUserDisplayName = currentUserDisplayName,
+                    opsRepository = opsRepo
                 )
             }
         }
@@ -198,11 +214,14 @@ private fun AuthenticatedWorkspaceShell(
             }
 
             var activeTab by remember { mutableStateOf(StockoraTab.DASHBOARD) }
+            var activeSubRoute by remember { mutableStateOf<StockoraSubRoute?>(null) }
             var pendingTxType by remember { mutableStateOf<TransactionType?>(null) }
             var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
             var showAiAdvisorSheet by remember { mutableStateOf(false) }
 
-            if (activeTab != StockoraTab.DASHBOARD) {
+            if (activeSubRoute != null) {
+                BackHandler { activeSubRoute = null }
+            } else if (activeTab != StockoraTab.DASHBOARD) {
                 BackHandler { activeTab = StockoraTab.DASHBOARD }
             }
 
@@ -333,7 +352,10 @@ private fun AuthenticatedWorkspaceShell(
                     } else {
                         AdaptiveSaasScaffold(
                             activeTab = activeTab,
-                            onTabSelected = { activeTab = it },
+                            onTabSelected = {
+                                activeSubRoute = null
+                                activeTab = it
+                            },
                             unreadAlerts = data.unreadNotificationsCount,
                             snackbarHostState = snackbarHostState
                         ) { innerPadding ->
@@ -344,76 +366,192 @@ private fun AuthenticatedWorkspaceShell(
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 Box(modifier = Modifier.widthIn(max = 1100.dp).fillMaxSize()) {
-                                    when (activeTab) {
-                                        StockoraTab.DASHBOARD -> DashboardScreen(
+                                    when (activeSubRoute) {
+                                        StockoraSubRoute.PURCHASE_COMPANIES -> PurchaseCompaniesScreen(
                                             snapshot = data,
-                                            isNetworkOnline = viewModel.isNetworkOnline(),
-                                            onSwitchCompany = { viewModel.switchCompany(it) },
-                                            onOpenCreateCompany = { showCreateWorkspaceDialog = true },
-                                            onNavigateToInventory = { activeTab = StockoraTab.INVENTORY },
-                                            onNavigateToOperations = { txType ->
-                                                pendingTxType = txType
-                                                activeTab = StockoraTab.OPERATIONS
+                                            onBack = { activeSubRoute = null },
+                                            onSaveSupplier = {
+                                                viewModel.saveSupplier(data.activeCompany, it, data.suppliers)
                                             },
-                                            onNavigateToReports = { activeTab = StockoraTab.REPORTS },
-                                            onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany) },
-                                            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
-                                            onMarkNotificationRead = { viewModel.markNotificationRead(data.activeCompany.id, it) },
-                                            onSaveDashboardWidgets = { widgets ->
-                                                viewModel.updatePersonalPreferences(dashboardWidgets = widgets)
+                                            onRecordPayment = { supId, poId, amt, notes ->
+                                                viewModel.recordSupplierPayment(data.activeCompany, supId, poId, amt, notes)
                                             },
-                                            onOpenAiAdvisor = { showAiAdvisorSheet = true }
-                                        )
-
-                                        StockoraTab.INVENTORY -> InventoryScreen(
-                                            snapshot = data,
-                                            onSaveProduct = { viewModel.saveProduct(data.activeCompany, it) },
-                                            onDeleteProduct = { viewModel.deleteProduct(data.activeCompany, it) },
-                                            onSaveCategory = { viewModel.saveCategory(data.activeCompany, it) },
-                                            onSaveLocation = { viewModel.saveLocation(data.activeCompany, it) }
-                                        )
-
-                                        StockoraTab.OPERATIONS -> OperationsScreen(
-                                            snapshot = data,
-                                            initialTransactionType = pendingTxType,
-                                            onClearInitialType = { pendingTxType = null },
-                                            onSubmitTransaction = { viewModel.submitTransaction(data.activeCompany, it) },
-                                            onApproveTransaction = { tx, status ->
-                                                viewModel.approveTransaction(data.activeCompany, tx, status)
-                                            },
-                                            onSaveParty = { viewModel.saveParty(data.activeCompany, it) },
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
 
-                                        StockoraTab.REPORTS -> ReportsScreen(
+                                        StockoraSubRoute.SMART_PURCHASE -> SmartPurchaseScreen(
                                             snapshot = data,
-                                            onShowMessage = { viewModel.showBanner(it) },
-                                            onOpenAiAdvisor = { showAiAdvisorSheet = true }
+                                            onBack = { activeSubRoute = null },
+                                            onSaveOrReceivePo = { po, allowNeg, reason ->
+                                                viewModel.saveOrReceivePurchaseOrder(
+                                                    data.activeCompany,
+                                                    po,
+                                                    data.purchaseOrders,
+                                                    allowNeg,
+                                                    reason
+                                                )
+                                            },
+                                            onRecordSupplierPayment = { supId, poId, amt, notes ->
+                                                viewModel.recordSupplierPayment(data.activeCompany, supId, poId, amt, notes)
+                                            },
+                                            onOpenPurchaseCompanies = {
+                                                activeSubRoute = StockoraSubRoute.PURCHASE_COMPANIES
+                                            }
                                         )
 
-                                        StockoraTab.WORKSPACE -> WorkspaceSettingsScreen(
+                                        StockoraSubRoute.SMART_SCAN -> SmartScanScreen(
                                             snapshot = data,
-                                            isSuperAdmin = isSuperAdmin,
-                                            selectedLanguage = activeLanguage,
-                                            selectedTheme = themeMode,
-                                            onLanguageChange = { lang ->
-                                                viewModel.updatePersonalPreferences(languageCode = lang.code)
+                                            onBack = { activeSubRoute = null },
+                                            onRecordStockMovement = { product, mvType, qtyDelta, fromLoc, toLoc, item, allowNeg, negReason, notes ->
+                                                viewModel.recordSmartScanStockMovement(
+                                                    company = data.activeCompany,
+                                                    product = product,
+                                                    movementType = mvType,
+                                                    qtyDelta = qtyDelta,
+                                                    fromLocationId = fromLoc,
+                                                    toLocationId = toLoc,
+                                                    trackedItem = item,
+                                                    allowNegativeOverride = allowNeg,
+                                                    negativeOverrideReason = negReason,
+                                                    notes = notes
+                                                )
                                             },
-                                            onThemeChange = { mode ->
-                                                viewModel.updatePersonalPreferences(themeMode = mode)
+                                            onRegisterTrackedItem = { item ->
+                                                viewModel.registerTrackedItem(data.activeCompany, item, data.trackedItems)
                                             },
-                                            onSaveCompanyCustomization = { updated ->
-                                                viewModel.updateCompanyCustomization(updated)
+                                            onTransitionItemStatus = { item, status, locId, locName, vehicleId, notes ->
+                                                viewModel.transitionTrackedItemStatus(
+                                                    data.activeCompany, item, status, locId, locName, vehicleId, notes
+                                                )
                                             },
-                                            onSaveMember = { member ->
-                                                viewModel.saveMember(data.activeCompany, member)
+                                            onReplaceItemQr = { item, newQr, reason ->
+                                                viewModel.replaceTrackedItemQr(
+                                                    data.activeCompany, item, newQr, reason, data.trackedItems
+                                                )
                                             },
-                                            onUpdateTenantAdmin = { cid, st, pl ->
-                                                viewModel.updateTenantAdminStatus(cid, st, pl)
+                                            onSubmitCycleCount = { product, counted, locId, locName, reason ->
+                                                viewModel.submitStockVerification(
+                                                    data.activeCompany, product, counted, locId, locName, reason
+                                                )
                                             },
-                                            onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
-                                            onSignOut = { signOut(credentialManager, scope) }
+                                            onApproveCycleCount = { ver, approve ->
+                                                viewModel.approveOrRejectStockVerification(data.activeCompany, ver, approve)
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
                                         )
+
+                                        StockoraSubRoute.DUTY_PUNCH -> DutyPunchScreen(
+                                            snapshot = data,
+                                            currentUserId = currentUserId,
+                                            currentUserDisplayName = currentUserDisplayName,
+                                            onBack = { activeSubRoute = null },
+                                            onSubmitPunch = { viewModel.submitDutyPunch(data.activeCompany, it) },
+                                            onOpenAttendanceDashboard = {
+                                                activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        StockoraSubRoute.ATTENDANCE_DASHBOARD -> AttendanceDashboardScreen(
+                                            snapshot = data,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveShift = { viewModel.saveShiftConfig(data.activeCompany, it) },
+                                            onSavePolicy = { viewModel.saveAttendancePolicy(data.activeCompany, it) },
+                                            onCorrectPunch = { punch, epoch, type, reason ->
+                                                viewModel.correctAttendancePunch(
+                                                    data.activeCompany, punch, epoch, type, reason
+                                                )
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        null -> when (activeTab) {
+                                            StockoraTab.DASHBOARD -> DashboardScreen(
+                                                snapshot = data,
+                                                isNetworkOnline = viewModel.isNetworkOnline(),
+                                                onSwitchCompany = { viewModel.switchCompany(it) },
+                                                onOpenCreateCompany = { showCreateWorkspaceDialog = true },
+                                                onNavigateToInventory = { activeTab = StockoraTab.INVENTORY },
+                                                onNavigateToOperations = { txType ->
+                                                    pendingTxType = txType
+                                                    activeTab = StockoraTab.OPERATIONS
+                                                },
+                                                onNavigateToReports = { activeTab = StockoraTab.REPORTS },
+                                                onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany) },
+                                                onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
+                                                onMarkNotificationRead = { viewModel.markNotificationRead(data.activeCompany.id, it) },
+                                                onSaveDashboardWidgets = { widgets ->
+                                                    viewModel.updatePersonalPreferences(dashboardWidgets = widgets)
+                                                },
+                                                onOpenAiAdvisor = { showAiAdvisorSheet = true },
+                                                onOpenPurchaseCompanies = { activeSubRoute = StockoraSubRoute.PURCHASE_COMPANIES },
+                                                onOpenSmartPurchase = { activeSubRoute = StockoraSubRoute.SMART_PURCHASE },
+                                                onOpenSmartScan = { activeSubRoute = StockoraSubRoute.SMART_SCAN },
+                                                onOpenDutyPunch = { activeSubRoute = StockoraSubRoute.DUTY_PUNCH },
+                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD }
+                                            )
+
+                                            StockoraTab.INVENTORY -> InventoryScreen(
+                                                snapshot = data,
+                                                onSaveProduct = { viewModel.saveProduct(data.activeCompany, it) },
+                                                onDeleteProduct = { viewModel.deleteProduct(data.activeCompany, it) },
+                                                onSaveCategory = { viewModel.saveCategory(data.activeCompany, it) },
+                                                onSaveLocation = { viewModel.saveLocation(data.activeCompany, it) },
+                                                onOpenSmartScan = { activeSubRoute = StockoraSubRoute.SMART_SCAN }
+                                            )
+
+                                            StockoraTab.OPERATIONS -> OperationsScreen(
+                                                snapshot = data,
+                                                initialTransactionType = pendingTxType,
+                                                onClearInitialType = { pendingTxType = null },
+                                                onSubmitTransaction = { viewModel.submitTransaction(data.activeCompany, it) },
+                                                onApproveTransaction = { tx, status ->
+                                                    viewModel.approveTransaction(data.activeCompany, tx, status)
+                                                },
+                                                onSaveParty = { viewModel.saveParty(data.activeCompany, it) },
+                                                onShowMessage = { viewModel.showBanner(it) },
+                                                onOpenPurchaseCompanies = { activeSubRoute = StockoraSubRoute.PURCHASE_COMPANIES },
+                                                onOpenSmartPurchase = { activeSubRoute = StockoraSubRoute.SMART_PURCHASE },
+                                                onOpenDutyPunch = { activeSubRoute = StockoraSubRoute.DUTY_PUNCH },
+                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD }
+                                            )
+
+                                            StockoraTab.REPORTS -> ReportsScreen(
+                                                snapshot = data,
+                                                onShowMessage = { viewModel.showBanner(it) },
+                                                onOpenAiAdvisor = { showAiAdvisorSheet = true }
+                                            )
+
+                                            StockoraTab.WORKSPACE -> WorkspaceSettingsScreen(
+                                                snapshot = data,
+                                                isSuperAdmin = isSuperAdmin,
+                                                selectedLanguage = activeLanguage,
+                                                selectedTheme = themeMode,
+                                                onLanguageChange = { lang ->
+                                                    viewModel.updatePersonalPreferences(languageCode = lang.code)
+                                                },
+                                                onThemeChange = { mode ->
+                                                    viewModel.updatePersonalPreferences(themeMode = mode)
+                                                },
+                                                onSaveCompanyCustomization = { updated ->
+                                                    viewModel.updateCompanyCustomization(updated)
+                                                },
+                                                onSaveMember = { member ->
+                                                    viewModel.saveMember(data.activeCompany, member)
+                                                },
+                                                onSetMemberPin = { member, rawPin, shiftId, mods ->
+                                                    viewModel.setMemberPin(data.activeCompany, member, rawPin, shiftId, mods)
+                                                },
+                                                onOpenAttendanceDashboard = {
+                                                    activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD
+                                                },
+                                                onUpdateTenantAdmin = { cid, st, pl ->
+                                                    viewModel.updateTenantAdminStatus(cid, st, pl)
+                                                },
+                                                onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
+                                                onSignOut = { signOut(credentialManager, scope) }
+                                            )
+                                        }
                                     }
                                 }
                             }

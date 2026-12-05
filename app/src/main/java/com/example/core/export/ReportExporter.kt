@@ -233,6 +233,112 @@ object ReportExporter {
         file.writeText(out.toString(), Charsets.US_ASCII)
     }
 
+    fun exportQrLabelsPdf(
+        context: Context,
+        company: CompanyDoc,
+        labels: List<com.example.core.barcode.QrLabelSpec>
+    ): Result<File> {
+        return try {
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(dir, "stockora_labels_${System.currentTimeMillis()}.pdf")
+            try {
+                writeNativeLabelsPdf(file, company, labels)
+            } catch (_: IllegalStateException) {
+                val fallbackTable = ReportTable(
+                    title = "QR & Barcode Labels",
+                    subtitle = "${company.name} • ${labels.size} labels",
+                    headers = listOf("Title", "Code", "Payload", "Info"),
+                    rows = labels.map { listOf(it.title, it.barcodeText, it.qrPayload, it.footer) },
+                    summaryItems = listOf("Labels" to "${labels.size}")
+                )
+                writePureKotlinPdfFallback(file, company, fallbackTable)
+            }
+            Result.success(file)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun writeNativeLabelsPdf(
+        file: File,
+        company: CompanyDoc,
+        labels: List<com.example.core.barcode.QrLabelSpec>
+    ) {
+        val pdf = PdfDocument()
+        try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 24f
+            val cardW = (pageWidth - margin * 3) / 2f
+            val cardH = 165f
+            val darkPaint = Paint().apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
+            val borderPaint = Paint().apply {
+                color = Color.parseColor("#CBD5E1")
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            }
+            val brandPaint = Paint().apply {
+                color = Color.parseColor("#0F2D6B")
+                textSize = 9.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val titlePaint = Paint().apply {
+                color = Color.parseColor("#0F172A")
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val subPaint = Paint().apply {
+                color = Color.parseColor("#475569")
+                textSize = 8.5f
+            }
+
+            labels.chunked(8).forEachIndexed { pageIdx, pageLabels ->
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create())
+                val canvas = page.canvas
+                pageLabels.forEachIndexed { idx, spec ->
+                    val col = idx % 2
+                    val row = idx / 2
+                    val left = margin + col * (cardW + margin)
+                    val top = margin + row * (cardH + 16f)
+                    canvas.drawRect(left, top, left + cardW, top + cardH, borderPaint)
+                    canvas.drawText("STOCKORA • ${company.name.take(18)}", left + 10f, top + 16f, brandPaint)
+                    canvas.drawText(spec.title.take(26), left + 10f, top + 31f, titlePaint)
+                    canvas.drawText(spec.subtitle.take(30), left + 10f, top + 44f, subPaint)
+
+                    val qr = com.example.core.barcode.BarcodeGenerator.buildQrMatrix(spec.qrPayload)
+                    val qrSize = 72f
+                    val cell = qrSize / qr.size.coerceAtLeast(1)
+                    val qrLeft = left + 10f
+                    val qrTop = top + 54f
+                    for (r in qr.indices) {
+                        for (c in qr[r].indices) {
+                            if (qr[r][c]) {
+                                canvas.drawRect(qrLeft + c * cell, qrTop + r * cell, qrLeft + (c + 1) * cell, qrTop + (r + 1) * cell, darkPaint)
+                            }
+                        }
+                    }
+
+                    val bits = com.example.core.barcode.BarcodeGenerator.encodeCode128B(spec.barcodeText)
+                    val barAreaW = cardW - 102f
+                    val barLeft = left + 92f
+                    val barTop = top + 64f
+                    val barMod = barAreaW / bits.size.coerceAtLeast(1)
+                    bits.forEachIndexed { bIdx, on ->
+                        if (on) {
+                            canvas.drawRect(barLeft + bIdx * barMod, barTop, barLeft + (bIdx + 1) * barMod, barTop + 34f, darkPaint)
+                        }
+                    }
+                    canvas.drawText(spec.barcodeText.take(24), barLeft, barTop + 48f, subPaint)
+                    canvas.drawText(spec.footer.take(34), left + 10f, top + cardH - 12f, brandPaint)
+                }
+                pdf.finishPage(page)
+            }
+            FileOutputStream(file).use { pdf.writeTo(it) }
+        } finally {
+            runCatching { pdf.close() }
+        }
+    }
+
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {

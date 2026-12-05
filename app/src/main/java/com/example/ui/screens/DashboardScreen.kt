@@ -22,6 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.logic.AttendanceCalculator
+import com.example.domain.logic.ExpiryAlertState
+import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -40,7 +43,12 @@ fun DashboardScreen(
     onDismissQueueItem: (String) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     onSaveDashboardWidgets: (List<String>) -> Unit,
-    onOpenAiAdvisor: () -> Unit = {}
+    onOpenAiAdvisor: () -> Unit = {},
+    onOpenPurchaseCompanies: () -> Unit = {},
+    onOpenSmartPurchase: () -> Unit = {},
+    onOpenSmartScan: () -> Unit = {},
+    onOpenDutyPunch: () -> Unit = {},
+    onOpenAttendanceDashboard: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -56,21 +64,48 @@ fun DashboardScreen(
             .filter { it.txType == TransactionType.SALE.name && it.status != TransactionStatus.CANCELLED.name }
             .sumOf { it.totalAmount }
     }
-    val totalPurchases = remember(snapshot.transactions) {
-        snapshot.transactions
+    val totalPurchases = remember(snapshot.transactions, snapshot.purchaseOrders) {
+        val txP = snapshot.transactions
             .filter { it.txType == TransactionType.PURCHASE.name && it.status != TransactionStatus.CANCELLED.name }
             .sumOf { it.totalAmount }
+        val poP = snapshot.purchaseOrders
+            .filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }
+            .sumOf { it.grandTotal }
+        txP + poP
     }
     val totalExpenses = remember(snapshot.transactions) {
         snapshot.transactions
             .filter { it.txType == TransactionType.EXPENSE.name && it.status != TransactionStatus.CANCELLED.name }
             .sumOf { it.totalAmount }
     }
-    val stockValuation = remember(snapshot.products) {
-        snapshot.products.sumOf { it.stockQuantity * it.costPrice }
+    val stockValuation = remember(snapshot.products, snapshot.stockMovements) {
+        snapshot.products.sumOf { p ->
+            StockInventoryLogic.calculateProductValuation(
+                p,
+                snapshot.stockMovements,
+                CostingMethod.fromRaw(p.costingMethod)
+            )
+        }
     }
     val lowStockProducts = remember(snapshot.products) {
         snapshot.products.filter { it.active && it.stockQuantity <= it.reorderLevel }
+    }
+    val expiringCount = remember(snapshot.products) {
+        snapshot.products.count {
+            val st = StockInventoryLogic.classifyExpiry(it.expiryDateEpochMs)
+            st == ExpiryAlertState.EXPIRED || st == ExpiryAlertState.EXPIRING_SOON
+        }
+    }
+    val supplierPayable = remember(snapshot.suppliers) {
+        snapshot.suppliers.sumOf { it.currentBalance }
+    }
+    val todayDubaiYmd = remember { AttendanceCalculator.formatDubaiDateYmd(System.currentTimeMillis()) }
+    val presentStaffCount = remember(snapshot.attendancePunches, todayDubaiYmd) {
+        snapshot.attendancePunches
+            .filter { it.localDateYmd == todayDubaiYmd && it.punchType == PunchType.DUTY_IN.name }
+            .map { it.staffUid }
+            .distinct()
+            .size
     }
 
     val activeWidgets = remember(snapshot.userProfile?.dashboardWidgets) {
@@ -279,10 +314,35 @@ fun DashboardScreen(
                             KpiMetricCard(
                                 title = strings.lowStock,
                                 value = "${lowStockProducts.size}",
-                                subtitle = "${snapshot.parties.size} contacts",
+                                subtitle = "$expiringCount expiring • ${snapshot.parties.size} parties",
                                 icon = Icons.Default.WarningAmber,
-                                accentColor = if (lowStockProducts.isNotEmpty()) CrimsonDanger else EmeraldSuccess,
+                                accentColor = if (lowStockProducts.isNotEmpty() || expiringCount > 0) CrimsonDanger else EmeraldSuccess,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiMetricCard(
+                                title = "Supplier Payables",
+                                value = formatMoney(supplierPayable, currency),
+                                subtitle = "${snapshot.suppliers.size} suppliers • ${snapshot.purchaseOrders.size} POs",
+                                icon = Icons.Default.LocalShipping,
+                                accentColor = if (supplierPayable > 0) AmberWarning else EmeraldSuccess,
+                                modifier = Modifier.weight(1f).clickable { onOpenPurchaseCompanies() },
+                                testTag = "kpi_suppliers_card"
+                            )
+                            KpiMetricCard(
+                                title = "Staff Present",
+                                value = "$presentStaffCount / ${snapshot.members.count { it.active }}",
+                                subtitle = "Dubai: $todayDubaiYmd",
+                                icon = Icons.Default.Badge,
+                                accentColor = ElectricBlue,
+                                modifier = Modifier.weight(1f).clickable {
+                                    if (snapshot.canViewAllStaffSelfies) onOpenAttendanceDashboard() else onOpenDutyPunch()
+                                },
+                                testTag = "kpi_attendance_card"
                             )
                         }
                     }
@@ -297,14 +357,34 @@ fun DashboardScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            if (snapshot.isModuleEnabled(SaasModule.QR_BARCODE)) {
+                                QuickActionChip("Smart Scan", Icons.Default.QrCodeScanner) {
+                                    onOpenSmartScan()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.PURCHASES)) {
+                                QuickActionChip("Smart PO", Icons.Default.AddShoppingCart) {
+                                    onOpenSmartPurchase()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.PURCHASE_COMPANIES) || snapshot.isModuleEnabled(SaasModule.SUPPLIERS)) {
+                                QuickActionChip("Suppliers", Icons.Default.Business) {
+                                    onOpenPurchaseCompanies()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
+                                QuickActionChip("Duty Punch", Icons.Default.Fingerprint) {
+                                    onOpenDutyPunch()
+                                }
+                                if (snapshot.canViewAllStaffSelfies) {
+                                    QuickActionChip("Attendance", Icons.Default.Groups) {
+                                        onOpenAttendanceDashboard()
+                                    }
+                                }
+                            }
                             if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.SALES)) {
                                 QuickActionChip(strings.newSale, Icons.Default.PointOfSale) {
                                     onNavigateToOperations(TransactionType.SALE)
-                                }
-                            }
-                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.PURCHASES)) {
-                                QuickActionChip(strings.newPurchase, Icons.Default.ShoppingCart) {
-                                    onNavigateToOperations(TransactionType.PURCHASE)
                                 }
                             }
                             if (snapshot.hasPermission(Permission.MANAGE_INVENTORY)) {
@@ -482,7 +562,7 @@ fun DashboardScreen(
                                 Column {
                                     Text("Offline Queue & Sync Engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        "${snapshot.offlineQueue.size} local queue record(s) • Tap to inspect",
+                                        "${snapshot.offlineQueue.size} tx + ${snapshot.offlineAttendancePunches.size} punch queue(s) • Tap to inspect",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -559,9 +639,20 @@ fun DashboardScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (snapshot.offlineQueue.isEmpty()) {
+                    if (snapshot.offlineQueue.isEmpty() && snapshot.offlineAttendancePunches.isEmpty()) {
                         Text("No queued offline operations. All records are synchronized.")
                     } else {
+                        snapshot.offlineAttendancePunches.forEach { ap ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                    Text("DUTY PUNCH • ${ap.punchType}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                    Text("${ap.localDateYmd} • Status: ${ap.syncState}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                         snapshot.offlineQueue.forEach { q ->
                             Surface(
                                 shape = MaterialTheme.shapes.small,

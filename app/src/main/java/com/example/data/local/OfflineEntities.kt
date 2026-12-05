@@ -45,3 +45,28 @@ data class CachedProductEntity(
     val reorderLevel: Long,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "offline_attendance_punches")
+data class OfflineAttendancePunchEntity(
+    @PrimaryKey val clientOfflineId: String,
+    val companyId: String,
+    val staffUid: String,
+    val staffName: String,
+    val staffRole: String,
+    val shiftId: String?,
+    val shiftName: String?,
+    val punchType: String,
+    val localDateYmd: String,
+    val deviceCapturedEpochMs: Long,
+    val latitude: Double?,
+    val longitude: Double?,
+    val accuracyMeters: Float?,
+    val gpsStatus: String,
+    val gpsDistanceMeters: Double?,
+    val geofenceOverrideReason: String?,
+    val selfieLocalRef: String?,
+    val selfieSha256: String?,
+    val syncState: String = "PENDING_VERIFICATION",
+    val attempts: Int = 0,
+    val lastError: String? = null
+)

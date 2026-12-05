@@ -54,8 +54,12 @@ class ExampleUnitTest {
         assertEquals(bits, BarcodeGenerator.encodeCode128B("SKU-1001"))
 
         val qr = BarcodeGenerator.buildQrMatrix("cmp_1|SKU-1001")
-        assertEquals(21, qr.size)
-        assertTrue(qr[0][0]) // Finder corner
+        assertTrue(qr.size >= 21 && (qr.size - 21) % 4 == 0)
+        assertEquals(qr.size, qr[0].size)
+        assertTrue(qr[0][0]) // Top-left finder corner
+        assertTrue(qr[0][qr.size - 1]) // Top-right finder corner
+        assertTrue(qr[qr.size - 1][0]) // Bottom-left finder corner
+        assertTrue(qr.contentDeepEquals(BarcodeGenerator.buildQrMatrix("cmp_1|SKU-1001")))
     }
 
     @Test
@@ -109,5 +113,218 @@ class ExampleUnitTest {
         )
         val reauthMapped = com.example.ui.auth.mapAuthException(com.example.ui.auth.AuthStage.A_ACCOUNT_SELECTION, reauthEx)
         assertEquals("ACCOUNT_REAUTH_FAILED_16", reauthMapped.errorCode)
+    }
+
+    @Test
+    fun pinSecurity_hashesWithSaltAndVerifiesConstantTime() {
+        val salt = com.example.domain.logic.PinSecurity.generateSalt()
+        assertTrue(salt.length == 32)
+
+        val hash = com.example.domain.logic.PinSecurity.hashPin("4829", salt)
+        assertEquals(64, hash.length)
+        assertNotEquals("4829", hash)
+
+        assertTrue(com.example.domain.logic.PinSecurity.verifyPin("4829", hash, salt))
+        assertFalse(com.example.domain.logic.PinSecurity.verifyPin("4820", hash, salt))
+        assertFalse(com.example.domain.logic.PinSecurity.verifyPin("12", hash, salt))
+        assertFalse(com.example.domain.logic.PinSecurity.verifyPin("4829", null, salt))
+    }
+
+    @Test
+    fun purchaseCalculator_enforcesDraftPoZeroStockAndDuplicateInvoiceGuard() {
+        val line1 = com.example.domain.logic.PurchaseCalculator.computeLineItem(
+            productId = "p1",
+            productSku = "SKU-1",
+            productName = "Propane 12kg",
+            orderedQty = 10,
+            receivedQty = 4,
+            unitCost = 20.0,
+            discountAmount = 10.0,
+            taxPercent = 5.0
+        )
+        assertEquals(199.5, line1.lineTotal, 0.001)
+
+        val totals = com.example.domain.logic.PurchaseCalculator.calculateTotals(
+            items = listOf(line1),
+            orderDiscount = 0.0,
+            vatPercent = 5.0,
+            paidAmount = 100.0
+        )
+        assertEquals(190.0, totals.subtotal, 0.001)
+        assertEquals(9.5, totals.vatAmount, 0.001)
+        assertEquals(199.5, totals.grandTotal, 0.001)
+        assertEquals(99.5, totals.unpaidBalance, 0.001)
+        assertEquals("PARTIAL", totals.paymentStatus)
+
+        assertEquals(0L, com.example.domain.logic.PurchaseCalculator.stockDeltaForPurchaseReceiving(PurchaseStatus.DRAFT, 0L, 10L))
+        assertEquals(0L, com.example.domain.logic.PurchaseCalculator.stockDeltaForPurchaseReceiving(PurchaseStatus.PURCHASE_ORDER, 0L, 10L))
+        assertEquals(4L, com.example.domain.logic.PurchaseCalculator.stockDeltaForPurchaseReceiving(PurchaseStatus.PARTIALLY_RECEIVED, 0L, 4L))
+        assertEquals(6L, com.example.domain.logic.PurchaseCalculator.stockDeltaForPurchaseReceiving(PurchaseStatus.RECEIVED, 4L, 10L))
+
+        val existing = listOf(
+            PurchaseOrderDoc(
+                id = "po_1",
+                companyId = "cmp_1",
+                supplierId = "sup_1",
+                supplierInvoiceNo = "INV-2026-01",
+                status = PurchaseStatus.RECEIVED.name
+            ),
+            PurchaseOrderDoc(
+                id = "po_2",
+                companyId = "cmp_1",
+                supplierId = "sup_1",
+                supplierInvoiceNo = "INV-CANCELLED",
+                status = PurchaseStatus.CANCELLED.name
+            )
+        )
+        assertTrue(com.example.domain.logic.PurchaseCalculator.isDuplicateSupplierInvoice(existing, "sup_1", " inv-2026-01 "))
+        assertFalse(com.example.domain.logic.PurchaseCalculator.isDuplicateSupplierInvoice(existing, "sup_1", "inv-2026-01", excludePurchaseId = "po_1"))
+        assertFalse(com.example.domain.logic.PurchaseCalculator.isDuplicateSupplierInvoice(existing, "sup_1", "INV-CANCELLED"))
+    }
+
+    @Test
+    fun stockInventoryLogic_blocksNegativeStockWithoutOverrideAndComputesCosting() {
+        val blocked = com.example.domain.logic.StockInventoryLogic.validateStockDelta(
+            currentStock = 5L,
+            delta = -7L,
+            allowNegativeOverride = false,
+            overrideReason = null
+        )
+        assertTrue(blocked.isFailure)
+
+        val missingReason = com.example.domain.logic.StockInventoryLogic.validateStockDelta(
+            currentStock = 5L,
+            delta = -7L,
+            allowNegativeOverride = true,
+            overrideReason = " "
+        )
+        assertTrue(missingReason.isFailure)
+
+        val allowed = com.example.domain.logic.StockInventoryLogic.validateStockDelta(
+            currentStock = 5L,
+            delta = -7L,
+            allowNegativeOverride = true,
+            overrideReason = "Emergency dispatch override"
+        )
+        assertEquals(-2L, allowed.getOrThrow())
+
+        val movements = listOf(
+            StockMovementDoc(
+                id = "m1",
+                productId = "p1",
+                qtyIn = 10,
+                unitCost = 10.0,
+                idempotencyKey = "key_1",
+                createdAt = com.google.firebase.Timestamp(1000L, 0)
+            ),
+            StockMovementDoc(
+                id = "m2",
+                productId = "p1",
+                qtyIn = 10,
+                unitCost = 20.0,
+                idempotencyKey = "key_2",
+                createdAt = com.google.firebase.Timestamp(2000L, 0)
+            )
+        )
+        assertTrue(com.example.domain.logic.StockInventoryLogic.hasIdempotencyConflict(movements, "key_1"))
+        assertFalse(com.example.domain.logic.StockInventoryLogic.hasIdempotencyConflict(movements, "key_3"))
+
+        val prod = ProductDoc(id = "p1", stockQuantity = 12L, costPrice = 10.0)
+        assertEquals(240.0, com.example.domain.logic.StockInventoryLogic.calculateProductValuation(prod, movements, CostingMethod.LATEST), 0.01)
+        assertEquals(180.0, com.example.domain.logic.StockInventoryLogic.calculateProductValuation(prod, movements, CostingMethod.WEIGHTED_AVG), 0.01)
+        assertEquals(220.0, com.example.domain.logic.StockInventoryLogic.calculateProductValuation(prod, movements, CostingMethod.FIFO), 0.01)
+
+        val now = 1_700_000_000_000L
+        assertEquals(com.example.domain.logic.ExpiryAlertState.EXPIRED, com.example.domain.logic.StockInventoryLogic.classifyExpiry(now - 1000L, now))
+        assertEquals(com.example.domain.logic.ExpiryAlertState.EXPIRING_SOON, com.example.domain.logic.StockInventoryLogic.classifyExpiry(now + 5L * 86_400_000L, now))
+        assertEquals(com.example.domain.logic.ExpiryAlertState.OK, com.example.domain.logic.StockInventoryLogic.classifyExpiry(now + 90L * 86_400_000L, now))
+        assertEquals(-3L, com.example.domain.logic.StockInventoryLogic.cycleCountVariance(15L, 12L))
+    }
+
+    @Test
+    fun attendanceCalculator_validatesSequenceGeofenceAndOvernightShiftsInDubaiTz() {
+        val policy = AttendancePolicyDoc(
+            geofenceEnabled = true,
+            latitude = 25.2048,
+            longitude = 55.2708,
+            radiusMeters = 200.0
+        )
+        val inside = com.example.domain.logic.AttendanceCalculator.evaluateGeofence(25.2050, 55.2710, policy)
+        assertEquals(GpsVerificationStatus.VERIFIED, inside.status)
+
+        val outside = com.example.domain.logic.AttendanceCalculator.evaluateGeofence(25.2500, 55.3000, policy)
+        assertEquals(GpsVerificationStatus.OUTSIDE_GEOFENCE, outside.status)
+
+        val unavailable = com.example.domain.logic.AttendanceCalculator.evaluateGeofence(null, null, policy)
+        assertEquals(GpsVerificationStatus.UNAVAILABLE_EXCEPTION, unavailable.status)
+
+        val emptyHistory = emptyList<AttendancePunchDoc>()
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(emptyHistory, PunchType.DUTY_IN).isSuccess)
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(emptyHistory, PunchType.DUTY_OUT).isFailure)
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(emptyHistory, PunchType.BREAK_START).isFailure)
+
+        val openDutyHistory = listOf(AttendancePunchDoc(punchType = PunchType.DUTY_IN.name, deviceCapturedEpochMs = 1000L))
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(openDutyHistory, PunchType.DUTY_IN).isFailure)
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(openDutyHistory, PunchType.BREAK_START).isSuccess)
+
+        val openBreakHistory = openDutyHistory + AttendancePunchDoc(punchType = PunchType.BREAK_START.name, deviceCapturedEpochMs = 2000L)
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(openBreakHistory, PunchType.DUTY_OUT).isFailure)
+        assertTrue(com.example.domain.logic.AttendanceCalculator.validatePunchTransition(openBreakHistory, PunchType.BREAK_END).isSuccess)
+
+        val tz = com.example.domain.logic.AttendanceCalculator.dubaiTimeZone
+        val calIn = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 4, 22, 20, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val calOut = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 5, 7, 20, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nightShift = ShiftConfigDoc(
+            startMinuteOfDay = 22 * 60,
+            endMinuteOfDay = 6 * 60,
+            crossesMidnight = true,
+            graceMinutes = 15,
+            overtimeThresholdMinutes = 420
+        )
+        val metrics = com.example.domain.logic.AttendanceCalculator.calculateShiftMetrics(
+            dutyInEpochMs = calIn.timeInMillis,
+            dutyOutEpochMs = calOut.timeInMillis,
+            breakMinutes = 30,
+            shift = nightShift
+        )
+        assertEquals(20, metrics.lateMinutes)
+        assertEquals(0, metrics.earlyLeaveMinutes)
+        assertEquals(510, metrics.dutyMinutes)
+        assertEquals(90, metrics.overtimeMinutes)
+    }
+
+    @Test
+    fun dualQrCodeCodec_andResolverBlockRetiredAndCrossTenantCodes() {
+        val productQr = com.example.core.barcode.DualQrCodeCodec.encodeProductQr("cmp_1", "prd_1", "SKU-1")
+        val itemQr = com.example.core.barcode.DualQrCodeCodec.encodeItemQr("cmp_1", "CYL-01", "QR-NEW")
+
+        val products = listOf(ProductDoc(id = "prd_1", companyId = "cmp_1", sku = "SKU-1", name = "Cylinder"))
+        val items = listOf(
+            TrackedItemDoc(
+                id = "ti_1",
+                companyId = "cmp_1",
+                itemId = "CYL-01",
+                activeQrCode = "QR-NEW",
+                qrHistory = listOf(QrReplacementEntry(oldQrCode = "QR-OLD", newQrCode = "QR-NEW", reason = "Damaged"))
+            )
+        )
+
+        val matchedProd = com.example.ui.components.resolveScannedCode(productQr, "cmp_1", products, items)
+        assertTrue(matchedProd is com.example.ui.components.ScanResolution.MatchedProduct)
+
+        val crossTenant = com.example.ui.components.resolveScannedCode(productQr, "cmp_other", products, items)
+        assertTrue(crossTenant is com.example.ui.components.ScanResolution.UnknownCode)
+
+        val matchedItem = com.example.ui.components.resolveScannedCode(itemQr, "cmp_1", products, items)
+        assertTrue(matchedItem is com.example.ui.components.ScanResolution.MatchedTrackedItem)
+
+        val retiredScan = com.example.ui.components.resolveScannedCode("QR-OLD", "cmp_1", products, items)
+        assertTrue(retiredScan is com.example.ui.components.ScanResolution.UnknownCode)
     }
 }

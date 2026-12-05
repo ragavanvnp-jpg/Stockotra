@@ -21,10 +21,53 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+
+data class QrLabelSpec(
+    val title: String,
+    val subtitle: String,
+    val qrPayload: String,
+    val barcodeText: String,
+    val footer: String
+)
+
+sealed interface ParsedScanCode {
+    data class ProductQr(val companyId: String, val productId: String, val sku: String) : ParsedScanCode
+    data class ItemQr(val companyId: String, val itemId: String, val qrCode: String) : ParsedScanCode
+    data class PlainCode(val raw: String) : ParsedScanCode
+}
+
+object DualQrCodeCodec {
+    fun encodeProductQr(companyId: String, productId: String, sku: String): String =
+        "STOCKORA:PRD:$companyId:$productId:$sku"
+
+    fun encodeItemQr(companyId: String, itemId: String, qrCode: String): String =
+        "STOCKORA:ITM:$companyId:$itemId:$qrCode"
+
+    fun parse(raw: String): ParsedScanCode {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("STOCKORA:PRD:")) {
+            val parts = trimmed.split(":", limit = 5)
+            if (parts.size == 5) {
+                return ParsedScanCode.ProductQr(parts[2], parts[3], parts[4])
+            }
+        }
+        if (trimmed.startsWith("STOCKORA:ITM:")) {
+            val parts = trimmed.split(":", limit = 5)
+            if (parts.size == 5) {
+                return ParsedScanCode.ItemQr(parts[2], parts[3], parts[4])
+            }
+        }
+        return ParsedScanCode.PlainCode(trimmed)
+    }
+}
 
 /**
- * Pure-Kotlin deterministic Code-128B & 2D QR-style visual matrix encoder
- * for offline-safe SKU label printing and on-screen scanning display.
+ * Real ISO 18004 QR Code (via ZXing) + Code-128B linear barcode encoder
+ * for offline-safe SKU and physical item label printing.
  */
 object BarcodeGenerator {
     private val CODE128_PATTERNS = arrayOf(
@@ -54,7 +97,7 @@ object BarcodeGenerator {
 
     fun encodeCode128B(input: String): List<Boolean> {
         val sanitized = input.ifBlank { "STOCKORA" }.take(32)
-        val codes = mutableListOf(104) // Start Code B
+        val codes = mutableListOf(104)
         var checksum = 104
         sanitized.forEachIndexed { idx, ch ->
             val v = (ch.code - 32).coerceIn(0, 94)
@@ -62,7 +105,7 @@ object BarcodeGenerator {
             checksum += v * (idx + 1)
         }
         codes.add(checksum % 103)
-        codes.add(106) // Stop
+        codes.add(106)
         val bits = mutableListOf<Boolean>()
         codes.forEach { c ->
             CODE128_PATTERNS[c].forEach { bit -> bits.add(bit == '1') }
@@ -70,32 +113,21 @@ object BarcodeGenerator {
         return bits
     }
 
-    fun buildQrMatrix(payload: String, gridSize: Int = 21): Array<BooleanArray> {
-        val matrix = Array(gridSize) { BooleanArray(gridSize) }
-        fun drawFinder(top: Int, left: Int) {
-            for (r in 0 until 7) {
-                for (c in 0 until 7) {
-                    val on = (r == 0 || r == 6 || c == 0 || c == 6) || (r in 2..4 && c in 2..4)
-                    matrix[top + r][left + c] = on
-                }
-            }
+    /**
+     * Generates a genuine scannable ISO/IEC 18004 QR Code bit matrix via ZXing.
+     */
+    fun buildQrMatrix(payload: String): Array<BooleanArray> {
+        val safePayload = payload.ifBlank { "STOCKORA" }
+        val hints = mapOf(
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN to 0,
+            EncodeHintType.CHARACTER_SET to "UTF-8"
+        )
+        val bitMatrix = QRCodeWriter().encode(safePayload, BarcodeFormat.QR_CODE, 0, 0, hints)
+        val size = bitMatrix.width
+        return Array(size) { r ->
+            BooleanArray(bitMatrix.width) { c -> bitMatrix.get(c, r) }
         }
-        drawFinder(0, 0)
-        drawFinder(0, gridSize - 7)
-        drawFinder(gridSize - 7, 0)
-        val bytes = payload.ifBlank { "STOCKORA" }.encodeToByteArray()
-        var seed = 0x5A3C
-        bytes.forEach { seed = (seed * 31) xor (it.toInt() and 0xFF) }
-        for (r in 0 until gridSize) {
-            for (c in 0 until gridSize) {
-                val inFinder = (r < 8 && c < 8) || (r < 8 && c >= gridSize - 8) || (r >= gridSize - 8 && c < 8)
-                if (!inFinder) {
-                    val b = bytes[(r * gridSize + c) % bytes.size].toInt()
-                    matrix[r][c] = ((b xor (seed shr ((r + c) % 8))) and 1) == 1
-                }
-            }
-        }
-        return matrix
     }
 }
 
@@ -150,13 +182,13 @@ fun QrMatrixGraphic(
             .padding(12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(116.dp)) {
-            val cell = size.width / matrix.size
+        Canvas(modifier = Modifier.size(124.dp)) {
+            val cell = size.width / matrix.size.coerceAtLeast(1)
             for (r in matrix.indices) {
                 for (c in matrix[r].indices) {
                     if (matrix[r][c]) {
                         drawRect(
-                            color = Color(0xFF0F2D6B),
+                            color = Color(0xFF0F172A),
                             topLeft = Offset(c * cell, r * cell),
                             size = Size(cell + 0.4f, cell + 0.4f)
                         )

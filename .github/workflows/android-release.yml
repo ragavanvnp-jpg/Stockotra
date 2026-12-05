@@ -239,7 +239,9 @@ jobs:
           fi
 
           TARGET_APK="release-assets/STOCKORA-release.apk"
+          UPDATE_APK="release-assets/STOCKORA-update.apk"
           cp "$RAW_APK" "$TARGET_APK"
+          cp "$RAW_APK" "$UPDATE_APK"
           if [ -n "$RAW_AAB" ] && [ -f "$RAW_AAB" ]; then
             cp "$RAW_AAB" release-assets/STOCKORA-release.aab
           fi
@@ -300,7 +302,7 @@ jobs:
             echo "Application ID (APK): $APK_PACKAGE"
             echo "Firebase Project ID:  gen-lang-client-0012111168"
             echo "Firebase App ID:      1:101429291360:android:0923960936011ec75d5605"
-            echo "APK File:             STOCKORA-release.apk"
+            echo "APK Files:            STOCKORA-update.apk, STOCKORA-release.apk"
             echo "Signing SHA-1:        $APK_SHA1_COLON"
             echo "Signing SHA-1 (hex):  $APK_SHA1_RAW"
             echo "Signing SHA-256:      $APK_SHA256_COLON"
@@ -378,6 +380,7 @@ jobs:
             - **Release SHA-256:** `${{ steps.verify_apk.outputs.sha256_colon }}`
 
             ### Direct Download
+            - `https://github.com/${{ github.repository }}/releases/latest/download/STOCKORA-update.apk`
             - `https://github.com/${{ github.repository }}/releases/latest/download/STOCKORA-release.apk`
           files: |
             release-assets/*

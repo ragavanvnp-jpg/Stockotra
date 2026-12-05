@@ -383,3 +383,164 @@ test("Email address alone never grants Super Admin or cross-tenant access", asyn
   }).firestore();
   await assertSucceeds(trueSuperAdminDb.collection("companies").doc("cmp_isolated").get());
 });
+
+test("v2 RBAC: OWNER monitoring is view-only, COMPANY_ADMIN manages & corrects with audit, STAFF only sees/punches own attendance", async () => {
+  const OWNER_UID = "owner_monitor_1";
+  const ADMIN_UID = "company_admin_1";
+  const STAFF1_UID = "staff_one_1";
+  const STAFF2_UID = "staff_two_2";
+  const members = [OWNER_UID, ADMIN_UID, STAFF1_UID, STAFF2_UID];
+  const t = pastTime();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_v2").set({
+      name: "STOCKORA Logistics",
+      industryType: "WHOLESALE",
+      ownerId: OWNER_UID,
+      memberUids: members,
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD", "PURCHASES", "STAFF_ATTENDANCE"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    const setMember = (uid, role, perms) =>
+      db.collection("companies").doc("cmp_v2").collection("members").doc(uid).set({
+        companyId: "cmp_v2",
+        userId: uid,
+        displayName: role,
+        role,
+        permissions: perms,
+        active: true,
+        memberUids: members,
+        createdAt: t,
+        updatedAt: t,
+      });
+    await setMember(OWNER_UID, "COMPANY_OWNER", ["VIEW"]);
+    await setMember(ADMIN_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "MANAGE_INVENTORY"]);
+    await setMember(STAFF1_UID, "STAFF", ["VIEW", "CREATE"]);
+    await setMember(STAFF2_UID, "STAFF", ["VIEW", "CREATE"]);
+
+    await db.collection("companies").doc("cmp_v2").collection("trackedItems").doc("itm_001").set({
+      companyId: "cmp_v2",
+      itemId: "ITM-001",
+      activeQrCode: "QR-OLD-001",
+      qrHistory: [],
+      productId: "prd_1",
+      status: "AVAILABLE",
+      createdByUid: ADMIN_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const staff1Db = testEnv.authenticatedContext(STAFF1_UID).firestore();
+  const staff2Db = testEnv.authenticatedContext(STAFF2_UID).firestore();
+
+  // Admin can create supplier & purchase order
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v2").collection("suppliers").doc("sup_1").set({
+      companyId: "cmp_v2",
+      supplierCode: "SUP-01",
+      companyName: "Gulf Gas LLC",
+      paymentTermsDays: 30,
+      creditLimit: 50000,
+      openingBalance: 0,
+      currentBalance: 0,
+      totalPurchased: 0,
+      totalPaid: 0,
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // OWNER can monitor (read) supplier and trackedItem, but CANNOT edit/delete supplier or replace QR
+  await assertSucceeds(ownerDb.collection("companies").doc("cmp_v2").collection("suppliers").doc("sup_1").get());
+  await assertFails(ownerDb.collection("companies").doc("cmp_v2").collection("suppliers").doc("sup_1").delete());
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_v2").collection("trackedItems").doc("itm_001").update({
+      activeQrCode: "QR-OWNER-HACK",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // STAFF1 cannot replace Item QR (Admin-only)
+  await assertFails(
+    staff1Db.collection("companies").doc("cmp_v2").collection("trackedItems").doc("itm_001").update({
+      activeQrCode: "QR-STAFF-HACK",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // ADMIN can replace Item QR while preserving immutable itemId
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v2").collection("trackedItems").doc("itm_001").update({
+      activeQrCode: "QR-NEW-001",
+      qrHistory: [{ oldQrCode: "QR-OLD-001", newQrCode: "QR-NEW-001", reason: "Damaged sticker", replacedByUid: ADMIN_UID, replacedByName: "Admin", replacedAtEpochMs: Date.now() }],
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // STAFF1 can punch own Duty IN, cannot spoof STAFF2 punch
+  const punchPayload = {
+    companyId: "cmp_v2",
+    staffUid: STAFF1_UID,
+    staffName: "Staff One",
+    punchType: "DUTY_IN",
+    localDateYmd: "2026-12-04",
+    deviceCapturedEpochMs: Date.now() - 10000,
+    gpsStatus: "VERIFIED",
+    verificationStatus: "SERVER_VERIFIED",
+    memberUids: members,
+    createdAt: t,
+    updatedAt: t,
+  };
+  await assertSucceeds(staff1Db.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").set(punchPayload));
+  await assertFails(
+    staff1Db.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_spoof").set({
+      ...punchPayload,
+      staffUid: STAFF2_UID,
+    })
+  );
+
+  // STAFF2 CANNOT read STAFF1's attendance punch (or selfie ref); STAFF1 & OWNER & ADMIN CAN
+  await assertFails(staff2Db.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").get());
+  await assertSucceeds(staff1Db.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").get());
+  await assertSucceeds(ownerDb.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").get());
+  await assertSucceeds(adminDb.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").get());
+
+  // STAFF1 cannot edit or delete own attendance; OWNER cannot edit attendance; ADMIN can correct WITH reason + originalPunchEpochMs
+  await assertFails(
+    staff1Db.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").update({
+      lateMinutes: 0,
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").update({
+      correctionReason: "Owner override",
+      correctedByUid: OWNER_UID,
+      originalPunchEpochMs: punchPayload.deviceCapturedEpochMs,
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v2").collection("attendancePunches").doc("pun_1").update({
+      correctionReason: "Verified late clock sync",
+      correctedByUid: ADMIN_UID,
+      originalPunchEpochMs: punchPayload.deviceCapturedEpochMs,
+      deviceCapturedEpochMs: punchPayload.deviceCapturedEpochMs - 60000,
+      updatedAt: pastTime(500),
+    })
+  );
+});
+

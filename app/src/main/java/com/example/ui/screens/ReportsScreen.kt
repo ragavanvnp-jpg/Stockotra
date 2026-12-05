@@ -20,13 +20,21 @@ import androidx.compose.ui.unit.dp
 import com.example.core.export.ReportExporter
 import com.example.core.export.ReportTable
 import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.logic.AttendanceCalculator
+import com.example.domain.logic.ExpiryAlertState
+import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
 import com.example.ui.components.SectionHeader
 import com.example.ui.viewmodel.WorkspaceSnapshot
 
 enum class ReportKind(val label: String) {
     STOCK_SUMMARY("Stock Summary"),
+    INVENTORY_VALUATION("FIFO / Avg Valuation"),
+    EXPIRY_ALERTS("Expiry Alerts"),
     STOCK_MOVEMENT("Stock Movement"),
+    PURCHASE_ORDERS_DETAIL("PO & Receiving"),
+    SUPPLIER_STATEMENTS("Supplier Ledger"),
+    ATTENDANCE_REPORT("Staff Attendance"),
     PURCHASE_REPORT("Purchase Report"),
     SALES_REPORT("Sales Report"),
     PROFIT_AND_LOSS("Profit & Loss"),
@@ -49,9 +57,10 @@ fun ReportsScreen(
     val canExport = snapshot.hasPermission(Permission.EXPORT)
 
     var selectedKind by remember { mutableStateOf(ReportKind.STOCK_SUMMARY) }
+    var selectedCostingMethod by remember { mutableStateOf(CostingMethod.WEIGHTED_AVG) }
 
-    val reportTable = remember(selectedKind, snapshot, company) {
-        buildReportTable(selectedKind, company, snapshot)
+    val reportTable = remember(selectedKind, selectedCostingMethod, snapshot, company) {
+        buildReportTable(selectedKind, selectedCostingMethod, company, snapshot)
     }
 
     LazyColumn(
@@ -82,6 +91,25 @@ fun ReportsScreen(
                         label = { Text(kind.label) },
                         modifier = Modifier.testTag("report_chip_${kind.name.lowercase()}")
                     )
+                }
+            }
+        }
+
+        if (selectedKind == ReportKind.INVENTORY_VALUATION || selectedKind == ReportKind.STOCK_SUMMARY) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CostingMethod.entries.forEach { method ->
+                        FilterChip(
+                            selected = selectedCostingMethod == method,
+                            onClick = { selectedCostingMethod = method },
+                            label = { Text(method.label) }
+                        )
+                    }
                 }
             }
         }
@@ -208,40 +236,136 @@ fun ReportsScreen(
 
 private fun buildReportTable(
     kind: ReportKind,
+    costingMethod: CostingMethod,
     company: CompanyDoc,
     snapshot: WorkspaceSnapshot
 ): ReportTable {
     val cur = company.currencyCode
     return when (kind) {
         ReportKind.STOCK_SUMMARY -> ReportTable(
-            title = "Stock Summary Report",
+            title = "Stock Summary Report (${costingMethod.label})",
             subtitle = "${company.name} • ${snapshot.products.size} SKUs",
             headers = listOf("SKU", "Product", "Qty", "Value"),
             rows = snapshot.products.map {
-                listOf(it.sku, it.name, "${it.stockQuantity} ${it.unitOfMeasure}", formatMoney(it.stockQuantity * it.costPrice, cur))
+                val valAmt = StockInventoryLogic.calculateProductValuation(it, snapshot.stockMovements, costingMethod)
+                listOf(it.sku, it.name, "${it.stockQuantity} ${it.unitOfMeasure}", formatMoney(valAmt, cur))
             },
             summaryItems = listOf(
                 "Total Units" to "${snapshot.products.sumOf { it.stockQuantity }}",
-                "Inventory Cost Value" to formatMoney(snapshot.products.sumOf { it.stockQuantity * it.costPrice }, cur),
+                "Inventory Cost Value" to formatMoney(
+                    snapshot.products.sumOf { StockInventoryLogic.calculateProductValuation(it, snapshot.stockMovements, costingMethod) },
+                    cur
+                ),
                 "Retail Valuation" to formatMoney(snapshot.products.sumOf { it.stockQuantity * it.sellingPrice }, cur)
             )
         )
 
-        ReportKind.STOCK_MOVEMENT -> ReportTable(
-            title = "Stock Movement Ledger",
-            subtitle = "${snapshot.transactions.size} recorded movements",
-            headers = listOf("Ref", "Type", "Item", "Qty"),
-            rows = snapshot.transactions.map {
-                listOf(it.referenceNo, TransactionType.fromRaw(it.txType).label, it.productName ?: "-", "${it.quantity}")
+        ReportKind.INVENTORY_VALUATION -> ReportTable(
+            title = "Inventory Valuation (${costingMethod.label})",
+            subtitle = "${company.name} • ${snapshot.products.size} SKUs",
+            headers = listOf("SKU", "Product", "Qty", "Valuation"),
+            rows = snapshot.products.map { p ->
+                val valAmt = StockInventoryLogic.calculateProductValuation(p, snapshot.stockMovements, costingMethod)
+                listOf(p.sku, p.name, "${p.stockQuantity}", formatMoney(valAmt, cur))
             },
-            summaryItems = listOf("Movements" to "${snapshot.transactions.size}")
+            summaryItems = listOf(
+                "Method" to costingMethod.label,
+                "Total Asset Value" to formatMoney(
+                    snapshot.products.sumOf { StockInventoryLogic.calculateProductValuation(it, snapshot.stockMovements, costingMethod) },
+                    cur
+                )
+            )
+        )
+
+        ReportKind.EXPIRY_ALERTS -> {
+            val trackedExpiry = snapshot.products.filter { it.expiryDateEpochMs != null && it.expiryDateEpochMs > 0L }
+            ReportTable(
+                title = "Expiry Alerts Report",
+                subtitle = "${trackedExpiry.size} SKUs with expiry tracking",
+                headers = listOf("SKU", "Product", "Expiry", "Status"),
+                rows = trackedExpiry.map { p ->
+                    val state = StockInventoryLogic.classifyExpiry(p.expiryDateEpochMs)
+                    listOf(
+                        p.sku,
+                        p.name,
+                        p.expiryDateEpochMs?.let { AttendanceCalculator.formatDubaiDateYmd(it) } ?: "-",
+                        state.label
+                    )
+                },
+                summaryItems = listOf(
+                    "Expired" to "${trackedExpiry.count { StockInventoryLogic.classifyExpiry(it.expiryDateEpochMs) == ExpiryAlertState.EXPIRED }}",
+                    "Expiring Soon" to "${trackedExpiry.count { StockInventoryLogic.classifyExpiry(it.expiryDateEpochMs) == ExpiryAlertState.EXPIRING_SOON }}"
+                )
+            )
+        }
+
+        ReportKind.STOCK_MOVEMENT -> {
+            val movRows = snapshot.stockMovements.map { m ->
+                listOf(m.referenceNo, m.movementType, m.productName, "+${m.qtyIn}/-${m.qtyOut} -> ${m.newStock}")
+            }
+            val txRows = if (movRows.isEmpty()) {
+                snapshot.transactions.map {
+                    listOf(it.referenceNo, TransactionType.fromRaw(it.txType).label, it.productName ?: "-", "${it.quantity}")
+                }
+            } else movRows
+            ReportTable(
+                title = "Stock Movement Ledger",
+                subtitle = "${txRows.size} recorded movements",
+                headers = listOf("Ref", "Type", "Item", "Qty"),
+                rows = txRows,
+                summaryItems = listOf("Movements" to "${txRows.size}")
+            )
+        }
+
+        ReportKind.PURCHASE_ORDERS_DETAIL -> ReportTable(
+            title = "Smart Purchase Orders Report",
+            subtitle = "${snapshot.purchaseOrders.size} Purchase Documents",
+            headers = listOf("PO #", "Supplier", "Status", "Grand Total"),
+            rows = snapshot.purchaseOrders.map { po ->
+                listOf(po.poNumber, po.supplierName, po.status, formatMoney(po.grandTotal, cur))
+            },
+            summaryItems = listOf(
+                "Total PO Value" to formatMoney(snapshot.purchaseOrders.sumOf { it.grandTotal }, cur),
+                "Received Value" to formatMoney(snapshot.purchaseOrders.filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }.sumOf { it.grandTotal }, cur)
+            )
+        )
+
+        ReportKind.SUPPLIER_STATEMENTS -> ReportTable(
+            title = "Supplier Ledger & Balances",
+            subtitle = "${snapshot.suppliers.size} purchase companies",
+            headers = listOf("Code", "Supplier", "Purchased", "Balance Due"),
+            rows = snapshot.suppliers.map { s ->
+                listOf(s.supplierCode, s.companyName, formatMoney(s.totalPurchased, cur), formatMoney(s.currentBalance, cur))
+            },
+            summaryItems = listOf(
+                "Total Purchased" to formatMoney(snapshot.suppliers.sumOf { it.totalPurchased }, cur),
+                "Total Payable" to formatMoney(snapshot.suppliers.sumOf { it.currentBalance }, cur)
+            )
+        )
+
+        ReportKind.ATTENDANCE_REPORT -> ReportTable(
+            title = "Staff Duty Attendance Report (Asia/Dubai)",
+            subtitle = "${snapshot.attendancePunches.size} logged punches",
+            headers = listOf("Staff", "Date", "Punch", "GPS / OT"),
+            rows = snapshot.attendancePunches.map { p ->
+                listOf(
+                    p.staffName,
+                    "${p.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(p.deviceCapturedEpochMs)}",
+                    p.punchType,
+                    "${p.gpsStatus}${p.overtimeMinutes.takeIf { it > 0 }?.let { " • OT ${it}m" } ?: ""}"
+                )
+            },
+            summaryItems = listOf(
+                "Total Punches" to "${snapshot.attendancePunches.size}",
+                "Total Overtime Min" to "${snapshot.attendancePunches.sumOf { it.overtimeMinutes }}"
+            )
         )
 
         ReportKind.PURCHASE_REPORT -> {
             val purchases = snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }
             ReportTable(
                 title = "Purchase Report",
-                subtitle = "${purchases.size} purchase orders",
+                subtitle = "${purchases.size} purchase transactions",
                 headers = listOf("Ref", "Supplier", "Qty", "Total"),
                 rows = purchases.map { listOf(it.referenceNo, it.partyName ?: "-", "${it.quantity}", formatMoney(it.totalAmount, cur)) },
                 summaryItems = listOf("Total Purchases" to formatMoney(purchases.sumOf { it.totalAmount }, cur))

@@ -37,7 +37,11 @@ fun OperationsScreen(
     onSubmitTransaction: (TransactionDoc) -> Unit,
     onApproveTransaction: (TransactionDoc, TransactionStatus) -> Unit,
     onSaveParty: (PartyDoc) -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenPurchaseCompanies: () -> Unit = {},
+    onOpenSmartPurchase: () -> Unit = {},
+    onOpenDutyPunch: () -> Unit = {},
+    onOpenAttendanceDashboard: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val context = LocalContext.current
@@ -74,6 +78,27 @@ fun OperationsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (snapshot.isModuleEnabled(SaasModule.PURCHASE_COMPANIES) || snapshot.isModuleEnabled(SaasModule.SUPPLIERS)) {
+                                FilledTonalButton(onClick = onOpenPurchaseCompanies) { Text("Purchase Companies") }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.PURCHASES)) {
+                                FilledTonalButton(onClick = onOpenSmartPurchase) { Text("Smart POs") }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
+                                FilledTonalButton(onClick = onOpenDutyPunch) { Text("Duty Punch") }
+                                if (snapshot.canViewAllStaffSelfies) {
+                                    FilledTonalButton(onClick = onOpenAttendanceDashboard) { Text("Attendance Center") }
+                                }
+                            }
+                        }
+                    }
                     if (canCreate) {
                         item {
                             Row(
