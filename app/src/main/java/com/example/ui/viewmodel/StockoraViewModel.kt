@@ -3,11 +3,16 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.OfflineAttendancePunchEntity
+import com.example.data.local.OfflineDeliveryUpdateEntity
 import com.example.data.local.OfflineQueueEntity
+import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
+import com.example.domain.logic.PinAttemptEvaluation
+import com.example.domain.logic.VehicleTransferDirection
 import com.example.domain.model.*
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -44,7 +49,21 @@ data class WorkspaceSnapshot(
     val attendancePolicy: AttendancePolicyDoc? = null,
     val attendancePunches: List<AttendancePunchDoc> = emptyList(),
     val offlineAttendancePunches: List<OfflineAttendancePunchEntity> = emptyList(),
-    val stockVerifications: List<StockVerificationDoc> = emptyList()
+    val stockVerifications: List<StockVerificationDoc> = emptyList(),
+    // v3 enterprise state
+    val staffSecurityEvents: List<StaffSecurityEventDoc> = emptyList(),
+    val vehicles: List<VehicleDoc> = emptyList(),
+    val vehicleAssignments: List<VehicleAssignmentDoc> = emptyList(),
+    val vehicleMaintenance: List<VehicleMaintenanceDoc> = emptyList(),
+    val vehicleStock: List<VehicleStockBalanceDoc> = emptyList(),
+    val customers: List<CustomerDoc> = emptyList(),
+    val cachedOfflineCustomers: List<CachedCustomerEntity> = emptyList(),
+    val salesOrders: List<SalesOrderDoc> = emptyList(),
+    val payments: List<PaymentDoc> = emptyList(),
+    val deliveries: List<DeliveryDoc> = emptyList(),
+    val offlineDeliveryUpdates: List<OfflineDeliveryUpdateEntity> = emptyList(),
+    val financeAccounts: List<FinanceAccountDoc> = emptyList(),
+    val financialEntries: List<FinancialEntryDoc> = emptyList()
 ) {
     val activeMember: CompanyMemberDoc?
         get() = members.firstOrNull { it.userId == userProfile?.userId }
@@ -75,6 +94,18 @@ data class WorkspaceSnapshot(
     val canManageCycleCounts: Boolean
         get() = isCompanyAdmin
 
+    val canManageStaffMaster: Boolean
+        get() = isCompanyAdmin || (!isViewOnlyOwner && hasPermission(Permission.MANAGE_USERS))
+
+    val canManageVehicles: Boolean
+        get() = isCompanyAdmin
+
+    val canManageSalesAndCustomers: Boolean
+        get() = !isViewOnlyOwner && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
+
+    val canOperateDeliveries: Boolean
+        get() = !isViewOnlyOwner && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
+
     val canViewAllStaffSelfies: Boolean
         get() = activeRole in setOf(
             CompanyRole.COMPANY_OWNER,
@@ -90,7 +121,7 @@ data class WorkspaceSnapshot(
             if (member == null) {
                 return if (comp.ownerId == userProfile?.userId) Permission.entries.toSet() else emptySet()
             }
-            if (!member.active) return emptySet()
+            if (!member.isCurrentlyActive()) return emptySet()
             val role = CompanyRole.fromRaw(member.role)
             if (role == CompanyRole.COMPANY_OWNER) return setOf(Permission.VIEW, Permission.EXPORT)
             if (role == CompanyRole.COMPANY_ADMIN) return Permission.entries.toSet()
@@ -114,7 +145,37 @@ data class WorkspaceSnapshot(
 
     val pendingOfflineCount: Int
         get() = offlineQueue.count { it.syncState == "PENDING" || it.syncState == "FAILED" || it.syncState == "CONFLICT" } +
-            offlineAttendancePunches.count { it.syncState == "PENDING_VERIFICATION" || it.syncState == "FAILED" }
+            offlineAttendancePunches.count { it.syncState == "PENDING_VERIFICATION" || it.syncState == "FAILED" } +
+            offlineDeliveryUpdates.count { it.syncState == "PENDING" || it.syncState == "FAILED" }
+
+    fun countExpiringVehicles(nowMs: Long = System.currentTimeMillis()): Int {
+        val threshold = nowMs + 30L * 24L * 60L * 60L * 1000L
+        return vehicles.count { v ->
+            v.active && (
+                (v.insuranceExpiryEpochMs != null && v.insuranceExpiryEpochMs <= threshold) ||
+                    (v.registrationExpiryEpochMs != null && v.registrationExpiryEpochMs <= threshold)
+                )
+        }
+    }
+
+    fun countOverdueInvoices(nowMs: Long = System.currentTimeMillis()): Int =
+        salesOrders.count { o ->
+            SalesDocType.fromRaw(o.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER) &&
+                (o.grandTotal - o.paidAmount) > 0.01 &&
+                o.dueEpochMs < nowMs
+        }
+
+    val pendingExpenseApprovalsCount: Int
+        get() = financialEntries.count {
+            FinanceApprovalStatus.fromRaw(it.approvalStatus) == FinanceApprovalStatus.PENDING
+        }
+
+    val activeDeliveriesCount: Int
+        get() = deliveries.count {
+            DeliveryStatus.fromRaw(it.status) !in setOf(
+                DeliveryStatus.DELIVERED, DeliveryStatus.RETURNED, DeliveryStatus.CANCELLED, DeliveryStatus.FAILED
+            )
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -123,7 +184,8 @@ class StockoraViewModel(
     val currentUserId: String,
     val currentUserEmail: String?,
     val currentUserDisplayName: String,
-    private val opsRepository: StockoraOperationsRepository? = null
+    private val opsRepository: StockoraOperationsRepository? = null,
+    private val enterpriseRepository: StockoraEnterpriseRepository? = null
 ) : ViewModel() {
 
     private val _isSuperAdmin = MutableStateFlow(false)
@@ -368,7 +430,77 @@ class StockoraViewModel(
             OpsTenantDataB(sh, pol, pu, offP)
         }
 
-        return combine(coreA, coreB, opsA, opsB) { a, b, oa, ob ->
+        val ent = enterpriseRepository
+        if (ent == null) {
+            return combine(coreA, coreB, opsA, opsB) { a, b, oa, ob ->
+                UiState.Success(
+                    WorkspaceSnapshot(
+                        userProfile = profile,
+                        companies = companies,
+                        activeCompany = company,
+                        members = a.members,
+                        categories = a.categories,
+                        products = a.products,
+                        cachedOfflineProducts = b.cachedProducts,
+                        locations = a.locations,
+                        parties = a.parties,
+                        transactions = b.transactions,
+                        auditLogs = b.auditLogs,
+                        notifications = b.notifications,
+                        offlineQueue = b.offlineQueue,
+                        superAdminCompanies = adminCompanies,
+                        suppliers = oa.suppliers,
+                        purchaseOrders = oa.purchaseOrders,
+                        trackedItems = oa.trackedItems,
+                        stockMovements = oa.stockMovements,
+                        stockVerifications = oa.stockVerifications,
+                        shiftConfigs = ob.shifts,
+                        attendancePolicy = ob.policy,
+                        attendancePunches = ob.punches,
+                        offlineAttendancePunches = ob.offlinePunches
+                    )
+                )
+            }
+        }
+
+        val safeSecurityEvents = safeMembers.flatMapLatest { memList ->
+            val mem = memList.firstOrNull { it.userId == currentUserId }
+            val role = mem?.let { CompanyRole.fromRaw(it.role) }
+            val canViewAll = role in setOf(CompanyRole.COMPANY_OWNER, CompanyRole.COMPANY_ADMIN) ||
+                (mem == null && company.ownerId == currentUserId) || _isSuperAdmin.value
+            ent.observeStaffSecurityEvents(cid, currentUserId, canViewAll)
+        }
+        val safeVehicles = ent.observeVehicles(cid, currentUserId)
+        val safeAssignments = ent.observeVehicleAssignments(cid, currentUserId)
+        val safeMaint = ent.observeVehicleMaintenance(cid, currentUserId)
+        val safeVehStock = ent.observeVehicleStock(cid, currentUserId)
+        val safeCustomers = ent.observeCustomers(cid, currentUserId)
+        val safeCachedCustomers = ent.observeCachedCustomersOffline(cid)
+        val safeSalesOrders = ent.observeSalesOrders(cid, currentUserId)
+        val safePayments = ent.observePayments(cid, currentUserId)
+        val safeDeliveries = ent.observeDeliveries(cid, currentUserId)
+        val safeOfflineDeliveries = ent.observeOfflineDeliveryUpdates(cid)
+        val safeAccounts = ent.observeFinanceAccounts(cid, currentUserId)
+        val safeFinEntries = ent.observeFinancialEntries(cid, currentUserId)
+
+        val entFleet = combine(safeSecurityEvents, safeVehicles, safeAssignments, safeMaint, safeVehStock) { sec, v, va, vm, vs ->
+            EnterpriseFleetData(sec, v, va, vm, vs)
+        }
+        val entSales = combine(safeCustomers, safeCachedCustomers, safeSalesOrders, safePayments) { c, cc, so, py ->
+            EnterpriseSalesData(c, cc, so, py)
+        }
+        val entFinDel = combine(safeDeliveries, safeOfflineDeliveries, safeAccounts, safeFinEntries) { d, od, fa, fe ->
+            EnterpriseFinDelData(d, od, fa, fe)
+        }
+
+        return combine(
+            combine(coreA, coreB, opsA, opsB) { a, b, oa, ob -> QuadCore(a, b, oa, ob) },
+            combine(entFleet, entSales, entFinDel) { f, s, fd -> TripleEnt(f, s, fd) }
+        ) { core, entData ->
+            val a = core.a
+            val b = core.b
+            val oa = core.oa
+            val ob = core.ob
             UiState.Success(
                 WorkspaceSnapshot(
                     userProfile = profile,
@@ -393,7 +525,20 @@ class StockoraViewModel(
                     shiftConfigs = ob.shifts,
                     attendancePolicy = ob.policy,
                     attendancePunches = ob.punches,
-                    offlineAttendancePunches = ob.offlinePunches
+                    offlineAttendancePunches = ob.offlinePunches,
+                    staffSecurityEvents = entData.fleet.securityEvents,
+                    vehicles = entData.fleet.vehicles,
+                    vehicleAssignments = entData.fleet.assignments,
+                    vehicleMaintenance = entData.fleet.maintenance,
+                    vehicleStock = entData.fleet.stock,
+                    customers = entData.sales.customers,
+                    cachedOfflineCustomers = entData.sales.cachedCustomers,
+                    salesOrders = entData.sales.salesOrders,
+                    payments = entData.sales.payments,
+                    deliveries = entData.finDel.deliveries,
+                    offlineDeliveryUpdates = entData.finDel.offlineDeliveries,
+                    financeAccounts = entData.finDel.accounts,
+                    financialEntries = entData.finDel.entries
                 )
             )
         }
@@ -428,6 +573,41 @@ class StockoraViewModel(
         val policy: AttendancePolicyDoc?,
         val punches: List<AttendancePunchDoc>,
         val offlinePunches: List<OfflineAttendancePunchEntity>
+    )
+
+    private data class EnterpriseFleetData(
+        val securityEvents: List<StaffSecurityEventDoc>,
+        val vehicles: List<VehicleDoc>,
+        val assignments: List<VehicleAssignmentDoc>,
+        val maintenance: List<VehicleMaintenanceDoc>,
+        val stock: List<VehicleStockBalanceDoc>
+    )
+
+    private data class EnterpriseSalesData(
+        val customers: List<CustomerDoc>,
+        val cachedCustomers: List<CachedCustomerEntity>,
+        val salesOrders: List<SalesOrderDoc>,
+        val payments: List<PaymentDoc>
+    )
+
+    private data class EnterpriseFinDelData(
+        val deliveries: List<DeliveryDoc>,
+        val offlineDeliveries: List<OfflineDeliveryUpdateEntity>,
+        val accounts: List<FinanceAccountDoc>,
+        val entries: List<FinancialEntryDoc>
+    )
+
+    private data class QuadCore(
+        val a: CoreTenantDataA,
+        val b: CoreTenantDataB,
+        val oa: OpsTenantDataA,
+        val ob: OpsTenantDataB
+    )
+
+    private data class TripleEnt(
+        val fleet: EnterpriseFleetData,
+        val sales: EnterpriseSalesData,
+        val finDel: EnterpriseFinDelData
     )
 
     fun clearBanner() {
@@ -580,18 +760,294 @@ class StockoraViewModel(
         }
     }
 
-    fun syncOfflineQueue(company: CompanyDoc) {
+    fun syncOfflineQueue(company: CompanyDoc, deliveries: List<DeliveryDoc> = emptyList()) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.syncPendingOfflineQueue(company, currentUserDisplayName)
             val attRes = opsRepository?.syncOfflineAttendancePunches(company)?.getOrDefault(0) ?: 0
+            val delRes = enterpriseRepository?.syncOfflineDeliveryUpdates(company, deliveries, currentUserDisplayName)?.getOrDefault(0) ?: 0
             _isBusy.value = false
             res.onSuccess { count ->
-                val total = count + attRes
-                _bannerMessage.value = if (total > 0) "Synced $count transaction(s) & $attRes attendance punch(es) to cloud." else "No pending offline items."
+                val total = count + attRes + delRes
+                _bannerMessage.value = if (total > 0) {
+                    "Synced $count transaction(s), $attRes punch(es), $delRes delivery update(s)."
+                } else {
+                    "No pending offline items."
+                }
             }.onFailure {
                 _bannerMessage.value = it.localizedMessage ?: "Sync failed."
             }
+        }
+    }
+
+    // --- V3 ENTERPRISE ACTIONS ---
+
+    private val _verifiedOperatorMember = MutableStateFlow<CompanyMemberDoc?>(null)
+    val verifiedOperatorMember: StateFlow<CompanyMemberDoc?> = _verifiedOperatorMember.asStateFlow()
+
+    fun clearVerifiedOperator() {
+        _verifiedOperatorMember.value = null
+    }
+
+    fun saveStaffMember(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        existingMembers: List<CompanyMemberDoc>,
+        newRawPin: String?,
+        forcePinChange: Boolean
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveStaffMember(company, member, existingMembers, newRawPin, forcePinChange, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Staff '${member.displayName}' saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save staff member." }
+        }
+    }
+
+    fun verifyStaffPinSession(
+        company: CompanyDoc,
+        targetMember: CompanyMemberDoc,
+        rawPin: String,
+        onResult: (PinAttemptEvaluation) -> Unit
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.verifyStaffPinInSession(company, targetMember, rawPin, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { eval ->
+                if (eval.allowed && eval.pinMatched) {
+                    _verifiedOperatorMember.value = targetMember
+                }
+                _bannerMessage.value = eval.message
+                onResult(eval)
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "PIN verification error."
+            }
+        }
+    }
+
+    fun changeOwnPin(company: CompanyDoc, member: CompanyMemberDoc, currentPin: String?, newPin: String) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.changeOwnPin(company, member, currentPin, newPin, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "PIN updated securely." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to update PIN." }
+        }
+    }
+
+    fun unlockOrRevokeStaffSession(company: CompanyDoc, member: CompanyMemberDoc, unlockPin: Boolean, revokeSession: Boolean) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            val res = ent.unlockOrRevokeStaffSession(company, member, unlockPin, revokeSession, currentUserDisplayName)
+            res.onSuccess { _bannerMessage.value = if (revokeSession) "Session revoked for ${member.displayName}." else "Unlocked ${member.displayName}." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Security update failed." }
+        }
+    }
+
+    fun saveVehicle(company: CompanyDoc, vehicle: VehicleDoc, existingVehicles: List<VehicleDoc>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveVehicle(company, vehicle, existingVehicles, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Vehicle '${vehicle.registrationNumber}' saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save vehicle." }
+        }
+    }
+
+    fun assignStaffToVehicle(
+        company: CompanyDoc,
+        vehicle: VehicleDoc,
+        staff: CompanyMemberDoc,
+        assignmentRole: String,
+        shift: ShiftConfigDoc?,
+        notes: String?,
+        existingAssignments: List<VehicleAssignmentDoc>,
+        replaceExistingPrimary: Boolean
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.assignStaffToVehicle(
+                company, vehicle, staff, assignmentRole, shift, notes,
+                existingAssignments, replaceExistingPrimary, currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Assigned ${staff.displayName} to ${vehicle.registrationNumber}." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Assignment blocked." }
+        }
+    }
+
+    fun recordVehicleMaintenance(
+        company: CompanyDoc,
+        vehicle: VehicleDoc,
+        maintenance: VehicleMaintenanceDoc,
+        alsoCreateExpense: Boolean,
+        account: FinanceAccountDoc?
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.recordVehicleMaintenance(company, vehicle, maintenance, alsoCreateExpense, account, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Maintenance recorded for ${vehicle.registrationNumber}." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Maintenance logging failed." }
+        }
+    }
+
+    fun transferVehicleStock(
+        company: CompanyDoc,
+        direction: VehicleTransferDirection,
+        product: ProductDoc,
+        quantity: Long,
+        sourceVehicle: VehicleDoc?,
+        targetVehicle: VehicleDoc?,
+        warehouseId: String?,
+        notes: String?
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.transferVehicleStock(company, direction, product, quantity, sourceVehicle, targetVehicle, warehouseId, notes, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Transferred $quantity ${product.sku} successfully." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Stock transfer blocked." }
+        }
+    }
+
+    fun saveCustomer(company: CompanyDoc, customer: CustomerDoc, existingCustomers: List<CustomerDoc>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveCustomer(company, customer, existingCustomers, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Customer '${customer.name}' saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save customer." }
+        }
+    }
+
+    fun saveOrFinalizeSalesOrder(company: CompanyDoc, order: SalesOrderDoc, existingOrders: List<SalesOrderDoc>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveOrFinalizeSalesOrder(company, order, existingOrders, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "${SalesDocType.fromRaw(order.docType).label} '${order.docNumber.ifBlank { "saved" }}' completed." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Sales operation failed." }
+        }
+    }
+
+    fun recordCustomerPayment(company: CompanyDoc, payment: PaymentDoc) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.recordCustomerPayment(company, payment, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "${PaymentEntryKind.fromRaw(payment.entryKind).label} recorded." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Payment failed." }
+        }
+    }
+
+    fun saveDelivery(company: CompanyDoc, delivery: DeliveryDoc, existingDeliveries: List<DeliveryDoc>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveDelivery(company, delivery, existingDeliveries, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Delivery '${delivery.deliveryNumber.ifBlank { "dispatch" }}' saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save delivery." }
+        }
+    }
+
+    fun updateDeliveryProgressAndPod(
+        company: CompanyDoc,
+        delivery: DeliveryDoc,
+        targetStatus: DeliveryStatus,
+        updatedItems: List<DeliveryLineItem>,
+        qrValidated: Boolean = false,
+        failedReason: String? = null,
+        podSignatureRef: String? = null,
+        podPhotoRef: String? = null,
+        podLat: Double? = null,
+        podLng: Double? = null,
+        podConsentRecorded: Boolean = false,
+        podNotes: String? = null
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.updateDeliveryProgressAndPod(
+                company, delivery, targetStatus, updatedItems, qrValidated, failedReason,
+                podSignatureRef, podPhotoRef, podLat, podLng, podConsentRecorded, podNotes, currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess { code ->
+                _bannerMessage.value = if (code.startsWith("QUEUED_OFFLINE:")) {
+                    "Offline delivery update queued. Will sync when online."
+                } else {
+                    "Delivery ${delivery.deliveryNumber} -> ${targetStatus.label}."
+                }
+            }.onFailure { _bannerMessage.value = it.localizedMessage ?: "Delivery update failed." }
+        }
+    }
+
+    fun recordDeliveryEmptyReturn(company: CompanyDoc, delivery: DeliveryDoc, emptyQuantitiesByProductId: Map<String, Long>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.recordDeliveryEmptyReturn(company, delivery, emptyQuantitiesByProductId, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Empty returns posted separately to vehicle stock ledger." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Empty return recording failed." }
+        }
+    }
+
+    fun saveFinanceAccount(company: CompanyDoc, account: FinanceAccountDoc) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.saveFinanceAccount(company, account, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Account '${account.accountName}' saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Account save failed." }
+        }
+    }
+
+    fun recordFinancialEntry(company: CompanyDoc, entry: FinancialEntryDoc) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.recordFinancialEntry(company, entry, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "${FinanceEntryType.fromRaw(entry.entryType).label} posted." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Entry failed." }
+        }
+    }
+
+    fun approveOrRejectFinancialEntry(company: CompanyDoc, entry: FinancialEntryDoc, approve: Boolean) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.approveOrRejectFinancialEntry(company, entry, approve, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = if (approve) "Entry approved." else "Entry rejected." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Approval action failed." }
+        }
+    }
+
+    fun reverseFinancialEntry(company: CompanyDoc, original: FinancialEntryDoc, reason: String) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.reverseFinancialEntry(company, original, reason, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Reversal entry posted cleanly." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Reversal failed." }
         }
     }
 

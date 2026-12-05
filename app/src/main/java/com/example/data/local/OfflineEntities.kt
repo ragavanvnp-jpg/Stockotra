@@ -70,3 +70,42 @@ data class OfflineAttendancePunchEntity(
     val attempts: Int = 0,
     val lastError: String? = null
 )
+
+@Entity(tableName = "cached_customers")
+data class CachedCustomerEntity(
+    @PrimaryKey val customerId: String,
+    val companyId: String,
+    val customerCode: String,
+    val name: String,
+    val mobile: String,
+    val whatsapp: String?,
+    val taxTrn: String?,
+    val creditLimit: Double,
+    val currentBalance: Double,
+    val active: Boolean,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "offline_delivery_updates")
+data class OfflineDeliveryUpdateEntity(
+    @PrimaryKey val clientOfflineId: String,
+    val companyId: String,
+    val deliveryId: String,
+    val targetStatus: String,
+    val deliveredQty: Long,
+    val failedReason: String?,
+    val podSignatureRef: String?,
+    val podSignatureSha256: String?,
+    val podPhotoRef: String?,
+    val podPhotoSha256: String?,
+    val podLatitude: Double?,
+    val podLongitude: Double?,
+    val podConsentCaptured: Boolean,
+    val podNotes: String?,
+    val capturedEpochMs: Long,
+    val updatedByUid: String,
+    val syncState: String = "PENDING",
+    val attempts: Int = 0,
+    val lastError: String? = null
+)
+

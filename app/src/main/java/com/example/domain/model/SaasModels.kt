@@ -47,7 +47,12 @@ enum class SaasModule(val title: String) {
     CYLINDER_EXCHANGE("Cylinder Exchange"),
     PURCHASE_COMPANIES("Purchase Companies"),
     STAFF_ATTENDANCE("Staff Duty & Attendance"),
-    STOCK_VERIFICATION("Stock Verification");
+    STOCK_VERIFICATION("Stock Verification"),
+    STAFF_MASTER("Staff Master & PIN Login"),
+    VEHICLES("Vehicle Management"),
+    DELIVERIES("Delivery & Dispatch"),
+    ACCOUNTS_EXPENSES("Business Accounts & Expenses"),
+    CUSTOMER_ACCOUNTS("Customer Receivables");
 
     companion object {
         fun defaultFor(industry: IndustryType): List<String> {
@@ -60,6 +65,7 @@ enum class SaasModule(val title: String) {
                 PURCHASE_COMPANIES.name,
                 SALES.name,
                 CUSTOMERS.name,
+                CUSTOMER_ACCOUNTS.name,
                 SUPPLIERS.name,
                 WAREHOUSES.name,
                 BRANCHES.name,
@@ -68,6 +74,10 @@ enum class SaasModule(val title: String) {
                 QR_BARCODE.name,
                 STOCK_VERIFICATION.name,
                 STAFF_ATTENDANCE.name,
+                STAFF_MASTER.name,
+                VEHICLES.name,
+                DELIVERIES.name,
+                ACCOUNTS_EXPENSES.name,
                 EXPENSES.name,
                 PAYMENTS.name,
                 TAX_VAT.name,
@@ -232,8 +242,14 @@ enum class StockMovementType(val label: String) {
     PURCHASE_IN("Purchase Receiving"),
     PURCHASE_RETURN("Purchase Return"),
     SALE_OUT("Sale Issue"),
+    SALES_RETURN("Sales Return"),
     TRANSFER_OUT("Transfer Out"),
     TRANSFER_IN("Transfer In"),
+    VEHICLE_LOAD("Vehicle Load (Store -> Vehicle)"),
+    VEHICLE_UNLOAD("Vehicle Unload (Vehicle -> Store)"),
+    VEHICLE_TRANSFER("Vehicle -> Vehicle Transfer"),
+    DELIVERY_DISPATCH("Delivery Issue"),
+    EMPTY_RETURN("Empty Return"),
     CYCLE_ADJUSTMENT("Cycle Count Adjustment"),
     QR_SCAN_OP("QR Scan Operation"),
     MANUAL_ADJUSTMENT("Manual Adjustment");
@@ -241,6 +257,162 @@ enum class StockMovementType(val label: String) {
     companion object {
         fun fromRaw(raw: String?): StockMovementType =
             entries.firstOrNull { it.name == raw } ?: MANUAL_ADJUSTMENT
+    }
+}
+
+enum class StaffAccountStatus(val label: String) {
+    ACTIVE("Active"),
+    INACTIVE("Inactive"),
+    SUSPENDED("Suspended"),
+    RESIGNED("Resigned");
+
+    companion object {
+        fun fromRaw(raw: String?): StaffAccountStatus =
+            entries.firstOrNull { it.name == raw } ?: ACTIVE
+    }
+}
+
+enum class VehicleType(val label: String) {
+    TRUCK("Truck"),
+    VAN("Delivery Van"),
+    PICKUP("Pickup"),
+    MOTORCYCLE("Motorcycle"),
+    TANKER("Tanker"),
+    OTHER("Other");
+
+    companion object {
+        fun fromRaw(raw: String?): VehicleType =
+            entries.firstOrNull { it.name == raw } ?: VAN
+    }
+}
+
+enum class VehicleStatus(val label: String) {
+    AVAILABLE("Available"),
+    ASSIGNED("Assigned"),
+    ON_DELIVERY("On Delivery"),
+    IN_TRANSIT("In Transit"),
+    UNDER_MAINTENANCE("Under Maintenance"),
+    INACTIVE("Inactive");
+
+    companion object {
+        fun fromRaw(raw: String?): VehicleStatus =
+            entries.firstOrNull { it.name == raw } ?: AVAILABLE
+    }
+}
+
+enum class SalesDocType(val label: String, val stockDeltaSign: Int) {
+    QUOTATION("Quotation", 0),
+    SALES_ORDER("Sales Order", 0),
+    SALES_INVOICE("Tax Invoice", -1),
+    DELIVERY_ORDER("Delivery Order", -1),
+    SALES_RETURN("Sales Return", 1),
+    CREDIT_NOTE("Credit Note", 0),
+    CANCELLED("Cancelled", 0);
+
+    companion object {
+        fun fromRaw(raw: String?): SalesDocType =
+            entries.firstOrNull { it.name == raw } ?: SALES_INVOICE
+    }
+}
+
+enum class PaymentMethodType(val label: String) {
+    CASH("Cash"),
+    BANK_TRANSFER("Bank Transfer"),
+    CARD("Card (POS Ref)"),
+    CHEQUE("Cheque"),
+    CREDIT("Credit"),
+    ADVANCE("Advance");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentMethodType =
+            entries.firstOrNull { it.name == raw } ?: CASH
+    }
+}
+
+enum class PaymentEntryKind(val label: String) {
+    RECEIPT("Payment Receipt"),
+    ADVANCE("Customer Advance"),
+    REFUND("Refund");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentEntryKind =
+            entries.firstOrNull { it.name == raw } ?: RECEIPT
+    }
+}
+
+enum class DeliveryStatus(val label: String) {
+    PENDING("Pending"),
+    ASSIGNED("Assigned"),
+    ACCEPTED("Accepted"),
+    PREPARING("Preparing"),
+    READY("Ready"),
+    IN_TRANSIT("In Transit"),
+    ARRIVED("Arrived"),
+    DELIVERED("Delivered"),
+    PARTIALLY_DELIVERED("Partially Delivered"),
+    FAILED("Failed"),
+    RETURNED("Returned"),
+    CANCELLED("Cancelled");
+
+    companion object {
+        fun fromRaw(raw: String?): DeliveryStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class FinanceAccountType(val label: String) {
+    CASH("Cash Drawer / Petty Cash"),
+    BANK("Bank Account");
+
+    companion object {
+        fun fromRaw(raw: String?): FinanceAccountType =
+            entries.firstOrNull { it.name == raw } ?: CASH
+    }
+}
+
+enum class FinanceEntryType(val label: String, val defaultSign: Int) {
+    PAYMENT_IN("Customer Receipt", 1),
+    PAYMENT_OUT("Vendor Payment Out", -1),
+    EXPENSE("Business Expense", -1),
+    PURCHASE_PAYMENT("Purchase Payment", -1),
+    REFUND("Customer Refund", -1),
+    CASH_IN("Cash In", 1),
+    CASH_OUT("Cash Out", -1),
+    DAILY_CLOSING("Daily Cash Closing", 0),
+    REVERSAL("Authorized Reversal", 0);
+
+    companion object {
+        fun fromRaw(raw: String?): FinanceEntryType =
+            entries.firstOrNull { it.name == raw } ?: EXPENSE
+    }
+}
+
+enum class ExpenseCategory(val label: String) {
+    FUEL("Fuel"),
+    VEHICLE_MAINTENANCE("Vehicle Maintenance"),
+    STAFF("Staff"),
+    RENT("Rent"),
+    UTILITIES("Utilities"),
+    OFFICE("Office"),
+    TRANSPORT("Transport"),
+    OTHER("Other");
+
+    companion object {
+        fun fromRaw(raw: String?): ExpenseCategory =
+            entries.firstOrNull { it.name == raw } ?: OTHER
+    }
+}
+
+enum class FinanceApprovalStatus(val label: String) {
+    POSTED("Posted"),
+    PENDING("Pending Approval"),
+    APPROVED("Approved"),
+    REJECTED("Rejected"),
+    REVERSED("Reversed");
+
+    companion object {
+        fun fromRaw(raw: String?): FinanceApprovalStatus =
+            entries.firstOrNull { it.name == raw } ?: POSTED
     }
 }
 
@@ -338,7 +510,7 @@ enum class AppLanguage(val code: String, val nativeName: String, val isRtl: Bool
     }
 }
 
-fun formatMoney(amount: Double, currencyCode: String = "USD"): String {
+fun formatMoney(amount: Double, currencyCode: String = "AED"): String {
     return try {
         val formatter = NumberFormat.getCurrencyInstance(Locale.US)
         formatter.currency = Currency.getInstance(currencyCode)

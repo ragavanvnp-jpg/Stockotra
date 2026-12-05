@@ -11,9 +11,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         OfflineQueueEntity::class,
         CachedProductEntity::class,
-        OfflineAttendancePunchEntity::class
+        OfflineAttendancePunchEntity::class,
+        CachedCustomerEntity::class,
+        OfflineDeliveryUpdateEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class StockoraDatabase : RoomDatabase() {
@@ -52,6 +54,53 @@ abstract class StockoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_customers` (
+                        `customerId` TEXT NOT NULL PRIMARY KEY,
+                        `companyId` TEXT NOT NULL,
+                        `customerCode` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `mobile` TEXT NOT NULL,
+                        `whatsapp` TEXT,
+                        `taxTrn` TEXT,
+                        `creditLimit` REAL NOT NULL,
+                        `currentBalance` REAL NOT NULL,
+                        `active` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `offline_delivery_updates` (
+                        `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                        `companyId` TEXT NOT NULL,
+                        `deliveryId` TEXT NOT NULL,
+                        `targetStatus` TEXT NOT NULL,
+                        `deliveredQty` INTEGER NOT NULL,
+                        `failedReason` TEXT,
+                        `podSignatureRef` TEXT,
+                        `podSignatureSha256` TEXT,
+                        `podPhotoRef` TEXT,
+                        `podPhotoSha256` TEXT,
+                        `podLatitude` REAL,
+                        `podLongitude` REAL,
+                        `podConsentCaptured` INTEGER NOT NULL,
+                        `podNotes` TEXT,
+                        `capturedEpochMs` INTEGER NOT NULL,
+                        `updatedByUid` TEXT NOT NULL,
+                        `syncState` TEXT NOT NULL,
+                        `attempts` INTEGER NOT NULL,
+                        `lastError` TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StockoraDatabase? = null
 
@@ -61,7 +110,7 @@ abstract class StockoraDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockoraDatabase::class.java,
                     "stockora_offline.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }

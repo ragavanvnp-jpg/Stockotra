@@ -544,3 +544,196 @@ test("v2 RBAC: OWNER monitoring is view-only, COMPANY_ADMIN manages & corrects w
   );
 });
 
+test("v3 Enterprise RBAC: Owner view-only on fleet/sales/deliveries/accounts, driver can update own delivery, ledgers & vehicles cannot be deleted", async () => {
+  const OWNER_UID = "v3_owner";
+  const ADMIN_UID = "v3_admin";
+  const DRIVER_UID = "v3_driver";
+  const members = [OWNER_UID, ADMIN_UID, DRIVER_UID];
+  const t = pastTime();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_v3").set({
+      name: "STOCKORA Fleet LLC",
+      industryType: "GAS_DELIVERY",
+      ownerId: OWNER_UID,
+      memberUids: members,
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD", "STAFF_MASTER", "VEHICLES", "SALES", "DELIVERIES", "ACCOUNTS_EXPENSES"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    const putMember = (uid, role, perms, empId) =>
+      db.collection("companies").doc("cmp_v3").collection("members").doc(uid).set({
+        companyId: "cmp_v3",
+        userId: uid,
+        displayName: role,
+        role,
+        permissions: perms,
+        employeeId: empId,
+        accountStatus: "ACTIVE",
+        active: true,
+        memberUids: members,
+        createdAt: t,
+        updatedAt: t,
+      });
+    await putMember(OWNER_UID, "COMPANY_OWNER", ["VIEW"], "EMP-001");
+    await putMember(ADMIN_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "MANAGE_INVENTORY", "MANAGE_USERS"], "EMP-002");
+    await putMember(DRIVER_UID, "STAFF", ["VIEW", "CREATE"], "EMP-003");
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const driverDb = testEnv.authenticatedContext(DRIVER_UID).firestore();
+
+  // Admin creates Vehicle; Owner cannot create/delete vehicle; Admin cannot delete vehicle (deactivate only)
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v3").collection("vehicles").doc("veh_1").set({
+      companyId: "cmp_v3",
+      vehicleCode: "VEH-01",
+      registrationNumber: "DXB-A-4821",
+      name: "Isuzu Cylinder Truck",
+      vehicleType: "TRUCK",
+      status: "AVAILABLE",
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_v3").collection("vehicles").doc("veh_2").set({
+      companyId: "cmp_v3",
+      vehicleCode: "VEH-02",
+      registrationNumber: "DXB-B-1000",
+      name: "Blocked Owner Vehicle",
+      vehicleType: "VAN",
+      status: "AVAILABLE",
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(adminDb.collection("companies").doc("cmp_v3").collection("vehicles").doc("veh_1").delete());
+
+  // Admin creates Customer, Delivery assigned to DRIVER_UID, and Finance Account + Expense
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v3").collection("customers").doc("cus_1").set({
+      companyId: "cmp_v3",
+      customerCode: "CUS-01",
+      name: "Emirates Hospitality",
+      creditLimit: 25000,
+      openingBalance: 0,
+      currentBalance: 0,
+      totalInvoiced: 0,
+      totalPaid: 0,
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v3").collection("deliveries").doc("del_1").set({
+      companyId: "cmp_v3",
+      deliveryNumber: "DEL-0001",
+      status: "ASSIGNED",
+      customerName: "Emirates Hospitality",
+      deliveryAddress: "Business Bay, Dubai",
+      assignedStaffUid: DRIVER_UID,
+      scheduledEpochMs: Date.now() - 1000,
+      qrValidated: false,
+      items: [],
+      podConsentRecorded: false,
+      emptyReturnRecorded: false,
+      createdByUid: ADMIN_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Assigned Driver can progress their own delivery status & record PoD; Owner cannot
+  await assertSucceeds(
+    driverDb.collection("companies").doc("cmp_v3").collection("deliveries").doc("del_1").update({
+      status: "DELIVERED",
+      podConsentRecorded: true,
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_v3").collection("deliveries").doc("del_1").update({
+      status: "CANCELLED",
+      updatedAt: pastTime(400),
+    })
+  );
+
+  // Financial entry: Admin/Driver with CREATE can post, cannot edit amount later, only Admin can approve/reverse status
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v3").collection("financeAccounts").doc("acc_cash").set({
+      companyId: "cmp_v3",
+      accountName: "Main Cash Drawer",
+      accountType: "CASH",
+      openingBalance: 1000,
+      currentBalance: 1000,
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    driverDb.collection("companies").doc("cmp_v3").collection("financialEntries").doc("fin_1").set({
+      companyId: "cmp_v3",
+      voucherNo: "EXP-0001",
+      entryType: "EXPENSE",
+      accountId: "acc_cash",
+      accountName: "Main Cash Drawer",
+      expenseCategory: "FUEL",
+      amount: 120.0,
+      signedDelta: -120.0,
+      paymentMethod: "CASH",
+      approvalStatus: "PENDING",
+      entryEpochMs: Date.now() - 1000,
+      createdByUid: DRIVER_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_v3").collection("financialEntries").doc("fin_1").update({
+      amount: 999.0,
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v3").collection("financialEntries").doc("fin_1").update({
+      approvalStatus: "APPROVED",
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertFails(adminDb.collection("companies").doc("cmp_v3").collection("financialEntries").doc("fin_1").delete());
+
+  // Driver cannot escalate own role on member doc, but CAN update own activeSessionId
+  await assertFails(
+    driverDb.collection("companies").doc("cmp_v3").collection("members").doc(DRIVER_UID).update({
+      role: "COMPANY_ADMIN",
+      updatedAt: pastTime(100),
+    })
+  );
+  await assertSucceeds(
+    driverDb.collection("companies").doc("cmp_v3").collection("members").doc(DRIVER_UID).update({
+      activeSessionId: "sess_driver_1",
+      lastLoginEpochMs: Date.now() - 500,
+      updatedAt: pastTime(100),
+    })
+  );
+});
+
+

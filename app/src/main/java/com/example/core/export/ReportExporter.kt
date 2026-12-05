@@ -259,6 +259,77 @@ object ReportExporter {
         }
     }
 
+    fun exportSalesDocumentPdf(
+        context: Context,
+        company: CompanyDoc,
+        order: com.example.domain.model.SalesOrderDoc,
+        customer: com.example.domain.model.CustomerDoc? = null,
+        payments: List<com.example.domain.model.PaymentDoc> = emptyList(),
+        simplified: Boolean = false
+    ): Result<File> {
+        val docEnum = com.example.domain.model.SalesDocType.fromRaw(order.docType)
+        val docHeading = when {
+            simplified && docEnum == com.example.domain.model.SalesDocType.SALES_INVOICE -> "SIMPLIFIED TAX INVOICE"
+            docEnum == com.example.domain.model.SalesDocType.SALES_INVOICE -> "TAX INVOICE"
+            docEnum == com.example.domain.model.SalesDocType.DELIVERY_ORDER -> "DELIVERY NOTE"
+            else -> docEnum.label.uppercase(Locale.US)
+        }
+        val subtitleParts = buildList {
+            add("Doc #: ${order.docNumber}")
+            add("Status: ${order.paymentStatus}")
+            add("Method: ${com.example.domain.model.PaymentMethodType.fromRaw(order.paymentMethod).label}")
+            order.vehicleRegNo?.takeIf { it.isNotBlank() }?.let { add("Vehicle: $it") }
+            if (!simplified) {
+                add("Customer: ${order.customerName}")
+                val trn = order.customerTrn ?: customer?.vatTrnNumber
+                if (!trn.isNullOrBlank()) add("Cust TRN: $trn")
+            }
+        }
+        val headers = listOf("SKU / Item", "Qty", "Unit", "VAT%", "VAT", "Total")
+        val rows = buildList {
+            order.items.forEach { item ->
+                add(
+                    listOf(
+                        "${item.productSku} ${item.productName}".take(22),
+                        "${item.quantity}",
+                        com.example.domain.model.formatMoney(item.unitPrice, company.currencyCode),
+                        String.format(Locale.US, "%.1f%%", item.vatPercent),
+                        com.example.domain.model.formatMoney(item.vatAmount, company.currencyCode),
+                        com.example.domain.model.formatMoney(item.lineTotal, company.currencyCode)
+                    )
+                )
+            }
+            payments.take(3).forEach { p ->
+                add(
+                    listOf(
+                        "Pay ${p.receiptNumber}",
+                        p.entryKind,
+                        p.method,
+                        "-",
+                        p.externalRef.orEmpty(),
+                        com.example.domain.model.formatMoney(p.amount, company.currencyCode)
+                    )
+                )
+            }
+        }
+        val balanceDue = (order.grandTotal - order.paidAmount).coerceAtLeast(0.0)
+        val table = ReportTable(
+            title = "$docHeading • ${order.docNumber}",
+            subtitle = subtitleParts.joinToString(" • "),
+            headers = headers,
+            rows = rows.ifEmpty { listOf(listOf("-", "0", "0.00", "0%", "0.00", "0.00")) },
+            summaryItems = listOf(
+                "Subtotal" to com.example.domain.model.formatMoney(order.subtotal, company.currencyCode),
+                "Discount" to com.example.domain.model.formatMoney(order.discountTotal, company.currencyCode),
+                "Taxable" to com.example.domain.model.formatMoney(order.taxableAmount, company.currencyCode),
+                "VAT (${String.format(Locale.US, "%.1f", order.vatPercent)}%)" to com.example.domain.model.formatMoney(order.vatAmount, company.currencyCode),
+                "Grand Total" to com.example.domain.model.formatMoney(order.grandTotal, company.currencyCode),
+                "Balance Due" to com.example.domain.model.formatMoney(balanceDue, company.currencyCode)
+            )
+        )
+        return exportBrandedPdf(context, company, table)
+    }
+
     private fun writeNativeLabelsPdf(
         file: File,
         company: CompanyDoc,

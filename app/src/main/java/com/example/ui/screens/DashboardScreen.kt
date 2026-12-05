@@ -48,7 +48,15 @@ fun DashboardScreen(
     onOpenSmartPurchase: () -> Unit = {},
     onOpenSmartScan: () -> Unit = {},
     onOpenDutyPunch: () -> Unit = {},
-    onOpenAttendanceDashboard: () -> Unit = {}
+    onOpenAttendanceDashboard: () -> Unit = {},
+    onOpenStaffMaster: () -> Unit = {},
+    onOpenVehicles: () -> Unit = {},
+    onOpenCustomers: () -> Unit = {},
+    onOpenSalesBilling: () -> Unit = {},
+    onOpenDeliveries: () -> Unit = {},
+    onOpenAccountsExpenses: () -> Unit = {},
+    onOpenStaffPinSwitcher: () -> Unit = {},
+    verifiedOperatorMember: CompanyMemberDoc? = null
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -59,10 +67,14 @@ fun DashboardScreen(
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showQueueDialog by remember { mutableStateOf(false) }
 
-    val totalRevenue = remember(snapshot.transactions) {
-        snapshot.transactions
+    val totalRevenue = remember(snapshot.transactions, snapshot.salesOrders) {
+        val txRev = snapshot.transactions
             .filter { it.txType == TransactionType.SALE.name && it.status != TransactionStatus.CANCELLED.name }
             .sumOf { it.totalAmount }
+        val v3Rev = snapshot.salesOrders
+            .filter { SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER) }
+            .sumOf { it.grandTotal }
+        txRev + v3Rev
     }
     val totalPurchases = remember(snapshot.transactions, snapshot.purchaseOrders) {
         val txP = snapshot.transactions
@@ -73,10 +85,17 @@ fun DashboardScreen(
             .sumOf { it.grandTotal }
         txP + poP
     }
-    val totalExpenses = remember(snapshot.transactions) {
-        snapshot.transactions
+    val totalExpenses = remember(snapshot.transactions, snapshot.financialEntries) {
+        val txExp = snapshot.transactions
             .filter { it.txType == TransactionType.EXPENSE.name && it.status != TransactionStatus.CANCELLED.name }
             .sumOf { it.totalAmount }
+        val finExp = snapshot.financialEntries
+            .filter {
+                it.entryType == FinanceEntryType.EXPENSE.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REJECTED.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name
+            }.sumOf { it.amount }
+        txExp + finExp
     }
     val stockValuation = remember(snapshot.products, snapshot.stockMovements) {
         snapshot.products.sumOf { p ->
@@ -99,6 +118,11 @@ fun DashboardScreen(
     val supplierPayable = remember(snapshot.suppliers) {
         snapshot.suppliers.sumOf { it.currentBalance }
     }
+    val customerReceivable = remember(snapshot.customers) {
+        snapshot.customers.sumOf { it.currentBalance.coerceAtLeast(0.0) }
+    }
+    val expiringVehiclesCount = remember(snapshot.vehicles) { snapshot.countExpiringVehicles() }
+    val overdueInvoicesCount = remember(snapshot.salesOrders) { snapshot.countOverdueInvoices() }
     val todayDubaiYmd = remember { AttendanceCalculator.formatDubaiDateYmd(System.currentTimeMillis()) }
     val presentStaffCount = remember(snapshot.attendancePunches, todayDubaiYmd) {
         snapshot.attendancePunches
@@ -271,6 +295,111 @@ fun DashboardScreen(
             }
         }
 
+        if (snapshot.isViewOnlyOwner) {
+            item {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = ElectricBlueSoft,
+                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("owner_view_only_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = RoyalBlue)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = RoyalBlue)
+                            Text("Read-only access enabled for business performance, balances, reports, and audit logs.", style = MaterialTheme.typography.bodySmall, color = SlateTextMuted)
+                        }
+                    }
+                }
+            }
+        }
+
+        val currentStaff = verifiedOperatorMember ?: snapshot.activeMember
+        if (!snapshot.isCompanyAdmin && !snapshot.isViewOnlyOwner && currentStaff != null) {
+            val staffVehicle = snapshot.vehicles.firstOrNull { it.id == currentStaff.primaryVehicleId }
+            val staffShift = snapshot.shiftConfigs.firstOrNull { it.id == currentStaff.assignedShiftId }
+            val assignedDeliveryCount = snapshot.deliveries.count {
+                it.assignedStaffUid == currentStaff.userId &&
+                    DeliveryStatus.fromRaw(it.status) !in setOf(DeliveryStatus.DELIVERED, DeliveryStatus.RETURNED, DeliveryStatus.CANCELLED, DeliveryStatus.FAILED)
+            }
+            item {
+                Card(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("staff_scoped_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${currentStaff.displayName} (${currentStaff.employeeId ?: currentStaff.userId.takeLast(6)})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    listOfNotNull(
+                                        currentStaff.designation,
+                                        staffShift?.let { "Shift: ${it.name}" },
+                                        staffVehicle?.let { "Vehicle: ${it.registrationNumber}" },
+                                        "$assignedDeliveryCount active stops"
+                                    ).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextMuted
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenStaffPinSwitcher,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("dashboard_pin_switch_button")
+                            ) {
+                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("PIN Switch")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (expiringVehiclesCount > 0 || overdueInvoicesCount > 0 || snapshot.pendingExpenseApprovalsCount > 0) {
+            item {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = AmberSoft,
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Operational Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                        if (overdueInvoicesCount > 0) {
+                            Text("• $overdueInvoicesCount overdue customer invoice(s) awaiting collection", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenSalesBilling() })
+                        }
+                        if (expiringVehiclesCount > 0) {
+                            Text("• $expiringVehiclesCount fleet vehicle(s) with expiring registration or insurance", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenVehicles() })
+                        }
+                        if (snapshot.pendingExpenseApprovalsCount > 0) {
+                            Text("• ${snapshot.pendingExpenseApprovalsCount} pending expense approval(s)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenAccountsExpenses() })
+                        }
+                    }
+                }
+            }
+        }
+
         // Render Customizable Dashboard Widgets in Personal Order
         items(activeWidgets, key = { it }) { widgetKey ->
             when (DashboardWidgetType.entries.firstOrNull { it.name == widgetKey }) {
@@ -345,6 +474,29 @@ fun DashboardScreen(
                                 testTag = "kpi_attendance_card"
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            KpiMetricCard(
+                                title = "Customer AR",
+                                value = formatMoney(customerReceivable, currency),
+                                subtitle = "$overdueInvoicesCount overdue • ${snapshot.customers.size} accts",
+                                icon = Icons.Default.ReceiptLong,
+                                accentColor = if (customerReceivable > 0.0) PremiumOrange else EmeraldSuccess,
+                                modifier = Modifier.weight(1f).clickable { onOpenCustomers() },
+                                testTag = "kpi_customers_card"
+                            )
+                            KpiMetricCard(
+                                title = "Active Deliveries",
+                                value = "${snapshot.activeDeliveriesCount}",
+                                subtitle = "${snapshot.vehicles.count { it.active }} active vehicles",
+                                icon = Icons.Default.DirectionsCar,
+                                accentColor = RoyalBlue,
+                                modifier = Modifier.weight(1f).clickable { onOpenDeliveries() },
+                                testTag = "kpi_deliveries_card"
+                            )
+                        }
                     }
                 }
 
@@ -357,6 +509,36 @@ fun DashboardScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            if (snapshot.isModuleEnabled(SaasModule.SALES)) {
+                                QuickActionChip(strings.salesBilling, Icons.Default.PointOfSale) {
+                                    onOpenSalesBilling()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.CUSTOMERS) || snapshot.isModuleEnabled(SaasModule.CUSTOMER_ACCOUNTS)) {
+                                QuickActionChip(strings.customersBilling, Icons.Default.PeopleAlt) {
+                                    onOpenCustomers()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.DELIVERIES)) {
+                                QuickActionChip(strings.deliveriesDispatch, Icons.Default.LocalShipping) {
+                                    onOpenDeliveries()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.VEHICLES)) {
+                                QuickActionChip(strings.vehiclesFleet, Icons.Default.DirectionsCar) {
+                                    onOpenVehicles()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.ACCOUNTS_EXPENSES) || snapshot.isModuleEnabled(SaasModule.EXPENSES)) {
+                                QuickActionChip(strings.accountsExpenses, Icons.Default.AccountBalance) {
+                                    onOpenAccountsExpenses()
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.STAFF_MASTER)) {
+                                QuickActionChip(strings.staffMaster, Icons.Default.Badge) {
+                                    onOpenStaffMaster()
+                                }
+                            }
                             if (snapshot.isModuleEnabled(SaasModule.QR_BARCODE)) {
                                 QuickActionChip("Smart Scan", Icons.Default.QrCodeScanner) {
                                     onOpenSmartScan()
@@ -382,17 +564,12 @@ fun DashboardScreen(
                                     }
                                 }
                             }
-                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.SALES)) {
-                                QuickActionChip(strings.newSale, Icons.Default.PointOfSale) {
-                                    onNavigateToOperations(TransactionType.SALE)
-                                }
-                            }
-                            if (snapshot.hasPermission(Permission.MANAGE_INVENTORY)) {
+                            if (!snapshot.isViewOnlyOwner && snapshot.hasPermission(Permission.MANAGE_INVENTORY)) {
                                 QuickActionChip(strings.addProduct, Icons.Default.AddBox) {
                                     onNavigateToInventory()
                                 }
                             }
-                            if (snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.TRANSFERS)) {
+                            if (!snapshot.isViewOnlyOwner && snapshot.hasPermission(Permission.CREATE) && snapshot.isModuleEnabled(SaasModule.TRANSFERS)) {
                                 QuickActionChip(strings.stockTransfer, Icons.Default.SwapHoriz) {
                                     onNavigateToOperations(TransactionType.TRANSFER)
                                 }

@@ -112,6 +112,7 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var authFailure by remember { mutableStateOf<com.example.ui.auth.AuthFailureDetails?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showStaffPinLogin by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -201,7 +202,7 @@ fun AuthScreen(
                             color = RoyalBlue
                         )
                         Text(
-                            text = "Multi-company inventory, branches, warehouses, billing, offline queue sync, and role-based security in one global platform.",
+                            text = "Multi-company inventory, fleet, UAE VAT billing, deliveries, staff PIN security, offline sync, and role-based control in one global platform.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -216,8 +217,8 @@ fun AuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 FeatureHighlightChip(Icons.Default.Business, "Multi-Tenant Isolation", "Independent company workspaces")
-                FeatureHighlightChip(Icons.Default.Security, "Zero-Trust RBAC", "9 granular permission scopes")
-                FeatureHighlightChip(Icons.Default.Sync, "Offline Queue Sync", "Zero lost stock transactions")
+                FeatureHighlightChip(Icons.Default.Security, "Staff PIN & RBAC", "Role scopes + 5-try lockout")
+                FeatureHighlightChip(Icons.Default.Sync, "Offline Queue Sync", "Zero lost stock & deliveries")
             }
 
             Surface(
@@ -382,7 +383,31 @@ fun AuthScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
                 }
             }
+
+            OutlinedButton(
+                onClick = { showStaffPinLogin = true },
+                enabled = !isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("staff_pin_login_button"),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Staff Individual PIN Login", fontWeight = FontWeight.SemiBold)
+            }
         }
+    }
+
+    if (showStaffPinLogin) {
+        StaffPinLoginDialog(
+            onDismiss = { showStaffPinLogin = false },
+            onAuthSuccess = {
+                showStaffPinLogin = false
+                onAuthSuccess()
+            }
+        )
     }
 }
 
@@ -431,12 +456,12 @@ fun CreateWorkspaceDialog(
     var tagline by remember { mutableStateOf("") }
     var vatNumber by remember { mutableStateOf("") }
     var selectedIndustry by remember { mutableStateOf(IndustryType.GENERAL_TRADING) }
-    var selectedCurrency by remember { mutableStateOf("USD") }
+    var selectedCurrency by remember { mutableStateOf("AED") }
     var taxRateText by remember { mutableStateOf("5.0") }
     var selectedColor by remember { mutableStateOf("#2563EB") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val currencies = listOf("USD", "AED", "SAR", "INR", "EUR", "GBP", "AFN")
+    val currencies = listOf("AED", "USD", "SAR", "INR", "EUR", "GBP", "AFN")
     val colorChoices = listOf("#2563EB", "#0F2D6B", "#FF6B2C", "#059669", "#7C3AED")
 
     AlertDialog(

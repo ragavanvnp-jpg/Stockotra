@@ -206,7 +206,7 @@ class StockoraRepository(
                 memberUids = listOf(uid),
                 status = TenantStatus.ACTIVE.name,
                 subscriptionPlan = SubscriptionPlan.ENTERPRISE.name,
-                currencyCode = currencyCode.ifBlank { "USD" },
+                currencyCode = currencyCode.ifBlank { "AED" },
                 taxRatePercent = taxRatePercent.coerceIn(0.0, 100.0),
                 vatNumber = vatNumber,
                 languageCode = languageCode,
@@ -459,6 +459,9 @@ class StockoraRepository(
                     "role" to CompanyRole.fromRaw(member.role).name,
                     "permissions" to member.permissions.distinct().take(20),
                     "active" to member.active,
+                    "accountStatus" to StaffAccountStatus.fromRaw(member.accountStatus).name,
+                    "forcePinChange" to member.forcePinChange,
+                    "failedPinAttempts" to member.failedPinAttempts.coerceAtLeast(0),
                     "memberUids" to updatedMemberUids,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -468,6 +471,15 @@ class StockoraRepository(
                 if (member.assignedModules.isNotEmpty()) {
                     updates["assignedModules"] = member.assignedModules.distinct().take(30)
                 }
+                member.employeeId?.takeIf { it.isNotBlank() }?.let { updates["employeeId"] = it.trim().uppercase().take(32) }
+                member.mobile?.takeIf { it.isNotBlank() }?.let { updates["mobile"] = it.take(32) }
+                member.photoRef?.takeIf { it.isNotBlank() }?.let { updates["photoRef"] = it.take(240) }
+                member.designation?.takeIf { it.isNotBlank() }?.let { updates["designation"] = it.take(80) }
+                member.department?.takeIf { it.isNotBlank() }?.let { updates["department"] = it.take(80) }
+                member.joiningDateEpochMs?.takeIf { it > 0L }?.let { updates["joiningDateEpochMs"] = it }
+                member.primaryVehicleId?.takeIf { it.isNotBlank() }?.let { updates["primaryVehicleId"] = it.take(128) }
+                member.secondaryVehicleId?.takeIf { it.isNotBlank() }?.let { updates["secondaryVehicleId"] = it.take(128) }
+                member.notes?.takeIf { it.isNotBlank() }?.let { updates["notes"] = it.take(400) }
                 memberDocRef.update(updates).await()
             } else {
                 val toWrite = member.copy(

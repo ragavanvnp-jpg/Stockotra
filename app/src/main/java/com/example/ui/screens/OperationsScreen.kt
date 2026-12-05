@@ -41,7 +41,13 @@ fun OperationsScreen(
     onOpenPurchaseCompanies: () -> Unit = {},
     onOpenSmartPurchase: () -> Unit = {},
     onOpenDutyPunch: () -> Unit = {},
-    onOpenAttendanceDashboard: () -> Unit = {}
+    onOpenAttendanceDashboard: () -> Unit = {},
+    onOpenSalesBilling: () -> Unit = {},
+    onOpenCustomers: () -> Unit = {},
+    onOpenDeliveries: () -> Unit = {},
+    onOpenVehicles: () -> Unit = {},
+    onOpenAccountsExpenses: () -> Unit = {},
+    onOpenStaffMaster: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val context = LocalContext.current
@@ -85,6 +91,24 @@ fun OperationsScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (snapshot.isModuleEnabled(SaasModule.SALES)) {
+                                FilledTonalButton(onClick = onOpenSalesBilling) { Text(strings.salesBilling) }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.CUSTOMERS) || snapshot.isModuleEnabled(SaasModule.CUSTOMER_ACCOUNTS)) {
+                                FilledTonalButton(onClick = onOpenCustomers) { Text(strings.customersBilling) }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.DELIVERIES)) {
+                                FilledTonalButton(onClick = onOpenDeliveries) { Text(strings.deliveriesDispatch) }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.VEHICLES)) {
+                                FilledTonalButton(onClick = onOpenVehicles) { Text(strings.vehiclesFleet) }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.ACCOUNTS_EXPENSES) || snapshot.isModuleEnabled(SaasModule.EXPENSES)) {
+                                FilledTonalButton(onClick = onOpenAccountsExpenses) { Text(strings.accountsExpenses) }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.STAFF_MASTER)) {
+                                FilledTonalButton(onClick = onOpenStaffMaster) { Text(strings.staffMaster) }
+                            }
                             if (snapshot.isModuleEnabled(SaasModule.PURCHASE_COMPANIES) || snapshot.isModuleEnabled(SaasModule.SUPPLIERS)) {
                                 FilledTonalButton(onClick = onOpenPurchaseCompanies) { Text("Purchase Companies") }
                             }

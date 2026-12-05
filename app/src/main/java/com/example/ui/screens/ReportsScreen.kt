@@ -22,6 +22,8 @@ import com.example.core.export.ReportTable
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.domain.logic.AttendanceCalculator
 import com.example.domain.logic.ExpiryAlertState
+import com.example.domain.logic.FinanceAccountingLogic
+import com.example.domain.logic.SalesBillingCalculator
 import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
 import com.example.ui.components.SectionHeader
@@ -32,14 +34,18 @@ enum class ReportKind(val label: String) {
     INVENTORY_VALUATION("FIFO / Avg Valuation"),
     EXPIRY_ALERTS("Expiry Alerts"),
     STOCK_MOVEMENT("Stock Movement"),
-    PURCHASE_ORDERS_DETAIL("PO & Receiving"),
-    SUPPLIER_STATEMENTS("Supplier Ledger"),
-    ATTENDANCE_REPORT("Staff Attendance"),
-    PURCHASE_REPORT("Purchase Report"),
+    VEHICLE_STOCK_REPORT("Vehicle Stock & Fleet"),
     SALES_REPORT("Sales Report"),
+    TAX_VAT_REPORT("UAE VAT Report"),
+    PURCHASE_REPORT("Purchase Report"),
+    PURCHASE_ORDERS_DETAIL("PO & Receiving"),
+    EXPENSE_REPORT("Expense Report"),
     PROFIT_AND_LOSS("Profit & Loss"),
-    CUSTOMER_BALANCES("Customer Balances"),
-    SUPPLIER_BALANCES("Supplier Balances"),
+    CUSTOMER_AGING_STATEMENT("Customer Aging & AR"),
+    SUPPLIER_STATEMENTS("Supplier Ledger"),
+    DELIVERY_REPORT("Delivery & PoD"),
+    DAILY_CASH_CLOSING("Daily Cash Closing"),
+    ATTENDANCE_REPORT("Staff Attendance"),
     WAREHOUSE_REPORT("Warehouse Report"),
     STAFF_ACTIVITY("Staff Activity"),
     AUDIT_HISTORY("Audit History")
@@ -365,35 +371,119 @@ private fun buildReportTable(
             val purchases = snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }
             ReportTable(
                 title = "Purchase Report",
-                subtitle = "${purchases.size} purchase transactions",
+                subtitle = "${purchases.size} purchase transactions + ${snapshot.purchaseOrders.size} POs",
                 headers = listOf("Ref", "Supplier", "Qty", "Total"),
-                rows = purchases.map { listOf(it.referenceNo, it.partyName ?: "-", "${it.quantity}", formatMoney(it.totalAmount, cur)) },
-                summaryItems = listOf("Total Purchases" to formatMoney(purchases.sumOf { it.totalAmount }, cur))
+                rows = purchases.map { listOf(it.referenceNo, it.partyName ?: "-", "${it.quantity}", formatMoney(it.totalAmount, cur)) } +
+                    snapshot.purchaseOrders.map { listOf(it.poNumber, it.supplierName, "${it.items.sumOf { i -> i.receivedQty }}", formatMoney(it.grandTotal, cur)) },
+                summaryItems = listOf("Total Purchases" to formatMoney(purchases.sumOf { it.totalAmount } + snapshot.purchaseOrders.filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }.sumOf { it.grandTotal }, cur))
             )
         }
 
+        ReportKind.VEHICLE_STOCK_REPORT -> ReportTable(
+            title = "Vehicle Stock & Fleet Report",
+            subtitle = "${snapshot.vehicles.size} vehicles • ${snapshot.vehicleStock.size} SKU balances",
+            headers = listOf("Vehicle", "SKU / Product", "Loaded", "Empty / Damaged"),
+            rows = if (snapshot.vehicleStock.isNotEmpty()) {
+                snapshot.vehicleStock.map { b ->
+                    listOf(b.registrationNumber, "${b.productSku} ${b.productName}", "${b.loadedQty}", "${b.emptyReturnQty} / ${b.damagedQty}")
+                }
+            } else {
+                snapshot.vehicles.map { v ->
+                    listOf(v.registrationNumber, v.name, VehicleStatus.fromRaw(v.status).label, v.primaryDriverName ?: "Unassigned")
+                }
+            },
+            summaryItems = listOf(
+                "Active Vehicles" to "${snapshot.vehicles.count { it.active }}",
+                "Loaded Units" to "${snapshot.vehicleStock.sumOf { it.loadedQty }}",
+                "Empty Returns" to "${snapshot.vehicleStock.sumOf { it.emptyReturnQty }}"
+            )
+        )
+
         ReportKind.SALES_REPORT -> {
-            val sales = snapshot.transactions.filter { it.txType == TransactionType.SALE.name }
+            val legacySales = snapshot.transactions.filter { it.txType == TransactionType.SALE.name }
+            val v3Sales = snapshot.salesOrders.filter {
+                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)
+            }
+            val rows = v3Sales.map { o ->
+                listOf(o.docNumber, o.customerName, formatMoney(o.vatAmount, cur), formatMoney(o.grandTotal, cur))
+            } + legacySales.map { t ->
+                listOf(t.referenceNo, t.partyName ?: "Walk-in", formatMoney(t.taxAmount, cur), formatMoney(t.totalAmount, cur))
+            }
             ReportTable(
-                title = "Sales & VAT Report",
-                subtitle = "${sales.size} sales invoices",
+                title = "Sales & Billing Report",
+                subtitle = "${rows.size} sales documents",
                 headers = listOf("Ref", "Customer", "VAT", "Total"),
-                rows = sales.map { listOf(it.referenceNo, it.partyName ?: "Walk-in", formatMoney(it.taxAmount, cur), formatMoney(it.totalAmount, cur)) },
+                rows = rows,
                 summaryItems = listOf(
-                    "Gross Sales" to formatMoney(sales.sumOf { it.totalAmount }, cur),
-                    "Collected VAT" to formatMoney(sales.sumOf { it.taxAmount }, cur)
+                    "Gross Sales" to formatMoney(v3Sales.sumOf { it.grandTotal } + legacySales.sumOf { it.totalAmount }, cur),
+                    "Collected VAT" to formatMoney(v3Sales.sumOf { it.vatAmount } + legacySales.sumOf { it.taxAmount }, cur)
+                )
+            )
+        }
+
+        ReportKind.TAX_VAT_REPORT -> {
+            val outputSales = snapshot.salesOrders.filter {
+                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)
+            }
+            val outputVat = outputSales.sumOf { it.vatAmount } + snapshot.transactions.filter { it.txType == TransactionType.SALE.name }.sumOf { it.taxAmount }
+            val inputVat = snapshot.purchaseOrders.filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }.sumOf { it.vatAmount } +
+                snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }.sumOf { it.taxAmount }
+            val netVat = outputVat - inputVat
+            ReportTable(
+                title = "UAE VAT Operational Summary (${company.taxRatePercent}%)",
+                subtitle = "Company TRN: ${company.vatNumber ?: "Not configured"} • Confirm statutory FTA filings independently",
+                headers = listOf("Doc #", "Party / TRN", "Taxable", "VAT Amount"),
+                rows = outputSales.map { o ->
+                    listOf(o.docNumber, "${o.customerName}${o.customerTrn?.let { " ($it)" } ?: ""}", formatMoney(o.taxableAmount, cur), formatMoney(o.vatAmount, cur))
+                } + snapshot.purchaseOrders.map { po ->
+                    listOf(po.poNumber, "${po.supplierName} (Input)", formatMoney(po.subtotal, cur), formatMoney(po.vatAmount, cur))
+                },
+                summaryItems = listOf(
+                    "Output VAT (Sales)" to formatMoney(outputVat, cur),
+                    "Input VAT (Purchases)" to formatMoney(inputVat, cur),
+                    "Net VAT Position" to formatMoney(netVat, cur)
+                )
+            )
+        }
+
+        ReportKind.EXPENSE_REPORT -> {
+            val entries = snapshot.financialEntries.filter {
+                it.entryType == FinanceEntryType.EXPENSE.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REJECTED.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name
+            }
+            val legacyExp = snapshot.transactions.filter { it.txType == TransactionType.EXPENSE.name }
+            ReportTable(
+                title = "Expense Breakdown Report",
+                subtitle = "${entries.size + legacyExp.size} posted expenses",
+                headers = listOf("Voucher", "Category", "Vehicle / Staff", "Amount"),
+                rows = entries.map { e ->
+                    listOf(e.voucherNo, e.expenseCategory ?: "OTHER", listOfNotNull(e.linkedVehicleReg, e.linkedStaffName).joinToString(" / ").ifBlank { "-" }, formatMoney(e.amount, cur))
+                } + legacyExp.map { t ->
+                    listOf(t.referenceNo, "GENERAL", t.partyName ?: "-", formatMoney(t.totalAmount, cur))
+                },
+                summaryItems = listOf(
+                    "Total Expenses" to formatMoney(entries.sumOf { it.amount } + legacyExp.sumOf { it.totalAmount }, cur)
                 )
             )
         }
 
         ReportKind.PROFIT_AND_LOSS -> {
-            val revenue = snapshot.transactions.filter { it.txType == TransactionType.SALE.name }.sumOf { it.totalAmount }
-            val cogs = snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }.sumOf { it.totalAmount }
-            val expenses = snapshot.transactions.filter { it.txType == TransactionType.EXPENSE.name }.sumOf { it.totalAmount }
+            val revenue = snapshot.salesOrders.filter {
+                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)
+            }.sumOf { it.grandTotal } + snapshot.transactions.filter { it.txType == TransactionType.SALE.name }.sumOf { it.totalAmount }
+            val cogs = snapshot.purchaseOrders.filter {
+                it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name
+            }.sumOf { it.grandTotal } + snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }.sumOf { it.totalAmount }
+            val expenses = snapshot.financialEntries.filter {
+                it.entryType == FinanceEntryType.EXPENSE.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REJECTED.name &&
+                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name
+            }.sumOf { it.amount } + snapshot.transactions.filter { it.txType == TransactionType.EXPENSE.name }.sumOf { it.totalAmount }
             val net = revenue - cogs - expenses
             ReportTable(
                 title = "Profit & Loss Statement",
-                subtitle = company.name,
+                subtitle = "${company.name} • Operational P&L",
                 headers = listOf("Category", "Amount"),
                 rows = listOf(
                     listOf("Sales Revenue", formatMoney(revenue, cur)),
@@ -405,25 +495,63 @@ private fun buildReportTable(
             )
         }
 
-        ReportKind.CUSTOMER_BALANCES -> {
-            val customers = snapshot.parties.filter { it.partyType == PartyType.CUSTOMER.name }
+        ReportKind.CUSTOMER_AGING_STATEMENT -> {
+            val agings = snapshot.customers.map { c -> SalesBillingCalculator.calculateCustomerAging(c, snapshot.salesOrders) }
             ReportTable(
-                title = "Customer Receivables",
-                subtitle = "${customers.size} customers",
-                headers = listOf("Customer", "Phone", "Balance", "Limit"),
-                rows = customers.map { listOf(it.name, it.phone ?: "-", formatMoney(it.balance, cur), formatMoney(it.creditLimit, cur)) },
-                summaryItems = listOf("Total Receivables" to formatMoney(customers.sumOf { it.balance }, cur))
+                title = "Customer Aging & AR Statement",
+                subtitle = "${snapshot.customers.size} customer accounts",
+                headers = listOf("Customer", "Current", "1-60d", "61-90+d"),
+                rows = agings.map { a ->
+                    listOf(
+                        a.customerName,
+                        formatMoney(a.currentAmount, cur),
+                        formatMoney(a.days1To30 + a.days31To60, cur),
+                        formatMoney(a.days61To90 + a.days90Plus, cur)
+                    )
+                },
+                summaryItems = listOf(
+                    "Total AR Outstanding" to formatMoney(agings.sumOf { it.totalOutstanding }, cur),
+                    "Overdue Invoices" to "${snapshot.countOverdueInvoices()}"
+                )
             )
         }
 
-        ReportKind.SUPPLIER_BALANCES -> {
-            val suppliers = snapshot.parties.filter { it.partyType == PartyType.SUPPLIER.name }
+        ReportKind.DELIVERY_REPORT -> ReportTable(
+            title = "Delivery & Proof of Delivery Report",
+            subtitle = "${snapshot.deliveries.size} dispatches",
+            headers = listOf("Delivery #", "Customer", "Driver / Veh", "Status"),
+            rows = snapshot.deliveries.map { d ->
+                listOf(
+                    d.deliveryNumber,
+                    d.customerName,
+                    listOfNotNull(d.assignedStaffName, d.vehicleRegNo).joinToString(" • ").ifBlank { "-" },
+                    "${DeliveryStatus.fromRaw(d.status).label}${if (d.podConsentRecorded) " (PoD✓)" else ""}"
+                )
+            },
+            summaryItems = listOf(
+                "Delivered" to "${snapshot.deliveries.count { it.status == DeliveryStatus.DELIVERED.name }}",
+                "Active" to "${snapshot.activeDeliveriesCount}",
+                "Failed / Returned" to "${snapshot.deliveries.count { it.status == DeliveryStatus.FAILED.name || it.status == DeliveryStatus.RETURNED.name }}"
+            )
+        )
+
+        ReportKind.DAILY_CASH_CLOSING -> {
+            val todayYmd = AttendanceCalculator.formatDubaiDateYmd(System.currentTimeMillis())
+            val summary = FinanceAccountingLogic.calculateDailyCashClosing(todayYmd, snapshot.financialEntries)
             ReportTable(
-                title = "Supplier Payables",
-                subtitle = "${suppliers.size} suppliers",
-                headers = listOf("Supplier", "Phone", "Balance", "Limit"),
-                rows = suppliers.map { listOf(it.name, it.phone ?: "-", formatMoney(it.balance, cur), formatMoney(it.creditLimit, cur)) },
-                summaryItems = listOf("Total Payables" to formatMoney(suppliers.sumOf { it.balance }, cur))
+                title = "Daily Cash Closing ($todayYmd UAE)",
+                subtitle = "Operational cash drawer & voucher register",
+                headers = listOf("Voucher", "Account", "Notes", "Amount"),
+                rows = snapshot.financialEntries.filter {
+                    it.entryType == FinanceEntryType.DAILY_CLOSING.name || it.paymentMethod == PaymentMethodType.CASH.name
+                }.take(40).map { e ->
+                    listOf(e.voucherNo, e.accountName, e.notes?.take(24) ?: e.entryType, formatMoney(e.signedDelta, cur))
+                },
+                summaryItems = listOf(
+                    "Cash In Today" to formatMoney(summary.cashInTotal, cur),
+                    "Cash Expenses Today" to formatMoney(summary.cashExpensesTotal, cur),
+                    "Expected Net Delta" to formatMoney(summary.expectedClosingDelta, cur)
+                )
             )
         }
 
@@ -438,10 +566,11 @@ private fun buildReportTable(
         ReportKind.STAFF_ACTIVITY -> ReportTable(
             title = "Staff Activity Summary",
             subtitle = "${snapshot.members.size} workspace members",
-            headers = listOf("Member", "Role", "Tx Count", "Status"),
+            headers = listOf("Emp ID / Name", "Role", "Deliveries / Tx", "Status"),
             rows = snapshot.members.map { m ->
-                val count = snapshot.transactions.count { it.createdByUid == m.userId }
-                listOf(m.displayName, CompanyRole.fromRaw(m.role).label, "$count", if (m.active) "Active" else "Disabled")
+                val txCount = snapshot.transactions.count { it.createdByUid == m.userId }
+                val delCount = snapshot.deliveries.count { it.assignedStaffUid == m.userId }
+                listOf("${m.employeeId ?: "-"} ${m.displayName}", CompanyRole.fromRaw(m.role).label, "$delCount del / $txCount tx", StaffAccountStatus.fromRaw(m.accountStatus).label)
             },
             summaryItems = listOf("Total Staff" to "${snapshot.members.size}")
         )

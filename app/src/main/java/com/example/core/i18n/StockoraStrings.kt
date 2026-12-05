@@ -44,7 +44,15 @@ data class StockoraStrings(
     val emptyInventoryHint: String = "Add your first SKU or scan a barcode to start tracking inventory.",
     val signOut: String = "Sign Out",
     val languageLabel: String = "Language",
-    val saveChanges: String = "Save Changes"
+    val saveChanges: String = "Save Changes",
+    val staffMaster: String = "Staff Master",
+    val vehiclesFleet: String = "Vehicles & Fleet",
+    val customersBilling: String = "Customers",
+    val salesBilling: String = "Sales & Billing",
+    val deliveriesDispatch: String = "Deliveries",
+    val accountsExpenses: String = "Accounts & Expenses",
+    val staffPinLogin: String = "Staff PIN Login",
+    val ownerViewOnlyBadge: String = "Owner Monitoring Mode (View-Only)"
 )
 
 object StockoraLocalization {
@@ -91,7 +99,15 @@ object StockoraLocalization {
             emptyInventoryHint = "أضف أول منتج أو امسح الباركود لبدء تتبع المخزون.",
             signOut = "تسجيل الخروج",
             languageLabel = "اللغة",
-            saveChanges = "حفظ التغييرات"
+            saveChanges = "حفظ التغييرات",
+            staffMaster = "إدارة الموظفين",
+            vehiclesFleet = "المركبات والأسطول",
+            customersBilling = "العملاء",
+            salesBilling = "المبيعات والفواتير",
+            deliveriesDispatch = "التوصيل",
+            accountsExpenses = "الحسابات والمصروفات",
+            staffPinLogin = "دخول الموظف برقم PIN",
+            ownerViewOnlyBadge = "وضع مراقبة المالك (عرض فقط)"
         )
         AppLanguage.TA -> StockoraStrings(
             tagline = "ஒரே தளம். அனைத்து வணிகம். முழுக் கட்டுப்பாடு.",
@@ -133,7 +149,15 @@ object StockoraLocalization {
             emptyInventoryHint = "தொடங்க முதல் பொருளைச் சேர்க்கவும்.",
             signOut = "வெளியேறு",
             languageLabel = "மொழி",
-            saveChanges = "சேமி"
+            saveChanges = "சேமி",
+            staffMaster = "ஊழியர் மேலாண்மை",
+            vehiclesFleet = "வாகனங்கள்",
+            customersBilling = "வாடிக்கையாளர்கள்",
+            salesBilling = "விற்பனை & பில்லிங்",
+            deliveriesDispatch = "விநியோகம்",
+            accountsExpenses = "கணக்கு & செலவுகள்",
+            staffPinLogin = "ஊழியர் PIN உள்நுழைவு",
+            ownerViewOnlyBadge = "உரிமையாளர் பார்வை முறை (படிக்க மட்டும்)"
         )
         AppLanguage.ML -> StockoraStrings(
             tagline = "ഒരു പ്ലാറ്റ്ഫോം. എല്ലാ ബിസിനസ്സും. പൂർണ്ണ നിയന്ത്രണം.",
@@ -175,7 +199,15 @@ object StockoraLocalization {
             emptyInventoryHint = "ആരംഭിക്കാൻ നിങ്ങളുടെ ആദ്യ ഉൽപ്പന്നം ചേർക്കുക.",
             signOut = "സൈൻ ഔട്ട്",
             languageLabel = "ഭാഷ",
-            saveChanges = "മാറ്റങ്ങൾ സേവ് ചെയ്യുക"
+            saveChanges = "മാറ്റങ്ങൾ സേവ് ചെയ്യുക",
+            staffMaster = "സ്റ്റാഫ് മാസ്റ്റർ",
+            vehiclesFleet = "വാഹനങ്ങൾ",
+            customersBilling = "ഉപഭോക്താക്കൾ",
+            salesBilling = "വിൽപ്പന & ബില്ലിംഗ്",
+            deliveriesDispatch = "ഡെലിവറികൾ",
+            accountsExpenses = "അക്കൗണ്ടുകളും ചെലവുകളും",
+            staffPinLogin = "സ്റ്റാഫ് PIN ലോഗിൻ",
+            ownerViewOnlyBadge = "ഓണർ മോണിറ്ററിംഗ് (വ്യു മാത്രം)"
         )
         AppLanguage.HI -> StockoraStrings(
             tagline = "एक प्लेटफ़ॉर्म। हर व्यवसाय। पूरा नियंत्रण।",
@@ -217,7 +249,15 @@ object StockoraLocalization {
             emptyInventoryHint = "ट्रैकिंग शुरू करने के लिए अपना पहला उत्पाद जोड़ें।",
             signOut = "साइन आउट",
             languageLabel = "भाषा",
-            saveChanges = "बदलाव सहेजें"
+            saveChanges = "बदलाव सहेजें",
+            staffMaster = "स्टाफ प्रबंधन",
+            vehiclesFleet = "वाहन और बेड़ा",
+            customersBilling = "ग्राहक",
+            salesBilling = "बिक्री और बिलिंग",
+            deliveriesDispatch = "डिलीवरी",
+            accountsExpenses = "खाते और खर्च",
+            staffPinLogin = "स्टाफ PIN लॉगिन",
+            ownerViewOnlyBadge = "ओनर मॉनिटरिंग मोड (केवल देखें)"
         )
         AppLanguage.PS -> StockoraStrings(
             brandName = "ستوکورا • STOCKORA",
@@ -260,7 +300,15 @@ object StockoraLocalization {
             emptyInventoryHint = "د تعقیب پیل کولو لپاره خپل لومړی محصول اضافه کړئ.",
             signOut = "وتل",
             languageLabel = "ژبه",
-            saveChanges = "بدلونونه خوندي کړئ"
+            saveChanges = "بدلونونه خوندي کړئ",
+            staffMaster = "د کارکوونکو مدیریت",
+            vehiclesFleet = "موټرونه او بیړۍ",
+            customersBilling = "پیرودونکي",
+            salesBilling = "پلور او بیلونه",
+            deliveriesDispatch = "رسول",
+            accountsExpenses = "حسابونه او لګښتونه",
+            staffPinLogin = "د کارکوونکي PIN ننوتل",
+            ownerViewOnlyBadge = "د مالک څارنې حالت (یوازې کتنه)"
         )
     }
 }

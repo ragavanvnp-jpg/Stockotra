@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.core.i18n.StockoraLocalization
 import com.example.data.local.StockoraDatabase
+import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
 import com.example.domain.model.AppLanguage
@@ -61,7 +62,13 @@ enum class StockoraSubRoute {
     SMART_PURCHASE,
     SMART_SCAN,
     DUTY_PUNCH,
-    ATTENDANCE_DASHBOARD
+    ATTENDANCE_DASHBOARD,
+    STAFF_MASTER,
+    VEHICLES,
+    CUSTOMERS,
+    SALES_BILLING,
+    DELIVERIES,
+    ACCOUNTS_EXPENSES
 }
 
 class MainActivity : ComponentActivity() {
@@ -163,12 +170,19 @@ private fun AuthenticatedWorkspaceShell(
                     appContext = app,
                     auth = Firebase.auth
                 )
+                val entRepo = StockoraEnterpriseRepository(
+                    db = db,
+                    dao = dao,
+                    appContext = app,
+                    auth = Firebase.auth
+                )
                 StockoraViewModel(
                     repository = repo,
                     currentUserId = currentUserId,
                     currentUserEmail = currentUserEmail,
                     currentUserDisplayName = currentUserDisplayName,
-                    opsRepository = opsRepo
+                    opsRepository = opsRepo,
+                    enterpriseRepository = entRepo
                 )
             }
         }
@@ -179,6 +193,7 @@ private fun AuthenticatedWorkspaceShell(
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val isSuperAdmin by viewModel.isSuperAdmin.collectAsStateWithLifecycle()
+    val verifiedOperatorMember by viewModel.verifiedOperatorMember.collectAsStateWithLifecycle()
 
     val snapshot = (uiState as? UiState.Success)?.data
     val activeCompany = snapshot?.activeCompany
@@ -218,6 +233,7 @@ private fun AuthenticatedWorkspaceShell(
             var pendingTxType by remember { mutableStateOf<TransactionType?>(null) }
             var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
             var showAiAdvisorSheet by remember { mutableStateOf(false) }
+            var showStaffPinSwitcherDialog by remember { mutableStateOf(false) }
 
             if (activeSubRoute != null) {
                 BackHandler { activeSubRoute = null }
@@ -465,6 +481,127 @@ private fun AuthenticatedWorkspaceShell(
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
 
+                                        StockoraSubRoute.STAFF_MASTER -> StaffMasterScreen(
+                                            snapshot = data,
+                                            verifiedOperatorMember = verifiedOperatorMember,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveStaff = { member, rawPin, forceChange ->
+                                                viewModel.saveStaffMember(
+                                                    data.activeCompany,
+                                                    member,
+                                                    data.members,
+                                                    rawPin,
+                                                    forceChange
+                                                )
+                                            },
+                                            onUnlockOrRevokeSession = { member, unlockPin, revokeSession ->
+                                                viewModel.unlockOrRevokeStaffSession(
+                                                    data.activeCompany,
+                                                    member,
+                                                    unlockPin,
+                                                    revokeSession
+                                                )
+                                            },
+                                            onVerifyPinSession = { member, pin, cb ->
+                                                viewModel.verifyStaffPinSession(data.activeCompany, member, pin, cb)
+                                            },
+                                            onClearVerifiedOperator = { viewModel.clearVerifiedOperator() },
+                                            onChangeOwnPin = { member, curPin, newPin ->
+                                                viewModel.changeOwnPin(data.activeCompany, member, curPin, newPin)
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        StockoraSubRoute.VEHICLES -> VehiclesScreen(
+                                            snapshot = data,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveVehicle = { v ->
+                                                viewModel.saveVehicle(data.activeCompany, v, data.vehicles)
+                                            },
+                                            onAssignDriver = { v, staff, role, shift, notes, replace ->
+                                                viewModel.assignStaffToVehicle(
+                                                    data.activeCompany,
+                                                    v,
+                                                    staff,
+                                                    role,
+                                                    shift,
+                                                    notes,
+                                                    data.vehicleAssignments,
+                                                    replace
+                                                )
+                                            },
+                                            onTransferStock = { dir, prod, qty, srcV, dstV, locId, notes ->
+                                                viewModel.transferVehicleStock(
+                                                    data.activeCompany, dir, prod, qty, srcV, dstV, locId, notes
+                                                )
+                                            },
+                                            onRecordMaintenance = { v, maint, alsoExp, acc ->
+                                                viewModel.recordVehicleMaintenance(
+                                                    data.activeCompany, v, maint, alsoExp, acc
+                                                )
+                                            }
+                                        )
+
+                                        StockoraSubRoute.CUSTOMERS -> CustomersScreen(
+                                            snapshot = data,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveCustomer = { c ->
+                                                viewModel.saveCustomer(data.activeCompany, c, data.customers)
+                                            },
+                                            onOpenSalesBilling = { activeSubRoute = StockoraSubRoute.SALES_BILLING },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        StockoraSubRoute.SALES_BILLING -> SalesBillingScreen(
+                                            snapshot = data,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveOrFinalizeOrder = { order ->
+                                                viewModel.saveOrFinalizeSalesOrder(
+                                                    data.activeCompany, order, data.salesOrders
+                                                )
+                                            },
+                                            onRecordPayment = { payment ->
+                                                viewModel.recordCustomerPayment(data.activeCompany, payment)
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        StockoraSubRoute.DELIVERIES -> DeliveriesScreen(
+                                            snapshot = data,
+                                            currentUserId = currentUserId,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveDelivery = { d ->
+                                                viewModel.saveDelivery(data.activeCompany, d, data.deliveries)
+                                            },
+                                            onUpdateProgressAndPod = { del, status, items, qr, reason, sig, photo, lat, lng, consent, notes ->
+                                                viewModel.updateDeliveryProgressAndPod(
+                                                    data.activeCompany, del, status, items, qr, reason, sig, photo, lat, lng, consent, notes
+                                                )
+                                            },
+                                            onRecordEmptyReturn = { del, emptyMap ->
+                                                viewModel.recordDeliveryEmptyReturn(data.activeCompany, del, emptyMap)
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
+                                        StockoraSubRoute.ACCOUNTS_EXPENSES -> AccountsExpensesScreen(
+                                            snapshot = data,
+                                            onBack = { activeSubRoute = null },
+                                            onSaveAccount = { acc ->
+                                                viewModel.saveFinanceAccount(data.activeCompany, acc)
+                                            },
+                                            onRecordEntry = { entry ->
+                                                viewModel.recordFinancialEntry(data.activeCompany, entry)
+                                            },
+                                            onApproveOrRejectEntry = { entry, approve ->
+                                                viewModel.approveOrRejectFinancialEntry(data.activeCompany, entry, approve)
+                                            },
+                                            onReverseEntry = { orig, reason ->
+                                                viewModel.reverseFinancialEntry(data.activeCompany, orig, reason)
+                                            },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
                                         null -> when (activeTab) {
                                             StockoraTab.DASHBOARD -> DashboardScreen(
                                                 snapshot = data,
@@ -477,7 +614,7 @@ private fun AuthenticatedWorkspaceShell(
                                                     activeTab = StockoraTab.OPERATIONS
                                                 },
                                                 onNavigateToReports = { activeTab = StockoraTab.REPORTS },
-                                                onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany) },
+                                                onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany, data.deliveries) },
                                                 onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
                                                 onMarkNotificationRead = { viewModel.markNotificationRead(data.activeCompany.id, it) },
                                                 onSaveDashboardWidgets = { widgets ->
@@ -488,7 +625,15 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenSmartPurchase = { activeSubRoute = StockoraSubRoute.SMART_PURCHASE },
                                                 onOpenSmartScan = { activeSubRoute = StockoraSubRoute.SMART_SCAN },
                                                 onOpenDutyPunch = { activeSubRoute = StockoraSubRoute.DUTY_PUNCH },
-                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD }
+                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD },
+                                                onOpenStaffMaster = { activeSubRoute = StockoraSubRoute.STAFF_MASTER },
+                                                onOpenVehicles = { activeSubRoute = StockoraSubRoute.VEHICLES },
+                                                onOpenCustomers = { activeSubRoute = StockoraSubRoute.CUSTOMERS },
+                                                onOpenSalesBilling = { activeSubRoute = StockoraSubRoute.SALES_BILLING },
+                                                onOpenDeliveries = { activeSubRoute = StockoraSubRoute.DELIVERIES },
+                                                onOpenAccountsExpenses = { activeSubRoute = StockoraSubRoute.ACCOUNTS_EXPENSES },
+                                                onOpenStaffPinSwitcher = { showStaffPinSwitcherDialog = true },
+                                                verifiedOperatorMember = verifiedOperatorMember
                                             )
 
                                             StockoraTab.INVENTORY -> InventoryScreen(
@@ -513,7 +658,13 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenPurchaseCompanies = { activeSubRoute = StockoraSubRoute.PURCHASE_COMPANIES },
                                                 onOpenSmartPurchase = { activeSubRoute = StockoraSubRoute.SMART_PURCHASE },
                                                 onOpenDutyPunch = { activeSubRoute = StockoraSubRoute.DUTY_PUNCH },
-                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD }
+                                                onOpenAttendanceDashboard = { activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD },
+                                                onOpenSalesBilling = { activeSubRoute = StockoraSubRoute.SALES_BILLING },
+                                                onOpenCustomers = { activeSubRoute = StockoraSubRoute.CUSTOMERS },
+                                                onOpenDeliveries = { activeSubRoute = StockoraSubRoute.DELIVERIES },
+                                                onOpenVehicles = { activeSubRoute = StockoraSubRoute.VEHICLES },
+                                                onOpenAccountsExpenses = { activeSubRoute = StockoraSubRoute.ACCOUNTS_EXPENSES },
+                                                onOpenStaffMaster = { activeSubRoute = StockoraSubRoute.STAFF_MASTER }
                                             )
 
                                             StockoraTab.REPORTS -> ReportsScreen(
@@ -544,6 +695,9 @@ private fun AuthenticatedWorkspaceShell(
                                                 },
                                                 onOpenAttendanceDashboard = {
                                                     activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD
+                                                },
+                                                onOpenStaffMaster = {
+                                                    activeSubRoute = StockoraSubRoute.STAFF_MASTER
                                                 },
                                                 onUpdateTenantAdmin = { cid, st, pl ->
                                                     viewModel.updateTenantAdminStatus(cid, st, pl)
@@ -576,6 +730,30 @@ private fun AuthenticatedWorkspaceShell(
                             snapshot = data,
                             aiViewModel = aiViewModel,
                             onDismiss = { showAiAdvisorSheet = false }
+                        )
+                    }
+
+                    if (showStaffPinSwitcherDialog && data.activeCompany != null) {
+                        StaffPinSwitcherDialog(
+                            snapshot = data,
+                            currentVerifiedMember = verifiedOperatorMember,
+                            onDismiss = { showStaffPinSwitcherDialog = false },
+                            onVerifyPin = { member, pin, cb ->
+                                viewModel.verifyStaffPinSession(data.activeCompany, member, pin, cb)
+                            },
+                            onClearVerified = { viewModel.clearVerifiedOperator() }
+                        )
+                    }
+
+                    val meForcePin = data.activeMember?.takeIf { it.forcePinChange && data.activeCompany != null }
+                    if (meForcePin != null && data.activeCompany != null) {
+                        ForcePinChangeDialog(
+                            member = meForcePin,
+                            isForced = true,
+                            onDismiss = {},
+                            onChangePin = { curPin, nextPin ->
+                                viewModel.changeOwnPin(data.activeCompany, meForcePin, curPin, nextPin)
+                            }
                         )
                     }
                 }

@@ -164,7 +164,7 @@ class ExampleRobolectricTest {
         rawSql.close()
 
         val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
-            .addMigrations(StockoraDatabase.MIGRATION_1_2)
+            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -242,5 +242,198 @@ class ExampleRobolectricTest {
         )
         val pdfFile = ReportExporter.exportQrLabelsPdf(context, company, labels).getOrThrow()
         assertTrue(pdfFile.exists() && pdfFile.length() > 100)
+    }
+
+    @Test
+    fun `room MIGRATION_2_3 creates customer cache and offline delivery tables without data loss`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_mig_v2_v3.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawSql = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_queue` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `referenceNo` TEXT NOT NULL,
+                `txType` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `productId` TEXT,
+                `productName` TEXT,
+                `quantity` INTEGER NOT NULL,
+                `unitPrice` REAL NOT NULL,
+                `taxAmount` REAL NOT NULL,
+                `discountAmount` REAL NOT NULL,
+                `totalAmount` REAL NOT NULL,
+                `paidAmount` REAL NOT NULL,
+                `partyId` TEXT,
+                `partyName` TEXT,
+                `sourceLocationId` TEXT,
+                `targetLocationId` TEXT,
+                `notes` TEXT,
+                `createdByUid` TEXT NOT NULL,
+                `createdByName` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT,
+                `createdAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_products` (
+                `productId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `sku` TEXT NOT NULL,
+                `barcode` TEXT,
+                `name` TEXT NOT NULL,
+                `categoryName` TEXT,
+                `unitOfMeasure` TEXT NOT NULL,
+                `sellingPrice` REAL NOT NULL,
+                `stockQuantity` INTEGER NOT NULL,
+                `reorderLevel` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_attendance_punches` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `staffUid` TEXT NOT NULL,
+                `staffName` TEXT NOT NULL,
+                `staffRole` TEXT NOT NULL,
+                `shiftId` TEXT,
+                `shiftName` TEXT,
+                `punchType` TEXT NOT NULL,
+                `localDateYmd` TEXT NOT NULL,
+                `deviceCapturedEpochMs` INTEGER NOT NULL,
+                `latitude` REAL,
+                `longitude` REAL,
+                `accuracyMeters` REAL,
+                `gpsStatus` TEXT NOT NULL,
+                `gpsDistanceMeters` REAL,
+                `geofenceOverrideReason` TEXT,
+                `selfieLocalRef` TEXT,
+                `selfieSha256` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.version = 2
+        rawSql.close()
+
+        val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
+            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = migratedDb.stockoraDao()
+            dao.upsertCachedCustomers(
+                listOf(
+                    com.example.data.local.CachedCustomerEntity(
+                        customerId = "cus_1",
+                        companyId = "cmp_v3",
+                        customerCode = "CUS-01",
+                        name = "Emirates Bistro",
+                        mobile = "+971500000001",
+                        whatsapp = "+971500000001",
+                        taxTrn = "100200300400500",
+                        creditLimit = 10000.0,
+                        currentBalance = 525.0,
+                        active = true
+                    )
+                )
+            )
+            dao.upsertOfflineDeliveryUpdate(
+                com.example.data.local.OfflineDeliveryUpdateEntity(
+                    clientOfflineId = "odel_1",
+                    companyId = "cmp_v3",
+                    deliveryId = "del_1",
+                    targetStatus = "DELIVERED",
+                    deliveredQty = 5L,
+                    failedReason = null,
+                    podSignatureRef = "delivery_pod/signatures/cmp_v3/del_1.png",
+                    podSignatureSha256 = null,
+                    podPhotoRef = null,
+                    podPhotoSha256 = null,
+                    podLatitude = 25.2048,
+                    podLongitude = 55.2708,
+                    podConsentCaptured = true,
+                    podNotes = "Received at gate",
+                    capturedEpochMs = 1700000000000L,
+                    updatedByUid = "driver_1"
+                )
+            )
+            val cachedCustomers = dao.observeCachedCustomers("cmp_v3").first()
+            val pendingDeliveries = dao.getPendingOfflineDeliveryUpdates("cmp_v3")
+            assertEquals(1, cachedCustomers.size)
+            assertEquals("Emirates Bistro", cachedCustomers.first().name)
+            assertEquals(1, pendingDeliveries.size)
+            assertTrue(pendingDeliveries.first().podConsentCaptured)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `podMediaManager stores signature and photos in private filesDir and rejects path traversal`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bmp = android.graphics.Bitmap.createBitmap(120, 60, android.graphics.Bitmap.Config.ARGB_8888)
+        val sig = com.example.core.media.PodMediaManager.savePodSignatureBitmap(context, "cmp_pod", "del_99", bmp).getOrThrow()
+        assertTrue(sig.relativeRef.startsWith("delivery_pod/signatures/cmp_pod/"))
+        assertEquals(64, sig.sha256Hex.length)
+
+        val resolved = com.example.core.media.PodMediaManager.resolvePrivateMediaFile(context, sig.relativeRef)
+        assertNotNull(resolved)
+        assertTrue(resolved!!.absolutePath.contains(context.filesDir.absolutePath))
+
+        assertNull(com.example.core.media.PodMediaManager.resolvePrivateMediaFile(context, "../../etc/hosts"))
+        assertNull(com.example.core.media.PodMediaManager.resolvePrivateMediaFile(context, "/sdcard/Pictures/pod.jpg"))
+    }
+
+    @Test
+    fun `reportExporter generates standard and simplified UAE VAT Tax Invoice PDFs`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val company = CompanyDoc(id = "cmp_vat", name = "Desert Gas LLC", currencyCode = "AED", vatNumber = "100123456700003")
+        val order = com.example.domain.model.SalesOrderDoc(
+            id = "sal_1",
+            companyId = "cmp_vat",
+            docNumber = "INV-00001",
+            docType = com.example.domain.model.SalesDocType.SALES_INVOICE.name,
+            customerName = "Al Majid Bakery",
+            customerTrn = "100999888700003",
+            subtotal = 200.0,
+            discountTotal = 0.0,
+            taxableAmount = 200.0,
+            vatPercent = 5.0,
+            vatAmount = 10.0,
+            grandTotal = 210.0,
+            paidAmount = 210.0,
+            paymentStatus = "PAID",
+            items = listOf(
+                com.example.domain.model.SalesLineItem(
+                    productId = "p1",
+                    productSku = "LPG-12",
+                    productName = "12kg Cylinder",
+                    quantity = 4,
+                    unitPrice = 50.0,
+                    vatPercent = 5.0,
+                    vatAmount = 10.0,
+                    lineTotal = 210.0
+                )
+            )
+        )
+        val fullInvoice = ReportExporter.exportSalesDocumentPdf(context, company, order, simplified = false).getOrThrow()
+        val simplifiedInvoice = ReportExporter.exportSalesDocumentPdf(context, company, order, simplified = true).getOrThrow()
+        assertTrue(fullInvoice.exists() && fullInvoice.length() > 100)
+        assertTrue(simplifiedInvoice.exists() && simplifiedInvoice.length() > 100)
     }
 }

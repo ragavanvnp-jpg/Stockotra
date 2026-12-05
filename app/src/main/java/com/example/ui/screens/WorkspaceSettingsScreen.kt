@@ -44,6 +44,7 @@ fun WorkspaceSettingsScreen(
     onSaveMember: (CompanyMemberDoc) -> Unit,
     onSetMemberPin: (CompanyMemberDoc, String, String?, List<String>) -> Unit = { _, _, _, _ -> },
     onOpenAttendanceDashboard: () -> Unit = {},
+    onOpenStaffMaster: () -> Unit = {},
     onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onSignOut: () -> Unit
@@ -205,6 +206,13 @@ fun WorkspaceSettingsScreen(
                             Icon(Icons.Default.Groups, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Open Attendance & Shift Configurator")
+                        }
+                    }
+                    if (snapshot.isModuleEnabled(SaasModule.STAFF_MASTER)) {
+                        FilledTonalButton(onClick = onOpenStaffMaster, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Badge, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Staff Master & PIN Security")
                         }
                     }
                 }
@@ -453,7 +461,7 @@ private fun CompanyCustomizationDialog(
                         company.copy(
                             name = name.trim(),
                             tagline = tagline.trim().ifBlank { null },
-                            currencyCode = currency.trim().take(6).ifBlank { "USD" },
+                            currencyCode = currency.trim().take(6).ifBlank { "AED" },
                             taxRatePercent = (taxText.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 100.0),
                             vatNumber = vatNumber.trim().ifBlank { null },
                             dateFormat = dateFormat.trim().ifBlank { "yyyy-MM-dd" },

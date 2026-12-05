@@ -58,6 +58,21 @@
         "pinSalt": { "type": "string" },
         "assignedShiftId": { "type": "string" },
         "assignedModules": { "type": "array" },
+        "employeeId": { "type": "string" },
+        "mobile": { "type": "string" },
+        "photoRef": { "type": "string" },
+        "designation": { "type": "string" },
+        "department": { "type": "string" },
+        "joiningDateEpochMs": { "type": "integer" },
+        "primaryVehicleId": { "type": "string" },
+        "secondaryVehicleId": { "type": "string" },
+        "accountStatus": { "type": "string" },
+        "failedPinAttempts": { "type": "integer" },
+        "lockedUntilEpochMs": { "type": "integer" },
+        "forcePinChange": { "type": "boolean" },
+        "lastLoginEpochMs": { "type": "integer" },
+        "activeSessionId": { "type": "string" },
+        "notes": { "type": "string" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -314,6 +329,137 @@
         "status": { "type": "string" }
       },
       "required": ["companyId", "referenceNo", "productId", "systemStock", "countedStock", "status", "countedByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StaffSecurityEvent": {
+      "title": "StaffSecurityEvent",
+      "description": "Immutable staff PIN login, lockout, PIN reset, and session revoke audit trail.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "eventType": { "type": "string" }
+      },
+      "required": ["companyId", "memberUid", "eventType", "detail", "actorUid", "memberUids", "createdAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Fleet vehicle master with registration number, driver, insurance/reg expiry, and operational status.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "vehicleCode": { "type": "string" },
+        "registrationNumber": { "type": "string" },
+        "name": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["companyId", "vehicleCode", "registrationNumber", "name", "vehicleType", "status", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "VehicleAssignment": {
+      "title": "VehicleAssignment",
+      "description": "Immutable assignment history linking staff drivers/helpers to fleet vehicles.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "staffUid": { "type": "string" },
+        "assignmentRole": { "type": "string" }
+      },
+      "required": ["companyId", "vehicleId", "registrationNumber", "staffUid", "staffName", "assignmentRole", "startEpochMs", "active", "assignedByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "VehicleMaintenance": {
+      "title": "VehicleMaintenance",
+      "description": "Vehicle maintenance service history and odometer log.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "maintenanceType": { "type": "string" }
+      },
+      "required": ["companyId", "vehicleId", "registrationNumber", "maintenanceType", "serviceDateEpochMs", "odometerKm", "costAmount", "recordedByUid", "memberUids", "createdAt"]
+    },
+    "VehicleStockBalance": {
+      "title": "VehicleStockBalance",
+      "description": "Per-vehicle loaded stock, empty return, and damaged quantity tracker.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "vehicleId": { "type": "string" },
+        "productId": { "type": "string" }
+      },
+      "required": ["companyId", "vehicleId", "registrationNumber", "productId", "productSku", "productName", "loadedQty", "emptyReturnQty", "damagedQty", "memberUids", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer master with VAT TRN, credit limit, addresses, and receivable balance.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "customerCode": { "type": "string" },
+        "name": { "type": "string" },
+        "vatTrnNumber": { "type": "string" }
+      },
+      "required": ["companyId", "customerCode", "name", "creditLimit", "openingBalance", "currentBalance", "totalInvoiced", "totalPaid", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SalesOrder": {
+      "title": "SalesOrder",
+      "description": "Quotations, Sales Orders, Tax Invoices, Delivery Orders, Sales Returns, Credit Notes, and Cancellations.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "docNumber": { "type": "string" },
+        "docType": { "type": "string" },
+        "grandTotal": { "type": "number" }
+      },
+      "required": ["companyId", "docNumber", "docType", "customerName", "issueEpochMs", "dueEpochMs", "subtotal", "vatPercent", "vatAmount", "grandTotal", "paidAmount", "stockDeducted", "items", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer payment receipt, advance, or refund record (never stores card CVV/full PAN).",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "entryKind": { "type": "string" },
+        "method": { "type": "string" },
+        "amount": { "type": "number" }
+      },
+      "required": ["companyId", "receiptNumber", "entryKind", "method", "amount", "paymentEpochMs", "createdByUid", "memberUids", "createdAt"]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Driver delivery dispatch with 12-stage tracking, consent-gated PoD, and empty return linkage.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "deliveryNumber": { "type": "string" },
+        "status": { "type": "string" },
+        "assignedStaffUid": { "type": "string" }
+      },
+      "required": ["companyId", "deliveryNumber", "status", "customerName", "deliveryAddress", "scheduledEpochMs", "qrValidated", "items", "podConsentRecorded", "emptyReturnRecorded", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FinanceAccount": {
+      "title": "FinanceAccount",
+      "description": "Operational Cash Drawer or Bank Account balance record.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "accountName": { "type": "string" },
+        "accountType": { "type": "string" }
+      },
+      "required": ["companyId", "accountName", "accountType", "openingBalance", "currentBalance", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FinancialEntry": {
+      "title": "FinancialEntry",
+      "description": "Immutable posted cash/bank voucher, expense, daily cash closing, or reversal entry.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "voucherNo": { "type": "string" },
+        "entryType": { "type": "string" },
+        "approvalStatus": { "type": "string" }
+      },
+      "required": ["companyId", "voucherNo", "entryType", "accountId", "accountName", "amount", "signedDelta", "paymentMethod", "approvalStatus", "entryEpochMs", "createdByUid", "memberUids", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -327,7 +473,7 @@
     },
     "/companies/{companyId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/CompanyMember" },
-      "description": "Company members, roles, and granular permissions."
+      "description": "Company members, roles, PIN security metadata, and granular permissions."
     },
     "/companies/{companyId}/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },
@@ -388,6 +534,50 @@
     "/companies/{companyId}/stockVerifications/{verificationId}": {
       "schema": { "$ref": "#/entities/StockVerification" },
       "description": "Physical cycle count verifications pending admin approval."
+    },
+    "/companies/{companyId}/staffSecurityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/StaffSecurityEvent" },
+      "description": "Staff PIN login, lockout, and session security audit events."
+    },
+    "/companies/{companyId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Tenant fleet vehicle master."
+    },
+    "/companies/{companyId}/vehicleAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/VehicleAssignment" },
+      "description": "Staff to vehicle assignment history."
+    },
+    "/companies/{companyId}/vehicleMaintenance/{maintId}": {
+      "schema": { "$ref": "#/entities/VehicleMaintenance" },
+      "description": "Vehicle maintenance and service log."
+    },
+    "/companies/{companyId}/vehicleStock/{balanceId}": {
+      "schema": { "$ref": "#/entities/VehicleStockBalance" },
+      "description": "Per-vehicle loaded, empty return, and damaged stock."
+    },
+    "/companies/{companyId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer master and receivable ledger balances."
+    },
+    "/companies/{companyId}/salesOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SalesOrder" },
+      "description": "Quotations, Sales Orders, Tax Invoices, Delivery Orders, Returns, Credit Notes."
+    },
+    "/companies/{companyId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer payment receipts, advances, and refunds."
+    },
+    "/companies/{companyId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Driver delivery dispatch and PoD tracking."
+    },
+    "/companies/{companyId}/financeAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinanceAccount" },
+      "description": "Cash drawers and bank accounts."
+    },
+    "/companies/{companyId}/financialEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialEntry" },
+      "description": "Operational expenses, vouchers, daily cash closing, and reversals."
     }
   }
 }

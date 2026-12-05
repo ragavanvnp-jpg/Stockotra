@@ -121,13 +121,18 @@ class ExampleUnitTest {
         assertTrue(salt.length == 32)
 
         val hash = com.example.domain.logic.PinSecurity.hashPin("4829", salt)
-        assertEquals(64, hash.length)
+        assertTrue(hash.startsWith("pbkdf2\$12000\$"))
         assertNotEquals("4829", hash)
 
         assertTrue(com.example.domain.logic.PinSecurity.verifyPin("4829", hash, salt))
         assertFalse(com.example.domain.logic.PinSecurity.verifyPin("4820", hash, salt))
         assertFalse(com.example.domain.logic.PinSecurity.verifyPin("12", hash, salt))
         assertFalse(com.example.domain.logic.PinSecurity.verifyPin("4829", null, salt))
+
+        // Preserve backward compatibility with v2 legacy SHA-256 PINs
+        val legacyHash = com.example.domain.logic.PinSecurity.hashLegacySha256("4829", salt)
+        assertEquals(64, legacyHash.length)
+        assertTrue(com.example.domain.logic.PinSecurity.verifyPin("4829", legacyHash, salt))
     }
 
     @Test
@@ -326,5 +331,279 @@ class ExampleUnitTest {
 
         val retiredScan = com.example.ui.components.resolveScannedCode("QR-OLD", "cmp_1", products, items)
         assertTrue(retiredScan is com.example.ui.components.ScanResolution.UnknownCode)
+    }
+
+    @Test
+    fun pinSecurity_enforcesLockoutAfter5FailedAttemptsAndBlocksSuspendedStaff() {
+        assertTrue(com.example.domain.logic.PinSecurity.isValidPinFormat("4829"))
+        assertTrue(com.example.domain.logic.PinSecurity.isValidPinFormat("12345678"))
+        assertFalse(com.example.domain.logic.PinSecurity.isValidPinFormat("123"))
+        assertFalse(com.example.domain.logic.PinSecurity.isValidPinFormat("12ab"))
+
+        val salt = com.example.domain.logic.PinSecurity.generateSalt()
+        val hash = com.example.domain.logic.PinSecurity.hashPin("5521", salt)
+        val now = 1_700_000_000_000L
+
+        val suspended = CompanyMemberDoc(
+            userId = "u_susp",
+            displayName = "Suspended Driver",
+            accountStatus = StaffAccountStatus.SUSPENDED.name,
+            active = false,
+            pinHash = hash,
+            pinSalt = salt
+        )
+        val suspEval = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(suspended, "5521", now)
+        assertFalse(suspEval.allowed)
+        assertFalse(suspEval.pinMatched)
+
+        var current = CompanyMemberDoc(
+            userId = "u_drv",
+            displayName = "Ali Driver",
+            accountStatus = StaffAccountStatus.ACTIVE.name,
+            active = true,
+            pinHash = hash,
+            pinSalt = salt,
+            failedPinAttempts = 4
+        )
+        // 5th wrong attempt triggers 15-minute lockout
+        val fifthFail = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(current, "0000", now)
+        assertFalse(fifthFail.allowed)
+        assertFalse(fifthFail.pinMatched)
+        assertEquals(5, fifthFail.updatedFailedAttempts)
+        assertNotNull(fifthFail.lockedUntilEpochMs)
+
+        // Even with correct PIN while locked, login must remain blocked
+        current = current.copy(
+            failedPinAttempts = fifthFail.updatedFailedAttempts,
+            lockedUntilEpochMs = fifthFail.lockedUntilEpochMs
+        )
+        val whileLocked = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(current, "5521", now + 60_000L)
+        assertFalse(whileLocked.allowed)
+
+        // Once lockout expires, valid PIN resets failures
+        val afterExpiry = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(
+            current,
+            "5521",
+            (fifthFail.lockedUntilEpochMs ?: now) + 1_000L
+        )
+        assertTrue(afterExpiry.allowed)
+        assertTrue(afterExpiry.pinMatched)
+        assertEquals(0, afterExpiry.updatedFailedAttempts)
+        assertNull(afterExpiry.lockedUntilEpochMs)
+    }
+
+    @Test
+    fun vehicleDeliveryLogic_enforcesDuplicateRegDriverExclusivityStockAndPod() {
+        val vehicles = listOf(
+            VehicleDoc(id = "v1", registrationNumber = "DXB A 12345"),
+            VehicleDoc(id = "v2", registrationNumber = "SHJ B 99999")
+        )
+        assertTrue(com.example.domain.logic.VehicleDeliveryLogic.isDuplicateRegistration(vehicles, " dxb-a 12345 ".replace("-", " ")))
+        assertFalse(com.example.domain.logic.VehicleDeliveryLogic.isDuplicateRegistration(vehicles, "DXB A 12345", excludeVehicleId = "v1"))
+        assertFalse(com.example.domain.logic.VehicleDeliveryLogic.isDuplicateRegistration(vehicles, "AUH C 11111"))
+
+        val assignments = listOf(
+            VehicleAssignmentDoc(
+                id = "a1",
+                vehicleId = "v1",
+                registrationNumber = "DXB A 12345",
+                staffUid = "u1",
+                staffName = "Driver One",
+                assignmentRole = "PRIMARY_DRIVER",
+                active = true
+            )
+        )
+        // Different driver on already assigned primary vehicle fails
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validatePrimaryDriverAssignment(
+                assignments, vehicleId = "v1", staffUid = "u2", assignmentRole = "PRIMARY_DRIVER"
+            ).isFailure
+        )
+        // Same driver already primary on v1 cannot take primary on v2 simultaneously
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validatePrimaryDriverAssignment(
+                assignments, vehicleId = "v2", staffUid = "u1", assignmentRole = "PRIMARY_DRIVER"
+            ).isFailure
+        )
+        // Helper assignment is permitted alongside primary driver
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validatePrimaryDriverAssignment(
+                assignments, vehicleId = "v1", staffUid = "u2", assignmentRole = "HELPER"
+            ).isSuccess
+        )
+
+        val vehBal = VehicleStockBalanceDoc(vehicleId = "v1", productId = "p1", loadedQty = 10L)
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateVehicleStockTransfer(
+                com.example.domain.logic.VehicleTransferDirection.STORE_TO_VEHICLE,
+                requestedQty = 15L,
+                storeAvailableQty = 12L,
+                sourceVehicleBalance = vehBal
+            ).isFailure
+        )
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateVehicleStockTransfer(
+                com.example.domain.logic.VehicleTransferDirection.VEHICLE_TO_STORE,
+                requestedQty = 8L,
+                storeAvailableQty = 12L,
+                sourceVehicleBalance = vehBal
+            ).isSuccess
+        )
+
+        // Delivery transitions require failure reason on FAILED and PoD on DELIVERED
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateDeliveryTransition(
+                DeliveryStatus.IN_TRANSIT, DeliveryStatus.FAILED, failedReason = " ", podConfirmed = false
+            ).isFailure
+        )
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateDeliveryTransition(
+                DeliveryStatus.ARRIVED, DeliveryStatus.DELIVERED, failedReason = null, podConfirmed = false
+            ).isFailure
+        )
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateDeliveryTransition(
+                DeliveryStatus.ARRIVED, DeliveryStatus.DELIVERED, failedReason = null, podConfirmed = true
+            ).isSuccess
+        )
+
+        val del = DeliveryDoc(
+            items = listOf(DeliveryLineItem(productId = "p1", scheduledQty = 5, deliveredQty = 5, emptyReturnedQty = 3)),
+            emptyReturnRecorded = false
+        )
+        assertTrue(com.example.domain.logic.VehicleDeliveryLogic.hasUnrecordedEmptyReturn(del))
+        assertFalse(com.example.domain.logic.VehicleDeliveryLogic.hasUnrecordedEmptyReturn(del.copy(emptyReturnRecorded = true)))
+    }
+
+    @Test
+    fun salesBillingCalculator_computesUaeVatSequentialNumbersStockSignAndAging() {
+        val line = com.example.domain.logic.SalesBillingCalculator.computeLineItem(
+            productId = "p1",
+            productSku = "GAS-12",
+            productName = "12kg Cylinder",
+            quantity = 4L,
+            unitPrice = 50.0,
+            discountAmount = 0.0,
+            vatPercent = 5.0
+        )
+        assertEquals(10.0, line.vatAmount, 0.001)
+        assertEquals(210.0, line.lineTotal, 0.001)
+
+        val totals = com.example.domain.logic.SalesBillingCalculator.calculateOrderTotals(
+            items = listOf(line),
+            orderDiscount = 20.0,
+            vatPercent = 5.0,
+            paidAmount = 100.0
+        )
+        assertEquals(180.0, totals.taxableAmount, 0.001)
+        assertEquals(9.0, totals.vatAmount, 0.001)
+        assertEquals(189.0, totals.grandTotal, 0.001)
+        assertEquals(89.0, totals.balanceDue, 0.001)
+        assertEquals("PARTIAL", totals.paymentStatus)
+
+        val existingDocs = listOf(
+            SalesOrderDoc(docNumber = "INV-00001"),
+            SalesOrderDoc(docNumber = "INV-00004")
+        )
+        assertEquals("INV-00005", com.example.domain.logic.SalesBillingCalculator.nextSequentialDocNumber(SalesDocType.SALES_INVOICE, existingDocs))
+        assertEquals("QUO-00001", com.example.domain.logic.SalesBillingCalculator.nextSequentialDocNumber(SalesDocType.QUOTATION, existingDocs))
+
+        // Stock deduction rules: Quotation/SO never deduct, Invoice/DO deduct once, Return restores (+1)
+        assertEquals(0, com.example.domain.logic.SalesBillingCalculator.stockDeltaSignForSalesDoc(SalesDocType.QUOTATION, alreadyDeducted = false))
+        assertEquals(0, com.example.domain.logic.SalesBillingCalculator.stockDeltaSignForSalesDoc(SalesDocType.SALES_ORDER, alreadyDeducted = false))
+        assertEquals(-1, com.example.domain.logic.SalesBillingCalculator.stockDeltaSignForSalesDoc(SalesDocType.SALES_INVOICE, alreadyDeducted = false))
+        assertEquals(0, com.example.domain.logic.SalesBillingCalculator.stockDeltaSignForSalesDoc(SalesDocType.SALES_INVOICE, alreadyDeducted = true))
+        assertEquals(1, com.example.domain.logic.SalesBillingCalculator.stockDeltaSignForSalesDoc(SalesDocType.SALES_RETURN, alreadyDeducted = false))
+
+        val dayMs = 24L * 60L * 60L * 1000L
+        val now = 1_700_000_000_000L
+        val cus = CustomerDoc(id = "c1", name = "Al Noor Cafe", currentBalance = 450.0)
+        val orders = listOf(
+            SalesOrderDoc(id = "o0", customerId = "c1", docType = SalesDocType.SALES_INVOICE.name, grandTotal = 100.0, paidAmount = 0.0, dueEpochMs = now + 5 * dayMs),
+            SalesOrderDoc(id = "o1", customerId = "c1", docType = SalesDocType.SALES_INVOICE.name, grandTotal = 150.0, paidAmount = 50.0, dueEpochMs = now - 15 * dayMs),
+            SalesOrderDoc(id = "o2", customerId = "c1", docType = SalesDocType.DELIVERY_ORDER.name, grandTotal = 250.0, paidAmount = 0.0, dueEpochMs = now - 95 * dayMs)
+        )
+        val aging = com.example.domain.logic.SalesBillingCalculator.calculateCustomerAging(cus, orders, now)
+        assertEquals(100.0, aging.currentAmount, 0.01)
+        assertEquals(100.0, aging.days1To30, 0.01)
+        assertEquals(250.0, aging.days90Plus, 0.01)
+        assertEquals(450.0, aging.totalOutstanding, 0.01)
+    }
+
+    @Test
+    fun financeAccountingLogic_reversesEntriesSafelyAndComputesDailyCashClosing() {
+        assertEquals(500.0, com.example.domain.logic.FinanceAccountingLogic.signedDeltaForEntry(FinanceEntryType.PAYMENT_IN, 500.0), 0.001)
+        assertEquals(-120.0, com.example.domain.logic.FinanceAccountingLogic.signedDeltaForEntry(FinanceEntryType.EXPENSE, 120.0), 0.001)
+
+        val orig = FinancialEntryDoc(
+            id = "fin_1",
+            companyId = "cmp_1",
+            voucherNo = "VCH-001",
+            entryType = FinanceEntryType.EXPENSE.name,
+            accountId = "acc_cash",
+            accountName = "Main Cash",
+            expenseCategory = ExpenseCategory.FUEL.name,
+            amount = 120.0,
+            signedDelta = -120.0,
+            paymentMethod = PaymentMethodType.CASH.name,
+            approvalStatus = FinanceApprovalStatus.POSTED.name
+        )
+        val rev = com.example.domain.logic.FinanceAccountingLogic.buildReversalEntry(
+            original = orig,
+            reason = "Duplicate fuel voucher",
+            actorUid = "admin_1",
+            actorName = "Admin",
+            memberUids = listOf("admin_1")
+        )
+        assertEquals(120.0, rev.signedDelta, 0.001)
+        assertEquals("REV-VCH-001", rev.voucherNo)
+        assertEquals("fin_1", rev.reversedEntryId)
+
+        val now = 1_764_925_200_000L // Fixed UTC timestamp
+        val ymd = com.example.domain.logic.AttendanceCalculator.formatDubaiDateYmd(now)
+        val entries = listOf(
+            FinancialEntryDoc(entryType = FinanceEntryType.PAYMENT_IN.name, paymentMethod = PaymentMethodType.CASH.name, amount = 1000.0, approvalStatus = FinanceApprovalStatus.POSTED.name, entryEpochMs = now),
+            FinancialEntryDoc(entryType = FinanceEntryType.EXPENSE.name, paymentMethod = PaymentMethodType.CASH.name, amount = 250.0, approvalStatus = FinanceApprovalStatus.APPROVED.name, entryEpochMs = now),
+            FinancialEntryDoc(entryType = FinanceEntryType.EXPENSE.name, paymentMethod = PaymentMethodType.CASH.name, amount = 900.0, approvalStatus = FinanceApprovalStatus.REJECTED.name, entryEpochMs = now),
+            FinancialEntryDoc(entryType = FinanceEntryType.REFUND.name, paymentMethod = PaymentMethodType.CASH.name, amount = 50.0, approvalStatus = FinanceApprovalStatus.POSTED.name, entryEpochMs = now),
+            FinancialEntryDoc(entryType = FinanceEntryType.PAYMENT_IN.name, paymentMethod = PaymentMethodType.BANK_TRANSFER.name, amount = 5000.0, approvalStatus = FinanceApprovalStatus.POSTED.name, entryEpochMs = now)
+        )
+        val closing = com.example.domain.logic.FinanceAccountingLogic.calculateDailyCashClosing(ymd, entries)
+        assertEquals(1000.0, closing.cashInTotal, 0.01)
+        assertEquals(250.0, closing.cashExpensesTotal, 0.01)
+        assertEquals(50.0, closing.cashRefundsTotal, 0.01)
+        assertEquals(700.0, closing.expectedClosingDelta, 0.01)
+    }
+
+    @Test
+    fun workspaceSnapshotRbac_keepsCompanyOwnerStrictlyViewOnly() {
+        val company = CompanyDoc(id = "cmp_1", ownerId = "uid_admin")
+        val ownerMember = CompanyMemberDoc(userId = "uid_owner", role = CompanyRole.COMPANY_OWNER.name, active = true)
+        val ownerSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "uid_owner"),
+            activeCompany = company,
+            members = listOf(ownerMember)
+        )
+        assertTrue(ownerSnap.isViewOnlyOwner)
+        assertFalse(ownerSnap.isCompanyAdmin)
+        assertTrue(ownerSnap.hasPermission(Permission.VIEW))
+        assertTrue(ownerSnap.hasPermission(Permission.EXPORT))
+        assertFalse(ownerSnap.hasPermission(Permission.CREATE))
+        assertFalse(ownerSnap.canManageSalesAndCustomers)
+        assertFalse(ownerSnap.canOperateDeliveries)
+        assertFalse(ownerSnap.canManagePurchasesAndSuppliers)
+        assertFalse(ownerSnap.canManageStaffMaster)
+        assertFalse(ownerSnap.canManageVehicles)
+
+        val adminSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "uid_admin"),
+            activeCompany = company,
+            members = listOf(CompanyMemberDoc(userId = "uid_admin", role = CompanyRole.COMPANY_ADMIN.name, active = true))
+        )
+        assertFalse(adminSnap.isViewOnlyOwner)
+        assertTrue(adminSnap.isCompanyAdmin)
+        assertTrue(adminSnap.canManageStaffMaster)
+        assertTrue(adminSnap.canManageVehicles)
+        assertTrue(adminSnap.canManageSalesAndCustomers)
     }
 }

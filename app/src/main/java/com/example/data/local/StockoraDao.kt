@@ -49,4 +49,28 @@ interface StockoraDao {
 
     @Query("DELETE FROM offline_attendance_punches WHERE clientOfflineId = :id")
     suspend fun deleteOfflineAttendance(id: String)
+
+    @Query("SELECT * FROM cached_customers WHERE companyId = :companyId ORDER BY name ASC")
+    fun observeCachedCustomers(companyId: String): Flow<List<CachedCustomerEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedCustomers(items: List<CachedCustomerEntity>)
+
+    @Query("DELETE FROM cached_customers WHERE companyId = :companyId")
+    suspend fun clearCachedCustomers(companyId: String)
+
+    @Query("SELECT * FROM offline_delivery_updates WHERE companyId = :companyId ORDER BY capturedEpochMs DESC")
+    fun observeOfflineDeliveryUpdates(companyId: String): Flow<List<OfflineDeliveryUpdateEntity>>
+
+    @Query("SELECT * FROM offline_delivery_updates WHERE companyId = :companyId AND syncState IN ('PENDING', 'FAILED') ORDER BY capturedEpochMs ASC")
+    suspend fun getPendingOfflineDeliveryUpdates(companyId: String): List<OfflineDeliveryUpdateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOfflineDeliveryUpdate(item: OfflineDeliveryUpdateEntity)
+
+    @Query("UPDATE offline_delivery_updates SET syncState = :state, attempts = attempts + 1, lastError = :error WHERE clientOfflineId = :id")
+    suspend fun updateOfflineDeliveryState(id: String, state: String, error: String?)
+
+    @Query("DELETE FROM offline_delivery_updates WHERE clientOfflineId = :id")
+    suspend fun deleteOfflineDeliveryUpdate(id: String)
 }

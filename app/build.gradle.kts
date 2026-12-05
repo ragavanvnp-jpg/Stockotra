@@ -16,8 +16,14 @@ android {
     applicationId = "com.aistudio.stockora.qxkmpz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "2.0.0"
+    versionCode = 3
+    versionName = "3.0.0"
+
+    buildConfigField(
+      "String",
+      "STAFF_PIN_AUTH_URL",
+      "\"${(System.getenv("STAFF_PIN_AUTH_URL") ?: "").trim()}\""
+    )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
