@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedProductEntity::class,
         OfflineAttendancePunchEntity::class,
         CachedCustomerEntity::class,
-        OfflineDeliveryUpdateEntity::class
+        OfflineDeliveryUpdateEntity::class,
+        SyncCursorEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class StockoraDatabase : RoomDatabase() {
@@ -101,6 +102,30 @@ abstract class StockoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `deviceId` TEXT NOT NULL DEFAULT 'unknown_device'")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `payloadVersion` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `dependencyId` TEXT")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `checksumSha256` TEXT")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `serverAckEpochMs` INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sync_cursors` (
+                        `cursorKey` TEXT NOT NULL PRIMARY KEY,
+                        `companyId` TEXT NOT NULL,
+                        `collectionName` TEXT NOT NULL,
+                        `lastSyncedEpochMs` INTEGER NOT NULL,
+                        `lastPullCount` INTEGER NOT NULL,
+                        `lastPushCount` INTEGER NOT NULL,
+                        `lastHealthStatus` TEXT NOT NULL,
+                        `lastHealthMessage` TEXT
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StockoraDatabase? = null
 
@@ -110,7 +135,7 @@ abstract class StockoraDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockoraDatabase::class.java,
                     "stockora_offline.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }

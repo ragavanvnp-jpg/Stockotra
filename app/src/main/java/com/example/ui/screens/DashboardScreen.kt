@@ -56,6 +56,9 @@ fun DashboardScreen(
     onOpenDeliveries: () -> Unit = {},
     onOpenAccountsExpenses: () -> Unit = {},
     onOpenStaffPinSwitcher: () -> Unit = {},
+    onOpenSyncMonitor: () -> Unit = {},
+    onOpenDevicesSubscriptions: () -> Unit = {},
+    onOpenDriveBackup: () -> Unit = {},
     verifiedOperatorMember: CompanyMemberDoc? = null
 ) {
     val strings = LocalStockoraStrings.current
@@ -289,6 +292,33 @@ fun DashboardScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(strings.syncNow)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        val tenantStatus = TenantStatus.fromRaw(company.status)
+        if (tenantStatus.isWriteRestricted()) {
+            item {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = AmberSoft,
+                    border = BorderStroke(1.dp, AmberWarning),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenDevicesSubscriptions() }
+                        .testTag("subscription_readonly_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.LockClock, contentDescription = null, tint = Color(0xFF92400E))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.readOnlySubscriptionBanner, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                            Text("Tap to review or renew subscription plan. Existing records are untouched.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F))
                         }
                     }
                 }
@@ -579,6 +609,15 @@ fun DashboardScreen(
                                     onNavigateToReports()
                                 }
                             }
+                            QuickActionChip(strings.syncMonitor, Icons.Default.Sync) {
+                                onOpenSyncMonitor()
+                            }
+                            QuickActionChip(strings.driveBackup, Icons.Default.CloudUpload) {
+                                onOpenDriveBackup()
+                            }
+                            QuickActionChip(strings.deviceManagement, Icons.Default.Devices) {
+                                onOpenDevicesSubscriptions()
+                            }
                             QuickActionChip("AI Advisor", Icons.Default.AutoAwesome) {
                                 onOpenAiAdvisor()
                             }
@@ -722,7 +761,7 @@ fun DashboardScreen(
                     Surface(
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.clickable { showQueueDialog = true }
+                        modifier = Modifier.clickable { onOpenSyncMonitor() }
                     ) {
                         Row(
                             modifier = Modifier

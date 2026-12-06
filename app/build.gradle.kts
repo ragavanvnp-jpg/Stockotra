@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.stockora.qxkmpz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "3.0.0"
+    versionCode = 4
+    versionName = "4.0.0"
 
     buildConfigField(
       "String",
@@ -129,6 +129,8 @@ dependencies {
   implementation(libs.play.services.location)
   implementation(libs.mlkit.barcode.scanning)
   implementation(libs.zxing.core)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.play.services.auth)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
@@ -136,6 +138,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)

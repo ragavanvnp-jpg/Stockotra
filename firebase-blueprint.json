@@ -36,6 +36,12 @@
         "primaryColorHex": { "type": "string" },
         "tagline": { "type": "string" },
         "enabledModules": { "type": "array" },
+        "subscriptionExpiresAtEpochMs": { "type": "integer" },
+        "billingCycle": { "type": "string" },
+        "customDomainHost": { "type": "string" },
+        "driveBackupSchedule": { "type": "string" },
+        "lastSyncEpochMs": { "type": "integer" },
+        "activeSupportGrantId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -89,6 +95,7 @@
         "parentCategoryId": { "type": "string" },
         "description": { "type": "string" },
         "colorHex": { "type": "string" },
+        "sortOrder": { "type": "integer" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -112,6 +119,10 @@
         "taxRatePercent": { "type": "number" },
         "stockQuantity": { "type": "integer" },
         "reorderLevel": { "type": "integer" },
+        "minStock": { "type": "integer" },
+        "maxStock": { "type": "integer" },
+        "reservedStock": { "type": "integer" },
+        "damagedStock": { "type": "integer" },
         "warehouseId": { "type": "string" },
         "trackBatch": { "type": "boolean" },
         "trackSerial": { "type": "boolean" },
@@ -460,6 +471,82 @@
         "approvalStatus": { "type": "string" }
       },
       "required": ["companyId", "voucherNo", "entryType", "accountId", "accountName", "amount", "signedDelta", "paymentMethod", "approvalStatus", "entryEpochMs", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CompanyDevice": {
+      "title": "CompanyDevice",
+      "description": "Registered Android/Web device per tenant with sync heartbeat and revocation state.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "approvalStatus": { "type": "string" },
+        "lastSyncEpochMs": { "type": "integer" }
+      },
+      "required": ["companyId", "deviceId", "deviceName", "osVersion", "appVersion", "assignedUserUid", "approvalStatus", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Tenant SaaS subscription plan, billing cycle, and quota entitlements.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "planCode": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "status": { "type": "string" },
+        "expiryEpochMs": { "type": "integer" }
+      },
+      "required": ["companyId", "planCode", "billingCycle", "status", "startEpochMs", "expiryEpochMs", "maxUsers", "maxBranches", "maxDevices", "maxStorageMb", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SupportAccessGrant": {
+      "title": "SupportAccessGrant",
+      "description": "Time-bounded, reason-logged support grant allowing a verified Super Admin temporary diagnostic read access.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "supportAgentUid": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string" },
+        "expiresAtEpochMs": { "type": "integer" }
+      },
+      "required": ["companyId", "supportAgentUid", "authorizedByUid", "reason", "status", "grantedAtEpochMs", "expiresAtEpochMs", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Metadata registry for AES-256-GCM encrypted tenant backup archives.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "backupLabel": { "type": "string" },
+        "destination": { "type": "string" },
+        "sha256Checksum": { "type": "string" },
+        "encryptionAlg": { "type": "string" }
+      },
+      "required": ["companyId", "backupLabel", "destination", "scheduleMode", "sha256Checksum", "encryptionAlg", "sizeBytes", "totalRecords", "status", "createdByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CustomDomain": {
+      "title": "CustomDomain",
+      "description": "Company white-label web portal domain and DNS TXT verification status.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "hostname": { "type": "string" },
+        "verificationToken": { "type": "string" },
+        "verificationStatus": { "type": "string" }
+      },
+      "required": ["companyId", "hostname", "verificationToken", "verificationStatus", "tlsStatus", "configuredByUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Tenant broadcast notice for staff and managers.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "priority": { "type": "string" }
+      },
+      "required": ["companyId", "title", "body", "category", "priority", "createdByUid", "memberUids", "createdAt"]
     }
   },
   "firestore": {
@@ -578,6 +665,30 @@
     "/companies/{companyId}/financialEntries/{entryId}": {
       "schema": { "$ref": "#/entities/FinancialEntry" },
       "description": "Operational expenses, vouchers, daily cash closing, and reversals."
+    },
+    "/companies/{companyId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/CompanyDevice" },
+      "description": "Registered tenant devices, heartbeat timestamps, and revocation controls."
+    },
+    "/companies/{companyId}/subscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Tenant subscription entitlements, billing cycle, and expiry tracking."
+    },
+    "/companies/{companyId}/supportGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/SupportAccessGrant" },
+      "description": "Time-bounded Super Admin diagnostic support access grants."
+    },
+    "/companies/{companyId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "AES-256-GCM encrypted backup integrity metadata."
+    },
+    "/companies/{companyId}/customDomains/{domainId}": {
+      "schema": { "$ref": "#/entities/CustomDomain" },
+      "description": "Company white-label web portal domains and verification tokens."
+    },
+    "/companies/{companyId}/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Tenant internal announcements."
     }
   }
 }

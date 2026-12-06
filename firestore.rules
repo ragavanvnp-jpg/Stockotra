@@ -37,6 +37,13 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isSupportedLanguage(code) {
+      return code in [
+        'en', 'ar', 'ta', 'ml', 'hi', 'ur', 'ps', 'bn', 'fr', 'es',
+        'de', 'zh', 'ru', 'ja', 'pt', 'id', 'si', 'ne', 'fil', 'tr', 'fa'
+      ];
+    }
+
     function isCompanyOwner(companyId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/companies/$(companyId)) &&
@@ -51,18 +58,39 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data;
     }
 
-    function isCompanyMember(companyId) {
+    function isCompanyMemberStrict(companyId) {
       return isSignedIn() && (
-        isSuperAdmin() ||
         isCompanyOwner(companyId) ||
         (exists(/databases/$(database)/documents/companies/$(companyId)) &&
           request.auth.uid in get(/databases/$(database)/documents/companies/$(companyId)).data.memberUids)
       );
     }
 
+    // Zero-Trust Super Admin Privacy: Platform Super Admin cannot read private tenant business data
+    // unless Company Owner/Admin creates an active, time-bounded, non-revoked supportGrant.
+    function hasActiveSupportGrant(companyId) {
+      return isSuperAdmin() &&
+        exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        'activeSupportGrantId' in get(/databases/$(database)/documents/companies/$(companyId)).data &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId is string &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId.size() > 0 &&
+        exists(/databases/$(database)/documents/companies/$(companyId)/supportGrants/$(get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)/supportGrants/$(get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId)).data.status == 'ACTIVE' &&
+        get(/databases/$(database)/documents/companies/$(companyId)/supportGrants/$(get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId)).data.supportAgentUid == request.auth.uid &&
+        get(/databases/$(database)/documents/companies/$(companyId)/supportGrants/$(get(/databases/$(database)/documents/companies/$(companyId)).data.activeSupportGrantId)).data.expiresAtEpochMs > request.time.toMillis();
+    }
+
+    function isCompanyMember(companyId) {
+      return isCompanyMemberStrict(companyId) || hasActiveSupportGrant(companyId);
+    }
+
+    function isCompanyWriteRestricted(companyId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.status in ['EXPIRED', 'SUSPENDED', 'CANCELLED'];
+    }
+
     function hasCompanyPermission(companyId, perm) {
       return isSignedIn() && (
-        isSuperAdmin() ||
         isCompanyOwner(companyId) ||
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
@@ -73,7 +101,6 @@ service cloud.firestore {
 
     function isV2CompanyAdmin(companyId) {
       return isSignedIn() && (
-        isSuperAdmin() ||
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
           memberDoc(companyId).role == 'COMPANY_ADMIN') ||
@@ -109,7 +136,7 @@ service cloud.firestore {
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
         (!('activeCompanyId' in data) || (data.activeCompanyId is string && data.activeCompanyId.size() <= 128)) &&
-        data.languageCode in ['en', 'ar', 'ta', 'ml', 'hi', 'ps'] &&
+        isSupportedLanguage(data.languageCode) &&
         data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
         (!('dashboardWidgets' in data) || isBoundedStringList(data.dashboardWidgets, 20)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -121,15 +148,21 @@ service cloud.firestore {
         data.industryType in ['RETAIL', 'WHOLESALE', 'DISTRIBUTION', 'GAS_DELIVERY', 'MANUFACTURING', 'CONSTRUCTION', 'AUTOMOTIVE', 'GENERAL_TRADING', 'WAREHOUSING'] &&
         data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 && data.memberUids[0] is string &&
-        data.status in ['ACTIVE', 'SUSPENDED', 'TRIAL'] &&
-        data.subscriptionPlan in ['STARTER', 'GROWTH', 'ENTERPRISE'] &&
+        data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
+        data.subscriptionPlan in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
         data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
         data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
         (!('vatNumber' in data) || (data.vatNumber is string && data.vatNumber.size() <= 40)) &&
         (!('dateFormat' in data) || (data.dateFormat is string && data.dateFormat.size() <= 24)) &&
-        data.languageCode in ['en', 'ar', 'ta', 'ml', 'hi', 'ps'] &&
+        isSupportedLanguage(data.languageCode) &&
         (!('primaryColorHex' in data) || (data.primaryColorHex is string && data.primaryColorHex.size() <= 16)) &&
         (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
+        (!('subscriptionExpiresAtEpochMs' in data) || (data.subscriptionExpiresAtEpochMs is int && data.subscriptionExpiresAtEpochMs >= 0)) &&
+        (!('billingCycle' in data) || (data.billingCycle in ['MONTHLY', 'YEARLY'])) &&
+        (!('customDomainHost' in data) || (data.customDomainHost is string && data.customDomainHost.size() <= 120)) &&
+        (!('driveBackupSchedule' in data) || (data.driveBackupSchedule in ['MANUAL', 'DAILY', 'WEEKLY'])) &&
+        (!('lastSyncEpochMs' in data) || (data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0)) &&
+        (!('activeSupportGrantId' in data) || (data.activeSupportGrantId is string && data.activeSupportGrantId.size() <= 128)) &&
         isBoundedStringList(data.enabledModules, 30) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -174,6 +207,7 @@ service cloud.firestore {
         (!('parentCategoryId' in data) || (data.parentCategoryId is string && data.parentCategoryId.size() <= 128)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
         (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16)) &&
+        (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000)) &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -192,6 +226,10 @@ service cloud.firestore {
         data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
         data.stockQuantity is int && data.stockQuantity >= 0 &&
         data.reorderLevel is int && data.reorderLevel >= 0 &&
+        (!('minStock' in data) || (data.minStock is int && data.minStock >= 0)) &&
+        (!('maxStock' in data) || (data.maxStock is int && data.maxStock >= 0)) &&
+        (!('reservedStock' in data) || (data.reservedStock is int && data.reservedStock >= 0)) &&
+        (!('damagedStock' in data) || (data.damagedStock is int && data.damagedStock >= 0)) &&
         (!('warehouseId' in data) || (data.warehouseId is string && data.warehouseId.size() <= 128)) &&
         data.trackBatch is bool &&
         data.trackSerial is bool &&
@@ -576,11 +614,118 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // --- V4 SAAS VALIDATORS ---
+
+    function isValidCompanyDevice(data, companyId) {
+      return data.companyId == companyId &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
+        data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 64 &&
+        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+        data.assignedUserUid is string && data.assignedUserUid.size() >= 1 && data.assignedUserUid.size() <= 128 &&
+        data.assignedUserName is string && data.assignedUserName.size() >= 1 && data.assignedUserName.size() <= 80 &&
+        data.approvalStatus in ['ACTIVE', 'PENDING_APPROVAL', 'REVOKED'] &&
+        data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0 &&
+        data.pendingQueueCount is int && data.pendingQueueCount >= 0 &&
+        data.failedQueueCount is int && data.failedQueueCount >= 0 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSubscription(data, companyId) {
+      return data.companyId == companyId &&
+        data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
+        data.startEpochMs is int && data.startEpochMs >= 0 &&
+        data.expiryEpochMs is int && data.expiryEpochMs >= 0 &&
+        data.gracePeriodDays is int && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 60 &&
+        data.autoRenew is bool &&
+        data.priceAmount is number && data.priceAmount >= 0 &&
+        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        data.maxUsers is int && data.maxUsers >= 1 &&
+        data.maxBranches is int && data.maxBranches >= 1 &&
+        data.maxDevices is int && data.maxDevices >= 1 &&
+        data.maxStorageMb is int && data.maxStorageMb >= 50 &&
+        data.renewalReminderSent is bool &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupportAccessGrant(data, companyId) {
+      return data.companyId == companyId &&
+        data.supportAgentUid is string && data.supportAgentUid.size() >= 1 && data.supportAgentUid.size() <= 128 &&
+        (!('supportAgentEmail' in data) || (data.supportAgentEmail is string && data.supportAgentEmail.size() <= 120)) &&
+        data.authorizedByUid is string && data.authorizedByUid.size() >= 1 && data.authorizedByUid.size() <= 128 &&
+        data.authorizedByName is string && data.authorizedByName.size() >= 1 && data.authorizedByName.size() <= 80 &&
+        data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 240 &&
+        data.status in ['ACTIVE', 'REVOKED', 'EXPIRED'] &&
+        data.grantedAtEpochMs is int && data.grantedAtEpochMs > 0 &&
+        data.expiresAtEpochMs is int && data.expiresAtEpochMs > data.grantedAtEpochMs &&
+        (!('revokedAtEpochMs' in data) || (data.revokedAtEpochMs is int && data.revokedAtEpochMs > 0)) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBackupRecord(data, companyId) {
+      return data.companyId == companyId &&
+        data.backupLabel is string && data.backupLabel.size() >= 1 && data.backupLabel.size() <= 120 &&
+        data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 40 &&
+        data.scheduleMode in ['MANUAL', 'DAILY', 'WEEKLY'] &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
+        data.sha256Checksum is string && data.sha256Checksum.size() >= 32 && data.sha256Checksum.size() <= 128 &&
+        data.encryptionAlg == 'AES-256-GCM' &&
+        data.sizeBytes is int && data.sizeBytes >= 0 &&
+        data.totalRecords is int && data.totalRecords >= 0 &&
+        data.status in ['VERIFIED', 'UPLOADED', 'RESTORED', 'FAILED'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+        (!('lastRestoredAtEpochMs' in data) || (data.lastRestoredAtEpochMs is int && data.lastRestoredAtEpochMs > 0)) &&
+        (!('lastRestoredByUid' in data) || (data.lastRestoredByUid is string && data.lastRestoredByUid.size() <= 128)) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomDomain(data, companyId) {
+      return data.companyId == companyId &&
+        data.hostname is string && data.hostname.size() >= 4 && data.hostname.size() <= 120 &&
+        data.verificationToken is string && data.verificationToken.size() >= 8 && data.verificationToken.size() <= 96 &&
+        data.verificationStatus in ['PENDING_DNS', 'VERIFIED', 'FAILED'] &&
+        data.tlsStatus in ['PENDING_PROVISION', 'ACTIVE', 'ERROR'] &&
+        data.primaryDomain is bool &&
+        data.redirectToPrimary is bool &&
+        data.configuredByUid is string && data.configuredByUid.size() >= 1 && data.configuredByUid.size() <= 128 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data, companyId) {
+      return data.companyId == companyId &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 3 && data.body.size() <= 500 &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 32 &&
+        data.priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
+        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     // --- COLLECTION RULES ---
 
     match /admins/{adminId} {
       allow get: if isSignedIn() && request.auth.uid == adminId;
       allow list, create, update, delete: if false;
+    }
+
+    match /platformConfig/{docId} {
+      allow get, list: if isSignedIn() && isValidId(docId);
+      allow create, update, delete: if isSuperAdmin() && isValidId(docId);
     }
 
     match /userProfiles/{userId} {
@@ -601,6 +746,8 @@ service cloud.firestore {
     }
 
     match /companies/{companyId} {
+      // Platform Super Admin may read top-level tenant registry (status, plan, subscription metadata),
+      // while private business subcollections remain strictly gated by hasActiveSupportGrant().
       allow get: if isSignedIn() && isValidId(companyId) &&
         (request.auth.uid in existing().memberUids || isSuperAdmin());
       allow list: if isSignedIn() &&
@@ -609,17 +756,37 @@ service cloud.firestore {
         incoming().ownerId == request.auth.uid &&
         request.auth.uid in incoming().memberUids &&
         incoming().keys().hasAll(['name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan', 'currencyCode', 'taxRatePercent', 'languageCode', 'enabledModules', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan', 'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode', 'primaryColorHex', 'tagline', 'enabledModules', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan',
+          'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
+          'primaryColorHex', 'tagline', 'enabledModules',
+          'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
+          'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+          'createdAt', 'updatedAt'
+        ]) &&
         isValidCompany(incoming());
       allow update: if isSignedIn() && isValidId(companyId) &&
         isValidCompany(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         (
-          isSuperAdmin() ||
           (
-            (existing().ownerId == request.auth.uid || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'industryType', 'memberUids', 'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode', 'primaryColorHex', 'tagline', 'enabledModules', 'updatedAt'])
+            isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'subscriptionPlan', 'billingCycle', 'subscriptionExpiresAtEpochMs',
+              'enabledModules', 'updatedAt'
+            ])
+          ) ||
+          (
+            (existing().ownerId == request.auth.uid || hasCompanyPermission(companyId, 'MANAGE_SETTINGS') || isV2CompanyAdmin(companyId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'industryType', 'memberUids', 'status', 'subscriptionPlan',
+              'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
+              'primaryColorHex', 'tagline', 'enabledModules',
+              'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
+              'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+              'updatedAt'
+            ])
           )
         );
       allow delete: if isSignedIn() && isValidId(companyId) &&
@@ -627,8 +794,9 @@ service cloud.firestore {
 
       match /members/{memberId} {
         allow get: if isValidId(memberId) && (isCompanyMember(companyId) || request.auth.uid == memberId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(memberId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCompanyMember(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
@@ -640,18 +808,18 @@ service cloud.firestore {
             'memberUids', 'createdAt', 'updatedAt'
           ]) &&
           (
-            isSuperAdmin() ||
             isCompanyOwner(companyId) ||
             hasCompanyPermission(companyId, 'MANAGE_USERS')
           );
         allow update: if isSignedIn() && isValidId(memberId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCompanyMember(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           (
             (
-              (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
+              (isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'email', 'displayName', 'role', 'permissions', 'branchId', 'active',
                 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
@@ -663,7 +831,7 @@ service cloud.firestore {
             ) ||
             (
               request.auth.uid == memberId &&
-              isCompanyMember(companyId) &&
+              isCompanyMemberStrict(companyId) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'pinHash', 'pinSalt', 'failedPinAttempts', 'lockedUntilEpochMs',
                 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId', 'updatedAt'
@@ -671,89 +839,114 @@ service cloud.firestore {
             )
           );
         allow delete: if isSignedIn() && isValidId(memberId) &&
-          (isSuperAdmin() || isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
+          !isCompanyWriteRestricted(companyId) &&
+          (isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
       }
 
       match /categories/{categoryId} {
         allow get: if isValidId(categoryId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(categoryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCategory(incoming(), companyId) &&
           hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
           incoming().keys().hasAll(['companyId', 'name', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['companyId', 'name', 'parentCategoryId', 'description', 'colorHex', 'memberUids', 'createdAt', 'updatedAt']);
+          incoming().keys().hasOnly(['companyId', 'name', 'parentCategoryId', 'description', 'colorHex', 'sortOrder', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(categoryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCategory(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentCategoryId', 'description', 'colorHex', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(categoryId) && hasCompanyPermission(companyId, 'DELETE');
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentCategoryId', 'description', 'colorHex', 'sortOrder', 'memberUids', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(categoryId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
       }
 
       match /products/{productId} {
         allow get: if isValidId(productId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(productId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidProduct(incoming(), companyId) &&
           (hasCompanyPermission(companyId, 'CREATE') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
           incoming().keys().hasAll(['companyId', 'sku', 'name', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'trackBatch', 'trackSerial', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['companyId', 'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs', 'active', 'memberUids', 'createdAt', 'updatedAt']);
+          incoming().keys().hasOnly([
+            'companyId', 'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure',
+            'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel',
+            'minStock', 'maxStock', 'reservedStock', 'damagedStock', 'warehouseId',
+            'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber',
+            'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs',
+            'active', 'memberUids', 'createdAt', 'updatedAt'
+          ]);
         allow update: if isSignedIn() && isValidId(productId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidProduct(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (
             (hasCompanyPermission(companyId, 'EDIT') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'CREATE')) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'warehouseId', 'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber', 'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs', 'active', 'memberUids', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'sku', 'barcode', 'name', 'categoryId', 'categoryName', 'unitOfMeasure',
+              'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel',
+              'minStock', 'maxStock', 'reservedStock', 'damagedStock', 'warehouseId',
+              'trackBatch', 'trackSerial', 'cylinderCapacity', 'batchNumber', 'serialNumber',
+              'brand', 'imageRef', 'costingMethod', 'mfgDateEpochMs', 'expiryDateEpochMs',
+              'active', 'memberUids', 'updatedAt'
+            ])
           );
-        allow delete: if isSignedIn() && isValidId(productId) && hasCompanyPermission(companyId, 'DELETE');
+        allow delete: if isSignedIn() && isValidId(productId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
       }
 
       match /locations/{locationId} {
         allow get: if isValidId(locationId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(locationId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidLocation(incoming(), companyId) &&
           (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
           incoming().keys().hasAll(['companyId', 'code', 'name', 'locationType', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'code', 'name', 'locationType', 'address', 'phone', 'managerName', 'active', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(locationId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidLocation(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'locationType', 'address', 'phone', 'managerName', 'active', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(locationId) && hasCompanyPermission(companyId, 'DELETE');
+        allow delete: if isSignedIn() && isValidId(locationId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
       }
 
       match /parties/{partyId} {
         allow get: if isValidId(partyId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(partyId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidParty(incoming(), companyId) &&
           hasCompanyPermission(companyId, 'CREATE') &&
           incoming().keys().hasAll(['companyId', 'name', 'partyType', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'name', 'partyType', 'email', 'phone', 'taxId', 'address', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(partyId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidParty(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasCompanyPermission(companyId, 'EDIT') &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'partyType', 'email', 'phone', 'taxId', 'address', 'balance', 'creditLimit', 'memberUids', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(partyId) && hasCompanyPermission(companyId, 'DELETE');
+        allow delete: if isSignedIn() && isValidId(partyId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
       }
 
       match /transactions/{transactionId} {
         allow get: if isValidId(transactionId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(transactionId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidTransaction(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasCompanyPermission(companyId, 'CREATE') &&
           incoming().keys().hasAll(['companyId', 'referenceNo', 'txType', 'status', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'referenceNo', 'txType', 'status', 'productId', 'productName', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'partyId', 'partyName', 'sourceLocationId', 'targetLocationId', 'notes', 'createdByUid', 'createdByName', 'clientOfflineId', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(transactionId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidTransaction(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdByUid == existing().createdByUid &&
@@ -767,14 +960,14 @@ service cloud.firestore {
             (hasCompanyPermission(companyId, 'APPROVE') &&
              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'notes', 'updatedAt']))
           );
-        allow delete: if isSignedIn() && isValidId(transactionId) && hasCompanyPermission(companyId, 'DELETE');
+        allow delete: if isSignedIn() && isValidId(transactionId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
       }
 
       match /auditLogs/{logId} {
         allow get: if isValidId(logId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(logId) &&
-          isCompanyMember(companyId) &&
+          isCompanyMemberStrict(companyId) &&
           isValidAuditLog(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
           incoming().keys().hasOnly(['companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']);
@@ -783,58 +976,64 @@ service cloud.firestore {
 
       match /notifications/{notificationId} {
         allow get: if isValidId(notificationId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(notificationId) &&
-          isCompanyMember(companyId) &&
+          isCompanyMemberStrict(companyId) &&
           isValidNotification(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(notificationId) &&
-          isCompanyMember(companyId) &&
+          isCompanyMemberStrict(companyId) &&
           isValidNotification(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['markedRead', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(notificationId) && isCompanyMember(companyId);
+        allow delete: if isSignedIn() && isValidId(notificationId) && isCompanyMemberStrict(companyId);
       }
 
       match /suppliers/{supplierId} {
         allow get: if isValidId(supplierId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(supplierId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidSupplier(incoming(), companyId) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(supplierId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidSupplier(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['EDIT', 'CREATE']);
-        allow delete: if isSignedIn() && isValidId(supplierId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(supplierId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /purchaseOrders/{poId} {
         allow get: if isValidId(poId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(poId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidPurchaseOrder(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(poId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidPurchaseOrder(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['EDIT', 'APPROVE']);
-        allow delete: if isSignedIn() && isValidId(poId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(poId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /trackedItems/{itemId} {
         allow get: if isValidId(itemId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(itemId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidTrackedItem(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(itemId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidTrackedItem(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().itemId == existing().itemId &&
@@ -852,8 +1051,9 @@ service cloud.firestore {
 
       match /stockMovements/{movementId} {
         allow get: if isValidId(movementId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(movementId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidStockMovement(incoming(), companyId) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update, delete: if false;
@@ -861,17 +1061,19 @@ service cloud.firestore {
 
       match /shiftConfigs/{shiftId} {
         allow get: if isValidId(shiftId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create, update: if isSignedIn() && isValidId(shiftId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidShiftConfig(incoming(), companyId) &&
           isV2CompanyAdmin(companyId);
-        allow delete: if isSignedIn() && isValidId(shiftId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(shiftId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /attendancePolicies/{policyId} {
         allow get: if isValidId(policyId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create, update: if isSignedIn() && isValidId(policyId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidAttendancePolicy(incoming(), companyId) &&
           isV2CompanyAdmin(companyId);
         allow delete: if false;
@@ -879,23 +1081,25 @@ service cloud.firestore {
 
       match /attendancePunches/{punchId} {
         allow get: if isValidId(punchId) && isSignedIn() && (
-          isSuperAdmin() ||
+          hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
           (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role in ['COMPANY_OWNER', 'MANAGER', 'SUPERVISOR']) ||
-          (isCompanyMember(companyId) && existing().staffUid == request.auth.uid)
+          (isCompanyMemberStrict(companyId) && existing().staffUid == request.auth.uid)
         );
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList()) && (
-          isSuperAdmin() ||
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId)) && (
+          hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
           (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role in ['COMPANY_OWNER', 'MANAGER', 'SUPERVISOR']) ||
           resource.data.staffUid == request.auth.uid
         );
         allow create: if isSignedIn() && isValidId(punchId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidAttendancePunch(incoming(), companyId) &&
           incoming().staffUid == request.auth.uid &&
-          isCompanyMember(companyId) &&
+          isCompanyMemberStrict(companyId) &&
           (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER');
         allow update: if isSignedIn() && isValidId(punchId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isV2CompanyAdmin(companyId) &&
           isValidAttendancePunch(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
@@ -909,13 +1113,15 @@ service cloud.firestore {
 
       match /stockVerifications/{verificationId} {
         allow get: if isValidId(verificationId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(verificationId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidStockVerification(incoming(), companyId) &&
           incoming().countedByUid == request.auth.uid &&
           incoming().status == 'PENDING_APPROVAL' &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(verificationId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidStockVerification(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
@@ -925,30 +1131,32 @@ service cloud.firestore {
 
       match /staffSecurityEvents/{eventId} {
         allow get: if isValidId(eventId) && isSignedIn() && (
-          isSuperAdmin() ||
+          hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
           (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role == 'COMPANY_OWNER') ||
-          (isCompanyMember(companyId) && existing().memberUid == request.auth.uid)
+          (isCompanyMemberStrict(companyId) && existing().memberUid == request.auth.uid)
         );
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList()) && (
-          isSuperAdmin() ||
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId)) && (
+          hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
           (hasMemberDoc(companyId) && memberDoc(companyId).active == true && memberDoc(companyId).role == 'COMPANY_OWNER') ||
           resource.data.memberUid == request.auth.uid
         );
         allow create: if isSignedIn() && isValidId(eventId) &&
-          isCompanyMember(companyId) &&
+          isCompanyMemberStrict(companyId) &&
           isValidStaffSecurityEvent(incoming(), companyId);
         allow update, delete: if false;
       }
 
       match /vehicles/{vehicleId} {
         allow get: if isValidId(vehicleId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(vehicleId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicle(incoming(), companyId) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(vehicleId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicle(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
@@ -958,11 +1166,13 @@ service cloud.firestore {
 
       match /vehicleAssignments/{assignmentId} {
         allow get: if isValidId(assignmentId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(assignmentId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicleAssignment(incoming(), companyId) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(assignmentId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicleAssignment(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
@@ -972,8 +1182,9 @@ service cloud.firestore {
 
       match /vehicleMaintenance/{maintId} {
         allow get: if isValidId(maintId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(maintId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicleMaintenance(incoming(), companyId) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update, delete: if false;
@@ -981,11 +1192,13 @@ service cloud.firestore {
 
       match /vehicleStock/{balanceId} {
         allow get: if isValidId(balanceId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(balanceId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicleStock(incoming(), companyId) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(balanceId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidVehicleStock(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'MANAGE_INVENTORY']);
@@ -994,41 +1207,47 @@ service cloud.firestore {
 
       match /customers/{customerId} {
         allow get: if isValidId(customerId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(customerId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCustomer(incoming(), companyId) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(customerId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidCustomer(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT']);
-        allow delete: if isSignedIn() && isValidId(customerId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(customerId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /salesOrders/{orderId} {
         allow get: if isValidId(orderId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(orderId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidSalesOrder(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(orderId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidSalesOrder(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'APPROVE']);
-        allow delete: if isSignedIn() && isValidId(orderId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(orderId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /payments/{paymentId} {
         allow get: if isValidId(paymentId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(paymentId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidPayment(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'APPROVE']);
         allow update: if isSignedIn() && isValidId(paymentId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidPayment(incoming(), companyId) &&
           isV2CompanyAdmin(companyId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['reversedByEntryId']);
@@ -1037,12 +1256,14 @@ service cloud.firestore {
 
       match /deliveries/{deliveryId} {
         allow get: if isValidId(deliveryId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(deliveryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidDelivery(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(deliveryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidDelivery(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
@@ -1050,7 +1271,7 @@ service cloud.firestore {
             isV2CompanyAdmin(companyId) ||
             hasAnyV2OperationalPerm(companyId, ['EDIT', 'APPROVE']) ||
             (
-              isCompanyMember(companyId) &&
+              isCompanyMemberStrict(companyId) &&
               (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER') &&
               existing().assignedStaffUid == request.auth.uid
             )
@@ -1060,11 +1281,13 @@ service cloud.firestore {
 
       match /financeAccounts/{accountId} {
         allow get: if isValidId(accountId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(accountId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidFinanceAccount(incoming(), companyId) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(accountId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidFinanceAccount(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
@@ -1074,18 +1297,112 @@ service cloud.firestore {
 
       match /financialEntries/{entryId} {
         allow get: if isValidId(entryId) && isCompanyMember(companyId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(entryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidFinancialEntry(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'APPROVE']);
         allow update: if isSignedIn() && isValidId(entryId) &&
+          !isCompanyWriteRestricted(companyId) &&
           isValidFinancialEntry(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           isV2CompanyAdmin(companyId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt']);
         allow delete: if false;
+      }
+
+      // --- V4 SAAS SUBCOLLECTIONS ---
+
+      match /devices/{deviceId} {
+        allow get: if isValidId(deviceId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
+        allow create: if isSignedIn() && isValidId(deviceId) &&
+          isCompanyMemberStrict(companyId) &&
+          isValidCompanyDevice(incoming(), companyId);
+        allow update: if isSignedIn() && isValidId(deviceId) &&
+          isValidCompanyDevice(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().deviceId == existing().deviceId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isCompanyOwner(companyId) ||
+            isV2CompanyAdmin(companyId) ||
+            (
+              isCompanyMemberStrict(companyId) &&
+              existing().assignedUserUid == request.auth.uid &&
+              incoming().approvalStatus == existing().approvalStatus
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(deviceId) && (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+      }
+
+      match /subscriptions/{subId} {
+        allow get: if isValidId(subId) && (isCompanyMember(companyId) || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create, update: if isSignedIn() && isValidId(subId) &&
+          isValidSubscription(incoming(), companyId) &&
+          (isSuperAdmin() || isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+        allow delete: if false;
+      }
+
+      match /supportGrants/{grantId} {
+        allow get: if isValidId(grantId) && (
+          isCompanyMemberStrict(companyId) ||
+          (isSuperAdmin() && existing().supportAgentUid == request.auth.uid)
+        );
+        allow list: if isSignedIn() && (
+          request.auth.uid in resource.data.memberUids ||
+          (isSuperAdminList() && resource.data.supportAgentUid == request.auth.uid)
+        );
+        allow create: if isSignedIn() && isValidId(grantId) &&
+          isValidSupportAccessGrant(incoming(), companyId) &&
+          incoming().authorizedByUid == request.auth.uid &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+        allow update: if isSignedIn() && isValidId(grantId) &&
+          isValidSupportAccessGrant(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().supportAgentUid == existing().supportAgentUid &&
+          incoming().createdAt == existing().createdAt &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAtEpochMs', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /backups/{backupId} {
+        allow get: if isValidId(backupId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
+        allow create: if isSignedIn() && isValidId(backupId) &&
+          isValidBackupRecord(incoming(), companyId) &&
+          incoming().createdByUid == request.auth.uid &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'EXPORT') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+        allow update: if isSignedIn() && isValidId(backupId) &&
+          isValidBackupRecord(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().sha256Checksum == existing().sha256Checksum &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastRestoredAtEpochMs', 'lastRestoredByUid', 'status', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /customDomains/{domainId} {
+        allow get: if isValidId(domainId) && (isCompanyMember(companyId) || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create, update: if isSignedIn() && isValidId(domainId) &&
+          isValidCustomDomain(incoming(), companyId) &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+        allow delete: if isSignedIn() && isValidId(domainId) && (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+      }
+
+      match /announcements/{announcementId} {
+        allow get: if isValidId(announcementId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
+        allow create: if isSignedIn() && isValidId(announcementId) &&
+          isValidAnnouncement(incoming(), companyId) &&
+          incoming().createdByUid == request.auth.uid &&
+          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+        allow update, delete: if false;
       }
     }
   }

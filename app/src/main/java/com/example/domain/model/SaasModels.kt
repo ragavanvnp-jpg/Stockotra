@@ -118,6 +118,8 @@ enum class Permission(val label: String) {
     DELETE("Delete"),
     APPROVE("Approve"),
     EXPORT("Export"),
+    PRINT("Print"),
+    CONFIGURE("Configure"),
     MANAGE_USERS("Manage Users"),
     MANAGE_SETTINGS("Manage Settings"),
     MANAGE_INVENTORY("Manage Inventory");
@@ -126,21 +128,32 @@ enum class Permission(val label: String) {
         fun defaultsFor(role: CompanyRole): List<String> = when (role) {
             CompanyRole.COMPANY_OWNER, CompanyRole.COMPANY_ADMIN -> entries.map { it.name }
             CompanyRole.MANAGER -> listOf(
-                VIEW, CREATE, EDIT, APPROVE, EXPORT, MANAGE_INVENTORY
+                VIEW, CREATE, EDIT, APPROVE, EXPORT, PRINT, MANAGE_INVENTORY
             ).map { it.name }
             CompanyRole.SUPERVISOR -> listOf(
-                VIEW, CREATE, EDIT, APPROVE, MANAGE_INVENTORY
+                VIEW, CREATE, EDIT, APPROVE, PRINT, MANAGE_INVENTORY
             ).map { it.name }
-            CompanyRole.STAFF -> listOf(VIEW, CREATE).map { it.name }
+            CompanyRole.STAFF -> listOf(VIEW, CREATE, PRINT).map { it.name }
             CompanyRole.CUSTOM -> listOf(VIEW.name)
         }
     }
 }
 
-enum class SubscriptionPlan(val label: String) {
-    STARTER("Starter"),
-    GROWTH("Growth"),
-    ENTERPRISE("Enterprise");
+enum class SubscriptionPlan(
+    val label: String,
+    val maxUsers: Int,
+    val maxBranches: Int,
+    val maxDevices: Int,
+    val maxStorageMb: Int,
+    val monthlyUsd: Int,
+    val yearlyUsd: Int
+) {
+    FREE_TRIAL("Free Trial", 5, 2, 3, 250, 0, 0),
+    STARTER("Starter", 10, 3, 5, 1024, 29, 290),
+    GROWTH("Growth", 25, 8, 12, 5120, 69, 690),
+    PROFESSIONAL("Professional", 50, 15, 25, 10240, 99, 990),
+    BUSINESS("Business", 150, 40, 60, 25600, 199, 1990),
+    ENTERPRISE("Enterprise", 9999, 999, 999, 102400, 399, 3990);
 
     companion object {
         fun fromRaw(raw: String?): SubscriptionPlan =
@@ -151,7 +164,11 @@ enum class SubscriptionPlan(val label: String) {
 enum class TenantStatus(val label: String) {
     ACTIVE("Active"),
     TRIAL("Trial"),
-    SUSPENDED("Suspended");
+    SUSPENDED("Suspended"),
+    EXPIRED("Expired"),
+    CANCELLED("Cancelled");
+
+    fun isWriteRestricted(): Boolean = this == SUSPENDED || this == EXPIRED || this == CANCELLED
 
     companion object {
         fun fromRaw(raw: String?): TenantStatus =
@@ -502,20 +519,95 @@ enum class AppLanguage(val code: String, val nativeName: String, val isRtl: Bool
     TA("ta", "தமிழ்", false),
     ML("ml", "മലയാളം", false),
     HI("hi", "हिन्दी", false),
-    PS("ps", "پښتو", true);
+    UR("ur", "اردو", true),
+    PS("ps", "پښتو", true),
+    BN("bn", "বাংলা", false),
+    FR("fr", "Français", false),
+    ES("es", "Español", false),
+    DE("de", "Deutsch", false),
+    ZH("zh", "中文", false),
+    RU("ru", "Русский", false),
+    JA("ja", "日本語", false),
+    PT("pt", "Português", false),
+    ID("id", "Bahasa Indonesia", false),
+    SI("si", "සිංහල", false),
+    NE("ne", "नेपाली", false),
+    FIL("fil", "Filipino", false),
+    TR("tr", "Türkçe", false),
+    FA("fa", "فارسی", true);
 
     companion object {
         fun fromCode(code: String?): AppLanguage =
-            entries.firstOrNull { it.code == code } ?: EN
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: EN
     }
 }
 
-fun formatMoney(amount: Double, currencyCode: String = "AED"): String {
+enum class SyncRecordStatus(val label: String) {
+    PENDING("Pending"),
+    SYNCING("Syncing"),
+    SYNCED("Synced"),
+    FAILED("Failed"),
+    REQUIRES_REVIEW("Requires Review"),
+    CONFLICT("Conflict");
+
+    companion object {
+        fun fromRaw(raw: String?): SyncRecordStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class DeviceApprovalStatus(val label: String) {
+    PENDING_APPROVAL("Pending Approval"),
+    ACTIVE("Active"),
+    BLOCKED("Blocked"),
+    REVOKED("Revoked");
+
+    companion object {
+        fun fromRaw(raw: String?): DeviceApprovalStatus =
+            entries.firstOrNull { it.name == raw } ?: ACTIVE
+    }
+}
+
+enum class BackupScheduleMode(val label: String) {
+    MANUAL("Manual Only"),
+    DAILY("Daily Automated"),
+    WEEKLY("Weekly Automated");
+
+    companion object {
+        fun fromRaw(raw: String?): BackupScheduleMode =
+            entries.firstOrNull { it.name == raw } ?: MANUAL
+    }
+}
+
+enum class SupportAccessStatus(val label: String) {
+    ACTIVE("Active"),
+    REVOKED("Revoked"),
+    EXPIRED("Expired");
+
+    companion object {
+        fun fromRaw(raw: String?): SupportAccessStatus =
+            entries.firstOrNull { it.name == raw } ?: EXPIRED
+    }
+}
+
+fun formatMoney(amount: Double, currencyCode: String = "AED", language: AppLanguage = AppLanguage.EN): String {
     return try {
-        val formatter = NumberFormat.getCurrencyInstance(Locale.US)
+        val locale = Locale.forLanguageTag(language.code).takeIf { it.language.isNotBlank() } ?: Locale.US
+        val formatter = NumberFormat.getCurrencyInstance(locale)
         formatter.currency = Currency.getInstance(currencyCode)
         formatter.format(amount)
     } catch (_: Exception) {
         "$currencyCode ${String.format(Locale.US, "%.2f", amount)}"
+    }
+}
+
+fun formatCompanyDate(epochMs: Long, pattern: String? = "yyyy-MM-dd", language: AppLanguage = AppLanguage.EN): String {
+    return try {
+        val safePattern = pattern?.takeIf { it.isNotBlank() } ?: "yyyy-MM-dd"
+        val locale = Locale.forLanguageTag(language.code).takeIf { it.language.isNotBlank() } ?: Locale.US
+        val sdf = java.text.SimpleDateFormat(safePattern, locale)
+        sdf.format(java.util.Date(epochMs))
+    } catch (_: Exception) {
+        java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(epochMs))
     }
 }

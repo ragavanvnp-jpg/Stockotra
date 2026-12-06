@@ -14,11 +14,17 @@ interface StockoraDao {
     @Query("SELECT * FROM offline_queue WHERE companyId = :companyId AND syncState IN ('PENDING', 'FAILED') ORDER BY createdAtEpochMs ASC")
     suspend fun getPendingQueue(companyId: String): List<OfflineQueueEntity>
 
+    @Query("SELECT * FROM offline_queue WHERE syncState IN ('PENDING', 'FAILED') ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllPendingQueue(): List<OfflineQueueEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQueueItem(item: OfflineQueueEntity)
 
-    @Query("UPDATE offline_queue SET syncState = :state, attempts = attempts + 1, lastError = :error WHERE clientOfflineId = :id")
-    suspend fun updateQueueState(id: String, state: String, error: String?)
+    @Query("UPDATE offline_queue SET syncState = :state, attempts = attempts + 1, lastError = :error, serverAckEpochMs = :ackMs WHERE clientOfflineId = :id")
+    suspend fun updateQueueState(id: String, state: String, error: String?, ackMs: Long? = null)
+
+    @Query("UPDATE offline_queue SET syncState = 'PENDING', lastError = NULL WHERE companyId = :companyId AND syncState IN ('FAILED', 'REQUIRES_REVIEW', 'CONFLICT')")
+    suspend fun resetFailedAndReviewItemsForRetry(companyId: String)
 
     @Query("DELETE FROM offline_queue WHERE clientOfflineId = :id")
     suspend fun deleteQueueItem(id: String)
@@ -40,6 +46,9 @@ interface StockoraDao {
 
     @Query("SELECT * FROM offline_attendance_punches WHERE companyId = :companyId AND syncState IN ('PENDING_VERIFICATION', 'FAILED') ORDER BY deviceCapturedEpochMs ASC")
     suspend fun getPendingOfflineAttendance(companyId: String): List<OfflineAttendancePunchEntity>
+
+    @Query("SELECT * FROM offline_attendance_punches WHERE syncState IN ('PENDING_VERIFICATION', 'FAILED') ORDER BY deviceCapturedEpochMs ASC")
+    suspend fun getAllPendingOfflineAttendance(): List<OfflineAttendancePunchEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOfflineAttendance(item: OfflineAttendancePunchEntity)
@@ -65,6 +74,9 @@ interface StockoraDao {
     @Query("SELECT * FROM offline_delivery_updates WHERE companyId = :companyId AND syncState IN ('PENDING', 'FAILED') ORDER BY capturedEpochMs ASC")
     suspend fun getPendingOfflineDeliveryUpdates(companyId: String): List<OfflineDeliveryUpdateEntity>
 
+    @Query("SELECT * FROM offline_delivery_updates WHERE syncState IN ('PENDING', 'FAILED') ORDER BY capturedEpochMs ASC")
+    suspend fun getAllPendingOfflineDeliveryUpdates(): List<OfflineDeliveryUpdateEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOfflineDeliveryUpdate(item: OfflineDeliveryUpdateEntity)
 
@@ -73,4 +85,13 @@ interface StockoraDao {
 
     @Query("DELETE FROM offline_delivery_updates WHERE clientOfflineId = :id")
     suspend fun deleteOfflineDeliveryUpdate(id: String)
+
+    @Query("SELECT * FROM sync_cursors WHERE companyId = :companyId ORDER BY lastSyncedEpochMs DESC")
+    fun observeSyncCursors(companyId: String): Flow<List<SyncCursorEntity>>
+
+    @Query("SELECT * FROM sync_cursors WHERE cursorKey = :cursorKey LIMIT 1")
+    suspend fun getSyncCursor(cursorKey: String): SyncCursorEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncCursor(cursor: SyncCursorEntity)
 }

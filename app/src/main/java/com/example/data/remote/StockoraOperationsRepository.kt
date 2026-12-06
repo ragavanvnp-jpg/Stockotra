@@ -943,6 +943,7 @@ class StockoraOperationsRepository(
                     syncState = PunchVerificationStatus.PENDING_VERIFICATION.name
                 )
             )
+            com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
             return Result.success("QUEUED_OFFLINE:$punchId")
         }
         return uploadPunchToFirestore(company, punch.copy(id = punchId, clientOfflineId = punchId, staffUid = uid, verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name))

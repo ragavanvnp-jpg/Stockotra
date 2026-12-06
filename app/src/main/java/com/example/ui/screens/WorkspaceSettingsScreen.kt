@@ -45,6 +45,9 @@ fun WorkspaceSettingsScreen(
     onSetMemberPin: (CompanyMemberDoc, String, String?, List<String>) -> Unit = { _, _, _, _ -> },
     onOpenAttendanceDashboard: () -> Unit = {},
     onOpenStaffMaster: () -> Unit = {},
+    onOpenSyncMonitor: () -> Unit = {},
+    onOpenDevicesSubscriptions: () -> Unit = {},
+    onOpenDriveBackup: () -> Unit = {},
     onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onSignOut: () -> Unit
@@ -70,6 +73,54 @@ fun WorkspaceSettingsScreen(
                 title = strings.navWorkspace,
                 subtitle = "${company.name} • ${SubscriptionPlan.fromRaw(company.subscriptionPlan).label} Plan"
             )
+        }
+
+        // Enterprise Cloud, Sync, Devices, Plan & Encrypted Drive Backup
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SectionHeader(
+                        title = "Cloud Sync, Devices & Encrypted Backup",
+                        subtitle = "WorkManager auto-sync, subscription quotas, support access grants & AES-256 Drive vault"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenSyncMonitor,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_sync_monitor_button")
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.syncMonitor, maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenDevicesSubscriptions,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_devices_plan_button")
+                        ) {
+                            Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Devices & Plan", maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenDriveBackup,
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("workspace_drive_backup_button")
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.driveBackup)
+                    }
+                }
+            }
         }
 
         // Personal Multilingual & Theme Preferences

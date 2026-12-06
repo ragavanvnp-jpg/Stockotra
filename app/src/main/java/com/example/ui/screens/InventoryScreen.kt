@@ -266,6 +266,19 @@ fun InventoryScreen(
                                             if (!prod.cylinderCapacity.isNullOrBlank()) {
                                                 Text("Cylinder: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = ElectricBlue)
                                             }
+                                            val extraStockBits = listOfNotNull(
+                                                prod.minStock?.let { "Min: $it" },
+                                                prod.maxStock?.let { "Max: $it" },
+                                                prod.reservedStock.takeIf { it > 0L }?.let { "Reserved: $it" },
+                                                prod.damagedStock.takeIf { it > 0L }?.let { "Damaged: $it" }
+                                            )
+                                            if (extraStockBits.isNotEmpty()) {
+                                                Text(
+                                                    extraStockBits.joinToString(" • "),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             if (!prod.batchNumber.isNullOrBlank() || !prod.serialNumber.isNullOrBlank()) {
                                                 Text(
                                                     listOfNotNull(
@@ -311,12 +324,13 @@ fun InventoryScreen(
                     item {
                         SectionHeader(
                             title = "Product Categories",
-                            subtitle = "Organize inventory folders for ${company.name}",
+                            subtitle = "Organize and prioritize inventory folders for ${company.name}",
                             actionLabel = if (canManageInventory) "+ Add" else null,
                             onAction = if (canManageInventory) { { showCategoryDialog = true } } else null
                         )
                     }
                     items(snapshot.categories, key = { it.id }) { cat ->
+                        val catIdx = snapshot.categories.indexOfFirst { it.id == cat.id }
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surface,
@@ -333,6 +347,26 @@ fun InventoryScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     cat.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
+                                if (canManageInventory) {
+                                    Row {
+                                        IconButton(
+                                            enabled = catIdx > 0,
+                                            onClick = {
+                                                onSaveCategory(cat.copy(sortOrder = (cat.sortOrder - 1).coerceAtLeast(0)))
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move category up")
+                                        }
+                                        IconButton(
+                                            enabled = catIdx in 0 until (snapshot.categories.size - 1),
+                                            onClick = {
+                                                onSaveCategory(cat.copy(sortOrder = cat.sortOrder + 1))
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.ArrowDownward, contentDescription = "Move category down")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -529,6 +563,10 @@ private fun ProductEditorDialog(
     var sellText by remember { mutableStateOf(initial.sellingPrice.toString()) }
     var qtyText by remember { mutableStateOf(initial.stockQuantity.toString()) }
     var reorderText by remember { mutableStateOf(initial.reorderLevel.toString()) }
+    var minStockText by remember { mutableStateOf(initial.minStock?.toString().orEmpty()) }
+    var maxStockText by remember { mutableStateOf(initial.maxStock?.toString().orEmpty()) }
+    var reservedText by remember { mutableStateOf(initial.reservedStock.toString()) }
+    var damagedText by remember { mutableStateOf(initial.damagedStock.toString()) }
     var brand by remember { mutableStateOf(initial.brand.orEmpty()) }
     var imageRef by remember { mutableStateOf(initial.imageRef.orEmpty()) }
     var costingMethod by remember { mutableStateOf(CostingMethod.fromRaw(initial.costingMethod)) }
@@ -595,6 +633,14 @@ private fun ProductEditorDialog(
                     OutlinedTextField(value = qtyText, onValueChange = { qtyText = it }, label = { Text("Stock Qty") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = reorderText, onValueChange = { reorderText = it }, label = { Text("Reorder At") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = minStockText, onValueChange = { minStockText = it }, label = { Text("Min Stock") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = maxStockText, onValueChange = { maxStockText = it }, label = { Text("Max Stock") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = reservedText, onValueChange = { reservedText = it }, label = { Text("Reserved Qty") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = damagedText, onValueChange = { damagedText = it }, label = { Text("Damaged Qty") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
                 OutlinedButton(
                     onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     modifier = Modifier.fillMaxWidth()
@@ -639,6 +685,10 @@ private fun ProductEditorDialog(
                             sellingPrice = (sellText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
                             stockQuantity = (qtyText.toLongOrNull() ?: 0L).coerceAtLeast(0L),
                             reorderLevel = (reorderText.toLongOrNull() ?: 5L).coerceAtLeast(0L),
+                            minStock = minStockText.trim().toLongOrNull()?.coerceAtLeast(0L),
+                            maxStock = maxStockText.trim().toLongOrNull()?.coerceAtLeast(0L),
+                            reservedStock = (reservedText.toLongOrNull() ?: 0L).coerceAtLeast(0L),
+                            damagedStock = (damagedText.toLongOrNull() ?: 0L).coerceAtLeast(0L),
                             warehouseId = initial.warehouseId ?: locations.firstOrNull()?.id,
                             trackBatch = batchNo.isNotBlank(),
                             trackSerial = serialNo.isNotBlank(),

@@ -164,7 +164,11 @@ class ExampleRobolectricTest {
         rawSql.close()
 
         val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
-            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3)
+            .addMigrations(
+                StockoraDatabase.MIGRATION_1_2,
+                StockoraDatabase.MIGRATION_2_3,
+                StockoraDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -330,7 +334,11 @@ class ExampleRobolectricTest {
         rawSql.close()
 
         val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
-            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3)
+            .addMigrations(
+                StockoraDatabase.MIGRATION_1_2,
+                StockoraDatabase.MIGRATION_2_3,
+                StockoraDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -435,5 +443,238 @@ class ExampleRobolectricTest {
         val simplifiedInvoice = ReportExporter.exportSalesDocumentPdf(context, company, order, simplified = true).getOrThrow()
         assertTrue(fullInvoice.exists() && fullInvoice.length() > 100)
         assertTrue(simplifiedInvoice.exists() && simplifiedInvoice.length() > 100)
+    }
+
+    @Test
+    fun `room MIGRATION_3_4 adds sync_cursors table and v4 queue columns cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_mig_v3_v4.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawSql = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_queue` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `referenceNo` TEXT NOT NULL,
+                `txType` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `productId` TEXT,
+                `productName` TEXT,
+                `quantity` INTEGER NOT NULL,
+                `unitPrice` REAL NOT NULL,
+                `taxAmount` REAL NOT NULL,
+                `discountAmount` REAL NOT NULL,
+                `totalAmount` REAL NOT NULL,
+                `paidAmount` REAL NOT NULL,
+                `partyId` TEXT,
+                `partyName` TEXT,
+                `sourceLocationId` TEXT,
+                `targetLocationId` TEXT,
+                `notes` TEXT,
+                `createdByUid` TEXT NOT NULL,
+                `createdByName` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT,
+                `createdAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_products` (
+                `productId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `sku` TEXT NOT NULL,
+                `barcode` TEXT,
+                `name` TEXT NOT NULL,
+                `categoryName` TEXT,
+                `unitOfMeasure` TEXT NOT NULL,
+                `sellingPrice` REAL NOT NULL,
+                `stockQuantity` INTEGER NOT NULL,
+                `reorderLevel` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_attendance_punches` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `staffUid` TEXT NOT NULL,
+                `staffName` TEXT NOT NULL,
+                `staffRole` TEXT NOT NULL,
+                `shiftId` TEXT,
+                `shiftName` TEXT,
+                `punchType` TEXT NOT NULL,
+                `localDateYmd` TEXT NOT NULL,
+                `deviceCapturedEpochMs` INTEGER NOT NULL,
+                `latitude` REAL,
+                `longitude` REAL,
+                `accuracyMeters` REAL,
+                `gpsStatus` TEXT NOT NULL,
+                `gpsDistanceMeters` REAL,
+                `geofenceOverrideReason` TEXT,
+                `selfieLocalRef` TEXT,
+                `selfieSha256` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_customers` (
+                `customerId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `customerCode` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `mobile` TEXT NOT NULL,
+                `whatsapp` TEXT,
+                `taxTrn` TEXT,
+                `creditLimit` REAL NOT NULL,
+                `currentBalance` REAL NOT NULL,
+                `active` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_delivery_updates` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `deliveryId` TEXT NOT NULL,
+                `targetStatus` TEXT NOT NULL,
+                `deliveredQty` INTEGER NOT NULL,
+                `failedReason` TEXT,
+                `podSignatureRef` TEXT,
+                `podSignatureSha256` TEXT,
+                `podPhotoRef` TEXT,
+                `podPhotoSha256` TEXT,
+                `podLatitude` REAL,
+                `podLongitude` REAL,
+                `podConsentCaptured` INTEGER NOT NULL,
+                `podNotes` TEXT,
+                `capturedEpochMs` INTEGER NOT NULL,
+                `updatedByUid` TEXT NOT NULL,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            INSERT INTO `offline_queue` VALUES (
+                'v3_tx_1', 'cmp_v4', 'SAL-300', 'SALE', 'COMPLETED', 'p1', 'Item V3',
+                1, 10.0, 0.5, 0.0, 10.5, 10.5, NULL, NULL, NULL, NULL, NULL,
+                'u1', 'Staff V3', 'PENDING', 0, NULL, 1700000000000
+            )
+            """.trimIndent()
+        )
+        rawSql.version = 3
+        rawSql.close()
+
+        val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
+            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3, StockoraDatabase.MIGRATION_3_4)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = migratedDb.stockoraDao()
+            val queue = dao.observeQueueForCompany("cmp_v4").first()
+            assertEquals(1, queue.size)
+            assertEquals("v3_tx_1", queue.first().clientOfflineId)
+            assertEquals(1, queue.first().payloadVersion)
+
+            dao.upsertSyncCursor(
+                com.example.data.local.SyncCursorEntity(
+                    cursorKey = "cmp_v4:products",
+                    companyId = "cmp_v4",
+                    collectionName = "products",
+                    lastSyncedEpochMs = 1750000000000L,
+                    lastPullCount = 42,
+                    lastPushCount = 1,
+                    lastHealthStatus = "OK"
+                )
+            )
+            val cursors = dao.observeSyncCursors("cmp_v4").first()
+            assertEquals(1, cursors.size)
+            assertEquals(42, cursors.first().lastPullCount)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `encryptedBackupManager encrypts AES-256-GCM verifies SHA-256 and rejects wrong passphrase or tampering`() {
+        val company = CompanyDoc(id = "cmp_bkp", name = "Vault Corp", currencyCode = "AED")
+        val snap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            activeCompany = company,
+            categories = listOf(com.example.domain.model.CategoryDoc(id = "c1", companyId = "cmp_bkp", name = "Valves", sortOrder = 1)),
+            products = listOf(
+                com.example.domain.model.ProductDoc(
+                    id = "p1", companyId = "cmp_bkp", sku = "VLV-1", name = "Brass Valve",
+                    stockQuantity = 25L, minStock = 5L, maxStock = 100L
+                )
+            )
+        )
+        val envelope = com.example.core.backup.EncryptedBackupManager
+            .encryptWorkspaceSnapshot(snap, "StrongPass!2026")
+            .getOrThrow()
+
+        assertTrue(envelope.fileName.endsWith(".stkbkp"))
+        assertEquals(64, envelope.sha256Hex.length)
+        assertEquals(2, envelope.totalRecords)
+
+        val decrypted = com.example.core.backup.EncryptedBackupManager
+            .decryptAndVerifyEnvelope(envelope.serializedBytes, "StrongPass!2026")
+            .getOrThrow()
+        assertEquals("cmp_bkp", decrypted.companyId)
+        assertEquals(envelope.sha256Hex, decrypted.plaintextSha256)
+        assertEquals(1, decrypted.products.size)
+        assertEquals("Brass Valve", decrypted.products.first().name)
+
+        // Wrong passphrase must fail cleanly
+        val wrongPass = com.example.core.backup.EncryptedBackupManager
+            .decryptAndVerifyEnvelope(envelope.serializedBytes, "WrongPassword99")
+        assertTrue(wrongPass.isFailure)
+
+        // Tampered ciphertext must fail AEAD tag check
+        val tamperedStr = String(envelope.serializedBytes, Charsets.UTF_8)
+            .replace("\"plaintextSha256\":", "\"plaintextSha256\":")
+            .let { s ->
+                val idx = s.indexOf("\"ciphertextBase64\": \"") + "\"ciphertextBase64\": \"".length
+                val flipped = if (s[idx] == 'A') 'B' else 'A'
+                s.substring(0, idx) + flipped + s.substring(idx + 1)
+            }
+        val tampered = com.example.core.backup.EncryptedBackupManager
+            .decryptAndVerifyEnvelope(tamperedStr.toByteArray(Charsets.UTF_8), "StrongPass!2026")
+        assertTrue(tampered.isFailure)
+    }
+
+    @Test
+    fun `stockoraSyncWorker executes cleanly via WorkManager TestListenableWorkerBuilder`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(
+                context,
+                com.google.firebase.FirebaseOptions.Builder()
+                    .setProjectId("demo-stockora")
+                    .setApplicationId("1:123456:android:abcdef")
+                    .setApiKey("AIzaTestOnlyPlaceholderKey12345")
+                    .build()
+            )
+        }
+        val worker = androidx.work.testing.TestListenableWorkerBuilder<com.example.data.sync.StockoraSyncWorker>(context)
+            .build()
+        val result = worker.doWork()
+        assertTrue(result is androidx.work.ListenableWorker.Result.Success)
     }
 }

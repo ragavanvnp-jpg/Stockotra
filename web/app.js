@@ -1,0 +1,493 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  where,
+  updateDoc,
+  serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const PROJECT_ID = "gen-lang-client-0012111168";
+const DATABASE_ID = "ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500";
+const STORAGE_KEY = "stockora_web_firebase_cfg";
+
+const LANGUAGES = [
+  { code: "en", label: "English", rtl: false },
+  { code: "ar", label: "العربية (Arabic)", rtl: true },
+  { code: "ta", label: "தமிழ் (Tamil)", rtl: false },
+  { code: "ml", label: "മലയാളം (Malayalam)", rtl: false },
+  { code: "hi", label: "हिन्दी (Hindi)", rtl: false },
+  { code: "ur", label: "اردو (Urdu)", rtl: true },
+  { code: "ps", label: "پښتو (Pashto)", rtl: true },
+  { code: "bn", label: "বাংলা (Bengali)", rtl: false },
+  { code: "fr", label: "Français", rtl: false },
+  { code: "es", label: "Español", rtl: false },
+  { code: "de", label: "Deutsch", rtl: false },
+  { code: "zh", label: "中文 (Chinese)", rtl: false },
+  { code: "ru", label: "Русский", rtl: false },
+  { code: "ja", label: "日本語", rtl: false },
+  { code: "pt", label: "Português", rtl: false },
+  { code: "id", label: "Bahasa Indonesia", rtl: false },
+  { code: "si", label: "සිංහල (Sinhala)", rtl: false },
+  { code: "ne", label: "नेपाली (Nepali)", rtl: false },
+  { code: "fil", label: "Filipino", rtl: false },
+  { code: "tr", label: "Türkçe", rtl: false },
+  { code: "fa", label: "فارسی (Persian)", rtl: true },
+];
+
+const I18N = {
+  en: {
+    tagline: "One Platform. Every Business. Complete Control.",
+    nav_overview: "Overview",
+    nav_inventory: "Inventory",
+    nav_operations: "Purchases & Sales",
+    nav_devices: "Devices & Sync",
+    nav_security: "Support & Domains",
+    nav_backup: "Backup Decrypt",
+  },
+  ar: {
+    tagline: "منصة واحدة. لكل الأعمال. تحكم كامل.",
+    nav_overview: "نظرة عامة",
+    nav_inventory: "المخزون",
+    nav_operations: "المشتريات والمبيعات",
+    nav_devices: "الأجهزة والمزامنة",
+    nav_security: "الدعم والنطاقات",
+    nav_backup: "فك تشفير النسخ",
+  },
+  ta: {
+    tagline: "ஒரே தளம். அனைத்து வணிகமும். முழு கட்டுப்பாடு.",
+    nav_overview: "மேலோட்டம்",
+    nav_inventory: "சரக்கு",
+    nav_operations: "கொள்முதல் & விற்பனை",
+    nav_devices: "சாதனங்கள் & ஒத்திசைவு",
+    nav_security: "ஆதரவு & டொமைன்கள்",
+    nav_backup: "காப்பு மறைகுறியீடு",
+  },
+  ja: {
+    tagline: "ひとつのプラットフォーム。すべてのビジネスを完全に管理。",
+    nav_overview: "概要",
+    nav_inventory: "在庫",
+    nav_operations: "購買・販売",
+    nav_devices: "デバイスと同期",
+    nav_security: "サポートとドメイン",
+    nav_backup: "バックアップ復号",
+  },
+};
+
+let firebaseApp = null;
+let auth = null;
+let db = null;
+let currentUser = null;
+let isSuperAdminUser = false;
+let companies = [];
+let activeCompany = null;
+let cachedProducts = [];
+
+const el = (id) => document.getElementById(id);
+
+function initLanguageSelector() {
+  const select = el("languageSelect");
+  LANGUAGES.forEach((l) => {
+    const opt = document.createElement("option");
+    opt.value = l.code;
+    opt.textContent = l.label;
+    select.appendChild(opt);
+  });
+  select.addEventListener("change", () => applyLanguage(select.value));
+}
+
+function applyLanguage(code) {
+  const lang = LANGUAGES.find((l) => l.code === code) || LANGUAGES[0];
+  document.documentElement.lang = lang.code;
+  document.documentElement.dir = lang.rtl ? "rtl" : "ltr";
+  const dict = I18N[lang.code] || I18N.en;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.getAttribute("data-i18n");
+    if (dict[key]) node.textContent = dict[key];
+  });
+}
+
+function bindTabs() {
+  document.querySelectorAll(".tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-panel").forEach((p) => {
+        if (p.id === `tab-${target}`) p.classList.remove("hidden");
+        else if (p.id !== "tab-backup" || target !== "backup") p.classList.add("hidden");
+      });
+    });
+  });
+}
+
+async function tryInitFirebase(cfg) {
+  if (!cfg || !cfg.apiKey || !cfg.appId) return false;
+  firebaseApp = initializeApp({
+    apiKey: cfg.apiKey,
+    authDomain: cfg.authDomain || `${PROJECT_ID}.firebaseapp.com`,
+    projectId: PROJECT_ID,
+    appId: cfg.appId,
+  });
+  auth = getAuth(firebaseApp);
+  db = getFirestore(firebaseApp, DATABASE_ID);
+  el("authStatus").textContent = "Connected to STOCKORA Firebase Auth & Enterprise Firestore.";
+
+  onAuthStateChanged(auth, async (user) => {
+    currentUser = user;
+    if (!user) {
+      el("signInBtn").classList.remove("hidden");
+      el("signOutBtn").classList.add("hidden");
+      el("portalNav").classList.add("hidden");
+      el("tenantSwitcherWrap").classList.add("hidden");
+      el("readonlyBanner").classList.add("hidden");
+      return;
+    }
+    el("signInBtn").classList.add("hidden");
+    el("signOutBtn").classList.remove("hidden");
+    el("portalNav").classList.remove("hidden");
+    el("configSection").classList.add("hidden");
+
+    const tokenRes = await user.getIdTokenResult();
+    const adminDoc = await getDoc(doc(db, "admins", user.uid)).catch(() => null);
+    isSuperAdminUser = Boolean(tokenRes.claims.superAdmin || (adminDoc && adminDoc.exists()));
+    if (isSuperAdminUser) {
+      el("superAdminTabBtn").classList.remove("hidden");
+    }
+    await loadTenantWorkspaces();
+  });
+  return true;
+}
+
+async function loadTenantWorkspaces() {
+  if (!currentUser || !db) return;
+  const q = query(collection(db, "companies"), where("memberUids", "array-contains", currentUser.uid));
+  const snap = await getDocs(q);
+  companies = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  const sel = el("companySelect");
+  sel.innerHTML = "";
+  companies.forEach((c) => {
+    const opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = `${c.name} (${c.subscriptionPlan})`;
+    sel.appendChild(opt);
+  });
+
+  if (companies.length > 0) {
+    el("tenantSwitcherWrap").classList.remove("hidden");
+    activeCompany = companies[0];
+    await loadCompanyData(activeCompany);
+  }
+  if (isSuperAdminUser) {
+    await loadSuperAdminDirectory();
+  }
+}
+
+async function loadCompanyData(company) {
+  if (!company || !db || !currentUser) return;
+  activeCompany = company;
+  el("companyTitle").textContent = company.name;
+  el("companyMeta").textContent = `${company.industryType} • ${company.currencyCode} • VAT ${company.taxRatePercent}%`;
+  el("planBadge").textContent = `${company.subscriptionPlan} (${company.status})`;
+
+  if (["EXPIRED", "SUSPENDED", "CANCELLED"].includes(company.status)) {
+    el("readonlyBanner").classList.remove("hidden");
+    el("readonlyBannerMsg").textContent = `Workspace status is ${company.status}. Existing data is preserved in read-only mode.`;
+  } else {
+    el("readonlyBanner").classList.add("hidden");
+  }
+
+  const memberSnap = await getDoc(doc(db, `companies/${company.id}/members`, currentUser.uid)).catch(() => null);
+  const role = memberSnap && memberSnap.exists() ? memberSnap.data().role : (company.ownerId === currentUser.uid ? "COMPANY_OWNER" : "MEMBER");
+  el("roleBadge").textContent = role;
+
+  const modsWrap = el("modulesList");
+  modsWrap.innerHTML = "";
+  (company.enabledModules || []).forEach((m) => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = m;
+    modsWrap.appendChild(chip);
+  });
+
+  const subQ = (sub) =>
+    getDocs(query(collection(db, `companies/${company.id}/${sub}`), where("memberUids", "array-contains", currentUser.uid)))
+      .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
+      .catch(() => []);
+
+  const [products, sales, pos, customers, deliveries, devices, grants, domains, announcements] = await Promise.all([
+    subQ("products"),
+    subQ("salesOrders"),
+    subQ("purchaseOrders"),
+    subQ("customers"),
+    subQ("deliveries"),
+    subQ("devices"),
+    subQ("supportGrants"),
+    subQ("customDomains"),
+    subQ("announcements"),
+  ]);
+
+  cachedProducts = products;
+  el("kpiProducts").textContent = String(products.length);
+  el("kpiLowStock").textContent = String(products.filter((p) => (p.stockQuantity || 0) <= (p.reorderLevel || 0)).length);
+  el("kpiSales").textContent = String(sales.length);
+  el("kpiPurchases").textContent = String(pos.length);
+  el("kpiCustomers").textContent = String(customers.length);
+  el("kpiDeliveries").textContent = String(deliveries.filter((d) => !["DELIVERED", "CANCELLED"].includes(d.status)).length);
+
+  renderProducts(products);
+  renderSalesAndPurchases(sales, pos);
+  renderDevices(devices);
+  renderSecurity(grants, domains, announcements);
+}
+
+function renderProducts(list) {
+  const tbody = el("productsTbody");
+  tbody.innerHTML = "";
+  list.slice(0, 100).forEach((p) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><code>${escapeHtml(p.sku)}</code></td>
+      <td>${escapeHtml(p.name)}</td>
+      <td>${escapeHtml(p.categoryName || "-")}</td>
+      <td><strong>${p.stockQuantity ?? 0}</strong> ${escapeHtml(p.unitOfMeasure || "")}</td>
+      <td>${p.reorderLevel ?? 0}</td>
+      <td>${Number(p.costPrice || 0).toFixed(2)}</td>
+      <td>${Number(p.sellingPrice || 0).toFixed(2)}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderSalesAndPurchases(sales, pos) {
+  const sBody = el("salesTbody");
+  sBody.innerHTML = "";
+  sales.slice(0, 30).forEach((s) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${escapeHtml(s.docNumber)}</td><td>${escapeHtml(s.customerName)}</td><td>${escapeHtml(s.docType)}</td><td>${Number(s.grandTotal || 0).toFixed(2)}</td>`;
+    sBody.appendChild(tr);
+  });
+  const pBody = el("poTbody");
+  pBody.innerHTML = "";
+  pos.slice(0, 30).forEach((p) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${escapeHtml(p.poNumber)}</td><td>${escapeHtml(p.supplierName)}</td><td>${escapeHtml(p.status)}</td><td>${Number(p.grandTotal || 0).toFixed(2)}</td>`;
+    pBody.appendChild(tr);
+  });
+}
+
+function renderDevices(devices) {
+  const tbody = el("devicesTbody");
+  tbody.innerHTML = "";
+  devices.forEach((d) => {
+    const tr = document.createElement("tr");
+    const lastSync = d.lastSyncEpochMs ? new Date(d.lastSyncEpochMs).toLocaleString() : "-";
+    tr.innerHTML = `
+      <td>${escapeHtml(d.deviceName)}</td>
+      <td>${escapeHtml(d.assignedUserName)}</td>
+      <td>${escapeHtml(d.osVersion)} / v${escapeHtml(d.appVersion)}</td>
+      <td><span class="pill ${d.approvalStatus === "REVOKED" ? "pill-orange" : "pill-blue"}">${escapeHtml(d.approvalStatus)}</span></td>
+      <td>${d.pendingQueueCount || 0} pending / ${d.failedQueueCount || 0} err</td>
+      <td>${escapeHtml(lastSync)}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderSecurity(grants, domains, announcements) {
+  const gList = el("grantsList");
+  gList.innerHTML = grants.length ? "" : "<li>No support access grants issued.</li>";
+  grants.forEach((g) => {
+    const li = document.createElement("li");
+    li.textContent = `${g.status} • Agent ${g.supportAgentUid} • Reason: ${g.reason} • Expires: ${new Date(g.expiresAtEpochMs).toLocaleString()}`;
+    gList.appendChild(li);
+  });
+
+  const dList = el("domainsList");
+  dList.innerHTML = domains.length ? "" : "<li>No custom domains configured.</li>";
+  domains.forEach((d) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>${escapeHtml(d.hostname)}</strong> — ${escapeHtml(d.verificationStatus)}<br/><code>TXT: ${escapeHtml(d.verificationToken)}</code>`;
+    dList.appendChild(li);
+  });
+
+  const aList = el("announcementsList");
+  aList.innerHTML = announcements.length ? "" : "<li>No workspace announcements yet.</li>";
+  announcements.slice(0, 10).forEach((a) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>[${escapeHtml(a.priority)}] ${escapeHtml(a.title)}</strong><div>${escapeHtml(a.body)}</div>`;
+    aList.appendChild(li);
+  });
+}
+
+async function loadSuperAdminDirectory() {
+  if (!db) return;
+  const snap = await getDocs(collection(db, "companies")).catch(() => null);
+  if (!snap) return;
+  const tbody = el("superAdminCompaniesTbody");
+  tbody.innerHTML = "";
+  snap.docs.forEach((d) => {
+    const c = d.data();
+    const tr = document.createElement("tr");
+    const nextStatus = c.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+    tr.innerHTML = `
+      <td><code>${escapeHtml(d.id)}</code></td>
+      <td>${escapeHtml(c.name)}</td>
+      <td>${escapeHtml(c.industryType)}</td>
+      <td>${escapeHtml(c.subscriptionPlan)}</td>
+      <td>${escapeHtml(c.status)}</td>
+      <td><button class="btn btn-ghost sa-toggle" data-id="${escapeHtml(d.id)}" data-next="${nextStatus}">Set ${nextStatus}</button></td>`;
+    tbody.appendChild(tr);
+  });
+  tbody.querySelectorAll(".sa-toggle").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-id");
+      const next = btn.getAttribute("data-next");
+      await updateDoc(doc(db, "companies", id), { status: next, updatedAt: serverTimestamp() });
+      await loadSuperAdminDirectory();
+    });
+  });
+}
+
+// --- Client-side AES-256-GCM .stkbkp Decryption matching EncryptedBackupManager.kt ---
+async function decryptStkbkpFile() {
+  const file = el("backupFileInput").files?.[0];
+  const passphrase = el("backupPassphrase").value.trim();
+  const preview = el("backupPreview");
+  preview.classList.remove("hidden");
+
+  if (!file || !passphrase) {
+    preview.textContent = "Select a .stkbkp file and enter the backup passphrase.";
+    return;
+  }
+  try {
+    const rawText = await file.text();
+    const env = JSON.parse(rawText);
+    if (env.format !== "STOCKORA_BKP_V1") {
+      throw new Error(`Unsupported format: ${env.format}`);
+    }
+    const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const salt = b64ToBytes(env.saltBase64);
+    const iv = b64ToBytes(env.ivBase64);
+    const ciphertext = b64ToBytes(env.ciphertextBase64);
+
+    const enc = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+    const aesKey = await crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: env.iterations || 65536, hash: "SHA-256" },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"]
+    );
+    const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, aesKey, ciphertext);
+    const hashBuf = await crypto.subtle.digest("SHA-256", plainBuf);
+    const actualSha = Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (actualSha.toLowerCase() !== String(env.plaintextSha256 || "").toLowerCase()) {
+      throw new Error("SHA-256 integrity mismatch!");
+    }
+    const payload = JSON.parse(new TextDecoder().decode(plainBuf));
+    preview.textContent = JSON.stringify(
+      {
+        verifiedSha256: actualSha,
+        companyName: payload.companyName,
+        schemaVersion: payload.schemaVersion,
+        totalRecords: payload.totalRecords,
+        counts: {
+          categories: (payload.categories || []).length,
+          locations: (payload.locations || []).length,
+          products: (payload.products || []).length,
+          suppliers: (payload.suppliers || []).length,
+          customers: (payload.customers || []).length,
+          vehicles: (payload.vehicles || []).length,
+          financeAccounts: (payload.financeAccounts || []).length,
+        },
+        sampleProducts: (payload.products || []).slice(0, 5),
+      },
+      null,
+      2
+    );
+  } catch (err) {
+    preview.textContent = `Decryption failed: ${err.message || err}`;
+  }
+}
+
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// --- Bootstrap ---
+initLanguageSelector();
+bindTabs();
+
+el("signInBtn").addEventListener("click", async () => {
+  if (!auth) {
+    el("configSection").classList.remove("hidden");
+    el("authStatus").textContent = "Configure your Firebase Web API Key and Web App ID first.";
+    return;
+  }
+  await signInWithPopup(auth, new GoogleAuthProvider());
+});
+
+el("signOutBtn").addEventListener("click", async () => {
+  if (auth) await signOut(auth);
+});
+
+el("companySelect").addEventListener("change", async (e) => {
+  const found = companies.find((c) => c.id === e.target.value);
+  if (found) await loadCompanyData(found);
+});
+
+el("productSearch").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  renderProducts(
+    cachedProducts.filter(
+      (p) => (p.name || "").toLowerCase().includes(q) || (p.sku || "").toLowerCase().includes(q)
+    )
+  );
+});
+
+el("toggleConfigBtn").addEventListener("click", () => el("configSection").classList.add("hidden"));
+el("decryptBackupBtn").addEventListener("click", decryptStkbkpFile);
+
+el("firebaseConfigForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const cfg = {
+    apiKey: el("cfgApiKey").value.trim(),
+    authDomain: el("cfgAuthDomain").value.trim(),
+    appId: el("cfgAppId").value.trim(),
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  await tryInitFirebase(cfg);
+});
+
+// Auto-connect via Firebase Hosting reserved init.json or saved local config
+(async () => {
+  try {
+    const hostingRes = await fetch("/__/firebase/init.json");
+    if (hostingRes.ok) {
+      const cfg = await hostingRes.json();
+      if (await tryInitFirebase(cfg)) return;
+    }
+  } catch (_) {}
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    try {
+      await tryInitFirebase(JSON.parse(saved));
+    } catch (_) {}
+  }
+})();

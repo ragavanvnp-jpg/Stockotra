@@ -1,0 +1,277 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.i18n.LocalStockoraStrings
+import com.example.core.sync.DeviceIdentityHelper
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.SyncRecordStatus
+import com.example.domain.model.TenantStatus
+import com.example.domain.model.formatCompanyDate
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.*
+import com.example.ui.viewmodel.SaasAdminSnapshot
+import com.example.ui.viewmodel.WorkspaceSnapshot
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SyncMonitorScreen(
+    snapshot: WorkspaceSnapshot,
+    saasSnapshot: SaasAdminSnapshot,
+    isNetworkOnline: Boolean,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onSyncNow: () -> Unit,
+    onRetryFailed: () -> Unit,
+    onDismissQueueItem: (String) -> Unit
+) {
+    val strings = LocalStockoraStrings.current
+    val company = snapshot.activeCompany ?: return
+    val context = LocalContext.current
+    val deviceMeta = remember { DeviceIdentityHelper.getDeviceMetadata(context) }
+    val activeLang = AppLanguage.fromCode(snapshot.userProfile?.languageCode ?: company.languageCode)
+
+    val pendingTx = snapshot.offlineQueue.count { it.syncState == "PENDING" || it.syncState == "SYNCING" }
+    val syncedTx = snapshot.offlineQueue.count { it.syncState == "SYNCED" }
+    val failedTx = snapshot.offlineQueue.count { it.syncState == "FAILED" }
+    val reviewTx = snapshot.offlineQueue.count { it.syncState == "REQUIRES_REVIEW" || it.syncState == "CONFLICT" }
+    val pendingPunches = snapshot.offlineAttendancePunches.count { it.syncState != "SYNCED" }
+    val pendingDeliveries = snapshot.offlineDeliveryUpdates.count { it.syncState != "SYNCED" }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = { Text(strings.syncMonitor, fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("sync_monitor_back")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = if (isNetworkOnline) EmeraldSoft.copy(alpha = 0.45f) else AmberSoft,
+                    border = BorderStroke(1.dp, if (isNetworkOnline) EmeraldSuccess else AmberWarning)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    if (isNetworkOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                                    contentDescription = null,
+                                    tint = if (isNetworkOnline) EmeraldSuccess else AmberWarning
+                                )
+                                Text(
+                                    if (isNetworkOnline) "Online • WorkManager Auto-Sync Ready" else "Offline • Local Queue Active",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            StatusPill(
+                                text = TenantStatus.fromRaw(company.status).label,
+                                containerColor = ElectricBlueSoft,
+                                contentColor = RoyalBlue
+                            )
+                        }
+                        Text(
+                            "Device: ${deviceMeta.deviceName} (${deviceMeta.osVersion}) • Build v${deviceMeta.appVersion}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onSyncNow,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("sync_monitor_sync_now")
+                            ) {
+                                Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.syncNow)
+                            }
+                            OutlinedButton(
+                                onClick = onRetryFailed,
+                                enabled = !isBusy && (failedTx + reviewTx > 0),
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("sync_monitor_retry")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry Failed")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QueueStatCard("Pending", pendingTx + pendingPunches + pendingDeliveries, AmberWarning, Modifier.weight(1f))
+                    QueueStatCard("Synced", syncedTx, EmeraldSuccess, Modifier.weight(1f))
+                    QueueStatCard("Failed", failedTx, CrimsonDanger, Modifier.weight(1f))
+                    QueueStatCard("Review", reviewTx, PremiumOrange, Modifier.weight(1f))
+                }
+            }
+
+            if (saasSnapshot.syncCursors.isNotEmpty()) {
+                item { SectionHeader(title = "Two-Way Sync Cursors", subtitle = "Background WorkManager checkpoints") }
+                items(saasSnapshot.syncCursors, key = { it.cursorKey }) { cursor ->
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(cursor.collectionName.uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                StatusPill(
+                                    text = cursor.lastHealthStatus,
+                                    containerColor = if (cursor.lastHealthStatus == "HEALTHY") EmeraldSoft else AmberSoft,
+                                    contentColor = if (cursor.lastHealthStatus == "HEALTHY") Color(0xFF065F46) else Color(0xFF92400E)
+                                )
+                            }
+                            Text(
+                                "${cursor.lastHealthMessage ?: ""} • ${formatCompanyDate(cursor.lastSyncedEpochMs, "yyyy-MM-dd HH:mm", activeLang)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                SectionHeader(
+                    title = "Offline Queue Inspector",
+                    subtitle = "${snapshot.offlineQueue.size} transaction(s) • $pendingPunches punch(es) • $pendingDeliveries delivery update(s)"
+                )
+            }
+
+            if (snapshot.offlineQueue.isEmpty() && pendingPunches == 0 && pendingDeliveries == 0) {
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldSuccess)
+                            Text("All local operations are synchronized cleanly.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            } else {
+                items(snapshot.offlineQueue, key = { it.clientOfflineId }) { item ->
+                    val status = SyncRecordStatus.fromRaw(item.syncState)
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("${item.txType} • ${item.referenceNo}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${item.productName ?: "Ledger"} • Qty ${item.quantity} • Attempts: ${item.attempts}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                item.lastError?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                StatusPill(
+                                    text = status.label,
+                                    containerColor = when (status) {
+                                        SyncRecordStatus.SYNCED -> EmeraldSoft
+                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonSoft
+                                        else -> AmberSoft
+                                    },
+                                    contentColor = when (status) {
+                                        SyncRecordStatus.SYNCED -> Color(0xFF065F46)
+                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonDanger
+                                        else -> Color(0xFF92400E)
+                                    }
+                                )
+                                if (status == SyncRecordStatus.SYNCED || status == SyncRecordStatus.FAILED) {
+                                    TextButton(onClick = { onDismissQueueItem(item.clientOfflineId) }) {
+                                        Text("Clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueStatCard(title: String, count: Int, accent: Color, modifier: Modifier = Modifier) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("$count", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = accent)
+            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

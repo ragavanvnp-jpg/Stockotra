@@ -736,4 +736,288 @@ test("v3 Enterprise RBAC: Owner view-only on fleet/sales/deliveries/accounts, dr
   );
 });
 
+test("v4 SaaS: 21 languages, 6 subscription tiers, v4 Product/Category fields, and Super Admin privacy gated by Support Grant", async () => {
+  const OWNER_UID = "v4_owner";
+  const SUPER_UID = "v4_super_admin";
+  const t = pastTime();
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID, { superAdmin: true }).firestore();
+
+  // Create company with v4 language ('ja'), v4 plan ('PROFESSIONAL'), and v4 fields
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").set({
+      name: "Tokyo Global Trading KK",
+      industryType: "WHOLESALE",
+      ownerId: OWNER_UID,
+      memberUids: [OWNER_UID],
+      status: "ACTIVE",
+      subscriptionPlan: "PROFESSIONAL",
+      currencyCode: "JPY",
+      taxRatePercent: 10.0,
+      languageCode: "ja",
+      enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "SALES", "PURCHASES"],
+      billingCycle: "YEARLY",
+      subscriptionExpiresAtEpochMs: Date.now() + 86400000 * 30,
+      driveBackupSchedule: "DAILY",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Category with sortOrder and Product with minStock/maxStock/reservedStock/damagedStock
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").collection("categories").doc("cat_1").set({
+      companyId: "cmp_v4",
+      name: "Industrial Cylinders",
+      sortOrder: 10,
+      memberUids: [OWNER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").collection("products").doc("prd_v4").set({
+      companyId: "cmp_v4",
+      sku: "TYO-101",
+      name: "Propane 20kg Tank",
+      unitOfMeasure: "CYL",
+      costPrice: 3000.0,
+      sellingPrice: 4800.0,
+      taxRatePercent: 10.0,
+      stockQuantity: 100,
+      reorderLevel: 20,
+      minStock: 10,
+      maxStock: 500,
+      reservedStock: 5,
+      damagedStock: 1,
+      trackBatch: false,
+      trackSerial: true,
+      active: true,
+      memberUids: [OWNER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Super Admin CAN read top-level company registry, but is STRICTLY DENIED reading private products without support grant
+  await assertSucceeds(superDb.collection("companies").doc("cmp_v4").get());
+  await assertFails(superDb.collection("companies").doc("cmp_v4").collection("products").doc("prd_v4").get());
+  await assertFails(superDb.collection("companies").doc("cmp_v4").collection("products").get());
+
+  // Company Owner creates time-bounded support grant and links activeSupportGrantId on company
+  const futureExpiry = Date.now() + 3600 * 1000;
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").collection("supportGrants").doc("supg_1").set({
+      companyId: "cmp_v4",
+      supportAgentUid: SUPER_UID,
+      authorizedByUid: OWNER_UID,
+      authorizedByName: "V4 Owner",
+      reason: "Troubleshoot barcode sync issue",
+      status: "ACTIVE",
+      grantedAtEpochMs: Date.now() - 1000,
+      expiresAtEpochMs: futureExpiry,
+      memberUids: [OWNER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").update({
+      activeSupportGrantId: "supg_1",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // Now Super Admin CAN read private products via active time-bounded support grant
+  await assertSucceeds(superDb.collection("companies").doc("cmp_v4").collection("products").doc("prd_v4").get());
+  await assertSucceeds(superDb.collection("companies").doc("cmp_v4").collection("products").get());
+
+  // Super Admin CANNOT mutate private products even with support grant
+  await assertFails(superDb.collection("companies").doc("cmp_v4").collection("products").doc("prd_v4").delete());
+
+  // Owner revokes support grant -> Super Admin access is immediately denied again
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4").collection("supportGrants").doc("supg_1").update({
+      status: "REVOKED",
+      revokedAtEpochMs: Date.now() - 100,
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertFails(superDb.collection("companies").doc("cmp_v4").collection("products").doc("prd_v4").get());
+});
+
+test("v4 SaaS: Devices, Subscriptions, Encrypted Backups, Custom Domains, and Non-Destructive Read-Only Expired Mode", async () => {
+  const OWNER_UID = "v4b_owner";
+  const STAFF_UID = "v4b_staff";
+  const members = [OWNER_UID, STAFF_UID];
+  const t = pastTime();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_v4b").set({
+      name: "Riyadh Supply Ltd",
+      industryType: "DISTRIBUTION",
+      ownerId: OWNER_UID,
+      memberUids: members,
+      status: "ACTIVE",
+      subscriptionPlan: "BUSINESS",
+      currencyCode: "SAR",
+      taxRatePercent: 15.0,
+      languageCode: "fa",
+      enabledModules: ["DASHBOARD", "PRODUCT_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_v4b").collection("members").doc(STAFF_UID).set({
+      companyId: "cmp_v4b",
+      userId: STAFF_UID,
+      displayName: "Warehouse Staff",
+      role: "STAFF",
+      permissions: ["VIEW", "CREATE", "PRINT"],
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_v4b").collection("products").doc("prd_read").set({
+      companyId: "cmp_v4b",
+      sku: "RUH-01",
+      name: "Preserved Archive Item",
+      unitOfMeasure: "BOX",
+      costPrice: 10.0,
+      sellingPrice: 15.0,
+      taxRatePercent: 15.0,
+      stockQuantity: 42,
+      reorderLevel: 5,
+      trackBatch: false,
+      trackSerial: false,
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+
+  // Staff registers own device; cannot self-revoke or un-revoke
+  await assertSucceeds(
+    staffDb.collection("companies").doc("cmp_v4b").collection("devices").doc("dev_staff_1").set({
+      companyId: "cmp_v4b",
+      deviceId: "dev_staff_1",
+      deviceName: "Samsung Galaxy Tab",
+      osVersion: "Android 15",
+      appVersion: "4.0.0",
+      assignedUserUid: STAFF_UID,
+      assignedUserName: "Warehouse Staff",
+      approvalStatus: "ACTIVE",
+      lastSyncEpochMs: Date.now() - 1000,
+      pendingQueueCount: 0,
+      failedQueueCount: 0,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_v4b").collection("devices").doc("dev_staff_1").update({
+      approvalStatus: "REVOKED",
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").collection("devices").doc("dev_staff_1").update({
+      approvalStatus: "REVOKED",
+      updatedAt: pastTime(400),
+    })
+  );
+
+  // Owner logs AES-256-GCM encrypted backup metadata & custom domain
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").collection("backups").doc("bkp_1").set({
+      companyId: "cmp_v4b",
+      backupLabel: "Nightly Encrypted Vault",
+      destination: "GOOGLE_DRIVE_APPDATA",
+      scheduleMode: "DAILY",
+      sha256Checksum: "a".repeat(64),
+      encryptionAlg: "AES-256-GCM",
+      sizeBytes: 4096,
+      totalRecords: 120,
+      status: "UPLOADED",
+      createdByUid: OWNER_UID,
+      createdByName: "Owner",
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").collection("customDomains").doc("dom_1").set({
+      companyId: "cmp_v4b",
+      hostname: "erp.riyadhsupply.example",
+      verificationToken: "stockora-verify=1234567890",
+      verificationStatus: "PENDING_DNS",
+      tlsStatus: "PENDING_PROVISION",
+      primaryDomain: true,
+      redirectToPrimary: true,
+      configuredByUid: OWNER_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Mark tenant EXPIRED -> reads & subscription renewal STILL succeed, operational writes are DENIED (non-destructive read-only)
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").update({
+      status: "EXPIRED",
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertSucceeds(staffDb.collection("companies").doc("cmp_v4b").collection("products").doc("prd_read").get());
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_v4b").collection("products").doc("prd_new").set({
+      companyId: "cmp_v4b",
+      sku: "RUH-02",
+      name: "Blocked Write",
+      unitOfMeasure: "PCS",
+      costPrice: 5.0,
+      sellingPrice: 8.0,
+      taxRatePercent: 15.0,
+      stockQuantity: 10,
+      reorderLevel: 2,
+      trackBatch: false,
+      trackSerial: false,
+      active: true,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  // Owner can still renew subscription back to ACTIVE
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").collection("subscriptions").doc("current").set({
+      companyId: "cmp_v4b",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 86400000 * 365,
+      gracePeriodDays: 7,
+      autoRenew: true,
+      priceAmount: 1990.0,
+      currencyCode: "USD",
+      maxUsers: 500,
+      maxBranches: 100,
+      maxDevices: 250,
+      maxStorageMb: 102400,
+      renewalReminderSent: false,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+});
+
 

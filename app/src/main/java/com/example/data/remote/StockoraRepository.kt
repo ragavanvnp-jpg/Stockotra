@@ -377,7 +377,9 @@ class StockoraRepository(
         observeTenantCollection(companyId, "members", userId)
 
     fun observeCategories(companyId: String, userId: String): Flow<List<CategoryDoc>> =
-        observeTenantCollection(companyId, "categories", userId)
+        observeTenantCollection<CategoryDoc>(companyId, "categories", userId).map { list ->
+            list.sortedWith(compareBy<CategoryDoc> { it.sortOrder }.thenBy { it.name.lowercase() })
+        }
 
     fun observeProducts(companyId: String, userId: String): Flow<List<ProductDoc>> =
         observeTenantCollection<ProductDoc>(companyId, "products", userId).map { list ->
@@ -427,6 +429,9 @@ class StockoraRepository(
 
     fun observeOfflineQueue(companyId: String): Flow<List<OfflineQueueEntity>> =
         dao.observeQueueForCompany(companyId)
+
+    fun observeSyncCursors(companyId: String): Flow<List<com.example.data.local.SyncCursorEntity>> =
+        dao.observeSyncCursors(companyId)
 
     // --- TENANT CRUD MUTATIONS ---
 
@@ -525,6 +530,7 @@ class StockoraRepository(
             } else {
                 val updates = mutableMapOf<String, Any>(
                     "name" to payload.name.take(80),
+                    "sortOrder" to payload.sortOrder,
                     "memberUids" to memberUids,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -548,6 +554,9 @@ class StockoraRepository(
         actorName: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        if (TenantStatus.fromRaw(company.status).isWriteRestricted()) {
+            return Result.failure(IllegalStateException("Workspace is in read-only mode (${company.status}). Renew or activate subscription to modify products."))
+        }
         val prodId = product.id.ifBlank { "prd_${UUID.randomUUID().toString().replace("-", "").take(12)}" }
         val path = "companies/${company.id}/products/$prodId"
         return try {
@@ -574,6 +583,10 @@ class StockoraRepository(
                     "memberUids" to memberUids,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                payload.minStock?.let { updates["minStock"] = it.coerceAtLeast(0L) }
+                payload.maxStock?.let { updates["maxStock"] = it.coerceAtLeast(0L) }
+                if (payload.reservedStock > 0L) updates["reservedStock"] = payload.reservedStock
+                if (payload.damagedStock > 0L) updates["damagedStock"] = payload.damagedStock
                 payload.barcode?.takeIf { it.isNotBlank() }?.let { updates["barcode"] = it.take(128) }
                 payload.categoryId?.takeIf { it.isNotBlank() }?.let { updates["categoryId"] = it.take(128) }
                 payload.categoryName?.takeIf { it.isNotBlank() }?.let { updates["categoryName"] = it.take(80) }
@@ -696,6 +709,10 @@ class StockoraRepository(
             ?: "tx_${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
         if (!isNetworkConnected()) {
+            val deviceMeta = com.example.core.sync.DeviceIdentityHelper.getDeviceMetadata(appContext)
+            val checksum = com.example.core.sync.DeviceIdentityHelper.sha256Hex(
+                "$offlineId|${company.id}|${tx.referenceNo}|${tx.txType}|${tx.quantity}|${tx.totalAmount}"
+            )
             val queued = OfflineQueueEntity(
                 clientOfflineId = offlineId,
                 companyId = company.id,
@@ -717,9 +734,13 @@ class StockoraRepository(
                 notes = tx.notes,
                 createdByUid = uid,
                 createdByName = actorName,
-                syncState = "PENDING"
+                syncState = "PENDING",
+                deviceId = deviceMeta.deviceId,
+                payloadVersion = 1,
+                checksumSha256 = checksum
             )
             dao.upsertQueueItem(queued)
+            com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
             return Result.success("QUEUED_OFFLINE:$offlineId")
         }
 
@@ -728,6 +749,9 @@ class StockoraRepository(
 
     suspend fun syncPendingOfflineQueue(company: CompanyDoc, actorName: String): Result<Int> {
         if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
+        if (TenantStatus.fromRaw(company.status).isWriteRestricted()) {
+            return Result.failure(IllegalStateException("Subscription is ${company.status}. Writes are paused safely until reactivated."))
+        }
         val pending = dao.getPendingQueue(company.id)
         var syncedCount = 0
         for (item in pending) {
@@ -758,19 +782,27 @@ class StockoraRepository(
             )
             val res = syncTransactionToCloud(company, tx, actorName)
             if (res.isSuccess) {
-                dao.updateQueueState(item.clientOfflineId, "SYNCED", null)
+                dao.updateQueueState(item.clientOfflineId, "SYNCED", null, System.currentTimeMillis())
                 syncedCount++
             } else {
                 val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Sync error"
-                val conflictState = if (errMsg.contains("insufficient", ignoreCase = true) || errMsg.contains("stock", ignoreCase = true)) {
-                    "CONFLICT"
+                val conflictState = if (errMsg.contains("insufficient", ignoreCase = true) ||
+                    errMsg.contains("stock", ignoreCase = true) ||
+                    errMsg.contains("conflict", ignoreCase = true)
+                ) {
+                    "REQUIRES_REVIEW"
                 } else {
                     "FAILED"
                 }
-                dao.updateQueueState(item.clientOfflineId, conflictState, errMsg)
+                dao.updateQueueState(item.clientOfflineId, conflictState, errMsg, null)
             }
         }
         return Result.success(syncedCount)
+    }
+
+    suspend fun retryFailedAndReviewSync(companyId: String) {
+        dao.resetFailedAndReviewItemsForRetry(companyId)
+        com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
     }
 
     suspend fun dismissQueueItem(clientOfflineId: String) {

@@ -31,19 +31,24 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun multilingualLocalization_supportsAllSixLanguagesAndRtl() {
-        assertEquals(6, AppLanguage.entries.size)
+    fun multilingualLocalization_supportsAllTwentyOneLanguagesAndRtl() {
+        assertEquals(21, AppLanguage.entries.size)
         assertTrue(AppLanguage.AR.isRtl)
+        assertTrue(AppLanguage.UR.isRtl)
         assertTrue(AppLanguage.PS.isRtl)
+        assertTrue(AppLanguage.FA.isRtl)
         assertFalse(AppLanguage.EN.isRtl)
         assertFalse(AppLanguage.TA.isRtl)
         assertFalse(AppLanguage.ML.isRtl)
         assertFalse(AppLanguage.HI.isRtl)
+        assertFalse(AppLanguage.JA.isRtl)
 
         AppLanguage.entries.forEach { lang ->
             val strings = StockoraLocalization.stringsFor(lang)
             assertTrue(strings.signInWithGoogle.isNotBlank())
             assertTrue(strings.tagline.isNotBlank())
+            assertTrue(strings.syncMonitor.isNotBlank())
+            assertTrue(strings.driveBackup.isNotBlank())
         }
     }
 
@@ -605,5 +610,50 @@ class ExampleUnitTest {
         assertTrue(adminSnap.canManageStaffMaster)
         assertTrue(adminSnap.canManageVehicles)
         assertTrue(adminSnap.canManageSalesAndCustomers)
+    }
+
+    @Test
+    fun v4SaasEntitlements_subscriptionPlansTenantStatusesSupportGrantsAndProductFields() {
+        assertEquals(6, SubscriptionPlan.entries.size)
+        assertTrue(SubscriptionPlan.ENTERPRISE.maxUsers > SubscriptionPlan.BUSINESS.maxUsers)
+        assertTrue(SubscriptionPlan.BUSINESS.maxDevices > SubscriptionPlan.STARTER.maxDevices)
+
+        assertFalse(TenantStatus.ACTIVE.isWriteRestricted())
+        assertFalse(TenantStatus.TRIAL.isWriteRestricted())
+        assertTrue(TenantStatus.EXPIRED.isWriteRestricted())
+        assertTrue(TenantStatus.SUSPENDED.isWriteRestricted())
+        assertTrue(TenantStatus.CANCELLED.isWriteRestricted())
+
+        val now = 1_750_000_000_000L
+        val activeGrant = SupportAccessGrantDoc(
+            id = "supg_1",
+            companyId = "cmp_1",
+            supportAgentUid = "sa_1",
+            status = SupportAccessStatus.ACTIVE.name,
+            grantedAtEpochMs = now - 10_000L,
+            expiresAtEpochMs = now + 3_600_000L
+        )
+        assertTrue(activeGrant.isCurrentlyActive(now))
+        assertFalse(activeGrant.isCurrentlyActive(now + 4_000_000L))
+        assertFalse(activeGrant.copy(status = SupportAccessStatus.REVOKED.name).isCurrentlyActive(now))
+        assertFalse(activeGrant.copy(revokedAtEpochMs = now - 100L).isCurrentlyActive(now))
+
+        val catMap = CategoryDoc(companyId = "cmp_1", name = "Cylinders", sortOrder = 5, memberUids = listOf("u1")).toCreateMap()
+        assertEquals(5, catMap["sortOrder"])
+
+        val prodMap = ProductDoc(
+            companyId = "cmp_1",
+            sku = "SKU-V4",
+            name = "Gas Valve",
+            minStock = 5L,
+            maxStock = 200L,
+            reservedStock = 12L,
+            damagedStock = 2L,
+            memberUids = listOf("u1")
+        ).toCreateMap()
+        assertEquals(5L, prodMap["minStock"])
+        assertEquals(200L, prodMap["maxStock"])
+        assertEquals(12L, prodMap["reservedStock"])
+        assertEquals(2L, prodMap["damagedStock"])
     }
 }

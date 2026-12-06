@@ -30,6 +30,8 @@ import com.example.data.local.StockoraDatabase
 import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
+import com.example.data.remote.StockoraSaasAdminRepository
+import com.example.data.sync.StockoraSyncScheduler
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TransactionType
@@ -40,6 +42,7 @@ import com.example.ui.components.StockoraBrandBadge
 import com.example.ui.screens.*
 import com.example.ui.theme.StockoraTheme
 import com.example.ui.viewmodel.StockoraAiViewModel
+import com.example.ui.viewmodel.StockoraSaasViewModel
 import com.example.ui.viewmodel.StockoraViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WorkspaceSnapshot
@@ -68,7 +71,10 @@ enum class StockoraSubRoute {
     CUSTOMERS,
     SALES_BILLING,
     DELIVERIES,
-    ACCOUNTS_EXPENSES
+    ACCOUNTS_EXPENSES,
+    SYNC_MONITOR,
+    DEVICES_SUBSCRIPTIONS,
+    DRIVE_BACKUP
 }
 
 class MainActivity : ComponentActivity() {
@@ -188,6 +194,25 @@ private fun AuthenticatedWorkspaceShell(
         }
     )
     val aiViewModel: StockoraAiViewModel = viewModel(key = "ai_$currentUserId")
+    val saasViewModel: StockoraSaasViewModel = viewModel(
+        key = "saas_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val dao = StockoraDatabase.getInstance(app).stockoraDao()
+                StockoraSaasViewModel(
+                    appContext = app,
+                    coreRepo = StockoraRepository(db = db, dao = dao, appContext = app),
+                    opsRepo = StockoraOperationsRepository(db = db, dao = dao, appContext = app, auth = Firebase.auth),
+                    entRepo = StockoraEnterpriseRepository(db = db, dao = dao, appContext = app, auth = Firebase.auth),
+                    saasRepo = StockoraSaasAdminRepository(db = db, appContext = app, auth = Firebase.auth),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
@@ -195,9 +220,24 @@ private fun AuthenticatedWorkspaceShell(
     val isSuperAdmin by viewModel.isSuperAdmin.collectAsStateWithLifecycle()
     val verifiedOperatorMember by viewModel.verifiedOperatorMember.collectAsStateWithLifecycle()
 
+    val saasSnapshot by saasViewModel.saasSnapshot.collectAsStateWithLifecycle()
+    val saasBanner by saasViewModel.saasBanner.collectAsStateWithLifecycle()
+    val saasBusy by saasViewModel.isBusy.collectAsStateWithLifecycle()
+    val appReleaseMetadata by saasViewModel.appReleaseMetadata.collectAsStateWithLifecycle()
+    val localBackupFiles by saasViewModel.localBackupFiles.collectAsStateWithLifecycle()
+    val driveBackupFiles by saasViewModel.driveBackupFiles.collectAsStateWithLifecycle()
+    val pendingRestorePreview by saasViewModel.pendingRestorePreview.collectAsStateWithLifecycle()
+
     val snapshot = (uiState as? UiState.Success)?.data
     val activeCompany = snapshot?.activeCompany
     val profile = snapshot?.userProfile
+
+    LaunchedEffect(currentUserId) {
+        StockoraSyncScheduler.schedulePeriodicSync(context)
+    }
+    LaunchedEffect(activeCompany?.id) {
+        saasViewModel.setActiveCompany(activeCompany, currentUserDisplayName)
+    }
 
     val activeLanguage = AppLanguage.fromCode(
         profile?.languageCode ?: activeCompany?.languageCode ?: fallbackLanguage.code
@@ -225,6 +265,12 @@ private fun AuthenticatedWorkspaceShell(
                 bannerMessage?.let { msg ->
                     snackbarHostState.showSnackbar(msg)
                     viewModel.clearBanner()
+                }
+            }
+            LaunchedEffect(saasBanner) {
+                saasBanner?.let { msg ->
+                    snackbarHostState.showSnackbar(msg)
+                    saasViewModel.clearBanner()
                 }
             }
 
@@ -602,6 +648,79 @@ private fun AuthenticatedWorkspaceShell(
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
 
+                                        StockoraSubRoute.SYNC_MONITOR -> SyncMonitorScreen(
+                                            snapshot = data,
+                                            saasSnapshot = saasSnapshot,
+                                            isNetworkOnline = viewModel.isNetworkOnline(),
+                                            isBusy = isBusy || saasBusy,
+                                            onBack = { activeSubRoute = null },
+                                            onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany, data.deliveries) },
+                                            onRetryFailed = { saasViewModel.retryFailedSync(data.activeCompany, currentUserDisplayName) },
+                                            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) }
+                                        )
+
+                                        StockoraSubRoute.DEVICES_SUBSCRIPTIONS -> DeviceSubscriptionAdminScreen(
+                                            snapshot = data,
+                                            saasSnapshot = saasSnapshot,
+                                            appReleaseMetadata = appReleaseMetadata,
+                                            isBusy = saasBusy,
+                                            onBack = { activeSubRoute = null },
+                                            onUpdateDeviceStatus = { dev, st ->
+                                                saasViewModel.updateDeviceStatus(data.activeCompany, dev, st, currentUserDisplayName)
+                                            },
+                                            onUpdateSubscription = { plan, cycle, st ->
+                                                saasViewModel.updateSubscription(data.activeCompany, plan, cycle, st, currentUserDisplayName)
+                                            },
+                                            onGrantSupportAccess = { uid, email, reason, hours ->
+                                                saasViewModel.grantSupportAccess(data.activeCompany, uid, email, reason, hours, currentUserDisplayName)
+                                            },
+                                            onRevokeSupportAccess = { grant ->
+                                                saasViewModel.revokeSupportAccess(data.activeCompany, grant, currentUserDisplayName)
+                                            },
+                                            onSaveCustomDomain = { host ->
+                                                saasViewModel.saveCustomDomain(data.activeCompany, host, currentUserDisplayName)
+                                            },
+                                            onPostAnnouncement = { title, body, cat, prio ->
+                                                saasViewModel.postAnnouncement(data.activeCompany, title, body, cat, prio, currentUserDisplayName)
+                                            },
+                                            onCheckAppUpdates = { saasViewModel.checkAppUpdates() }
+                                        )
+
+                                        StockoraSubRoute.DRIVE_BACKUP -> DriveBackupScreen(
+                                            snapshot = data,
+                                            saasSnapshot = saasSnapshot,
+                                            localBackupFiles = localBackupFiles,
+                                            driveBackupFiles = driveBackupFiles,
+                                            pendingRestorePreview = pendingRestorePreview,
+                                            isBusy = saasBusy,
+                                            onBack = { activeSubRoute = null },
+                                            onCreateLocalBackup = { pass, sched ->
+                                                saasViewModel.createEncryptedLocalBackup(data, pass, sched, currentUserDisplayName)
+                                            },
+                                            onUploadDriveBackup = { pass, token, sched ->
+                                                saasViewModel.uploadEncryptedBackupToDrive(data, pass, token, sched, currentUserDisplayName)
+                                            },
+                                            onRefreshDriveList = { token -> saasViewModel.refreshDriveBackups(token) },
+                                            onInspectDriveBackup = { token, fileId, pass ->
+                                                saasViewModel.inspectDriveBackup(token, fileId, pass)
+                                            },
+                                            onInspectBytesForRestore = { bytes, pass ->
+                                                saasViewModel.inspectBackupBytes(bytes, pass)
+                                            },
+                                            onConfirmRestore = { summary ->
+                                                saasViewModel.executeNonDestructiveRestore(
+                                                    company = data.activeCompany,
+                                                    summary = summary,
+                                                    existingSuppliers = data.suppliers,
+                                                    existingCustomers = data.customers,
+                                                    existingVehicles = data.vehicles,
+                                                    actorName = currentUserDisplayName
+                                                )
+                                            },
+                                            onDismissRestorePreview = { saasViewModel.clearRestorePreview() },
+                                            onShowMessage = { viewModel.showBanner(it) }
+                                        )
+
                                         null -> when (activeTab) {
                                             StockoraTab.DASHBOARD -> DashboardScreen(
                                                 snapshot = data,
@@ -633,6 +752,9 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenDeliveries = { activeSubRoute = StockoraSubRoute.DELIVERIES },
                                                 onOpenAccountsExpenses = { activeSubRoute = StockoraSubRoute.ACCOUNTS_EXPENSES },
                                                 onOpenStaffPinSwitcher = { showStaffPinSwitcherDialog = true },
+                                                onOpenSyncMonitor = { activeSubRoute = StockoraSubRoute.SYNC_MONITOR },
+                                                onOpenDevicesSubscriptions = { activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS },
+                                                onOpenDriveBackup = { activeSubRoute = StockoraSubRoute.DRIVE_BACKUP },
                                                 verifiedOperatorMember = verifiedOperatorMember
                                             )
 
@@ -698,6 +820,15 @@ private fun AuthenticatedWorkspaceShell(
                                                 },
                                                 onOpenStaffMaster = {
                                                     activeSubRoute = StockoraSubRoute.STAFF_MASTER
+                                                },
+                                                onOpenSyncMonitor = {
+                                                    activeSubRoute = StockoraSubRoute.SYNC_MONITOR
+                                                },
+                                                onOpenDevicesSubscriptions = {
+                                                    activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS
+                                                },
+                                                onOpenDriveBackup = {
+                                                    activeSubRoute = StockoraSubRoute.DRIVE_BACKUP
                                                 },
                                                 onUpdateTenantAdmin = { cid, st, pl ->
                                                     viewModel.updateTenantAdminStatus(cid, st, pl)

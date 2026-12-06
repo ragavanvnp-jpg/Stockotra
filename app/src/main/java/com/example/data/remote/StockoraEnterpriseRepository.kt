@@ -1300,6 +1300,7 @@ class StockoraEnterpriseRepository(
                     updatedByUid = uid
                 )
             )
+            com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
             return Result.success("QUEUED_OFFLINE:$offId")
         }
 

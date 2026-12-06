@@ -54,6 +54,12 @@ data class CompanyDoc(
     val primaryColorHex: String? = "#2563EB",
     val tagline: String? = null,
     val enabledModules: List<String> = SaasModule.defaultFor(IndustryType.GENERAL_TRADING),
+    val subscriptionExpiresAtEpochMs: Long? = null,
+    val billingCycle: String? = null,
+    val customDomainHost: String? = null,
+    val driveBackupSchedule: String? = null,
+    val lastSyncEpochMs: Long? = null,
+    val activeSupportGrantId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -73,6 +79,12 @@ data class CompanyDoc(
             "primaryColorHex" to primaryColorHex?.takeIf { it.isNotBlank() }?.take(16),
             "tagline" to tagline?.takeIf { it.isNotBlank() }?.take(140),
             "enabledModules" to enabledModules.take(30),
+            "subscriptionExpiresAtEpochMs" to subscriptionExpiresAtEpochMs?.takeIf { it > 0L },
+            "billingCycle" to billingCycle?.takeIf { it.isNotBlank() }?.take(16),
+            "customDomainHost" to customDomainHost?.takeIf { it.isNotBlank() }?.take(120),
+            "driveBackupSchedule" to driveBackupSchedule?.takeIf { it.isNotBlank() }?.take(16),
+            "lastSyncEpochMs" to lastSyncEpochMs?.takeIf { it > 0L },
+            "activeSupportGrantId" to activeSupportGrantId?.takeIf { it.isNotBlank() }?.take(128),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null } as Map<String, Any>
@@ -162,6 +174,7 @@ data class CategoryDoc(
     val parentCategoryId: String? = null,
     val description: String? = null,
     val colorHex: String? = null,
+    val sortOrder: Int = 0,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -173,6 +186,7 @@ data class CategoryDoc(
             "parentCategoryId" to parentCategoryId?.takeIf { it.isNotBlank() }?.take(128),
             "description" to description?.takeIf { it.isNotBlank() }?.take(240),
             "colorHex" to colorHex?.takeIf { it.isNotBlank() }?.take(16),
+            "sortOrder" to sortOrder.takeIf { it != 0 },
             "memberUids" to memberUids.distinct().take(50),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -196,6 +210,10 @@ data class ProductDoc(
     val taxRatePercent: Double = 5.0,
     val stockQuantity: Long = 0L,
     val reorderLevel: Long = 5L,
+    val minStock: Long? = null,
+    val maxStock: Long? = null,
+    val reservedStock: Long = 0L,
+    val damagedStock: Long = 0L,
     val warehouseId: String? = null,
     val trackBatch: Boolean = false,
     val trackSerial: Boolean = false,
@@ -226,6 +244,10 @@ data class ProductDoc(
             "taxRatePercent" to taxRatePercent.coerceIn(0.0, 100.0),
             "stockQuantity" to stockQuantity.coerceAtLeast(0L),
             "reorderLevel" to reorderLevel.coerceAtLeast(0L),
+            "minStock" to minStock?.coerceAtLeast(0L),
+            "maxStock" to maxStock?.coerceAtLeast(0L),
+            "reservedStock" to reservedStock.takeIf { it > 0L },
+            "damagedStock" to damagedStock.takeIf { it > 0L },
             "warehouseId" to warehouseId?.takeIf { it.isNotBlank() }?.take(128),
             "trackBatch" to trackBatch,
             "trackSerial" to trackSerial,

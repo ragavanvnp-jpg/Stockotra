@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STOCKORA — Enterprise Multi-Tenant SaaS Portal</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">S</div>
+        <div>
+          <div class="brand-name">STOCKORA</div>
+          <div class="brand-sub" data-i18n="tagline">One Platform. Every Business. Complete Control.</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <select id="languageSelect" aria-label="Language Selector" class="select"></select>
+        <div id="tenantSwitcherWrap" class="hidden">
+          <select id="companySelect" aria-label="Active Company" class="select"></select>
+        </div>
+        <button id="signInBtn" class="btn btn-primary">Sign in with Google</button>
+        <button id="signOutBtn" class="btn btn-outline hidden">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="readonlyBanner" class="banner banner-warning hidden">
+      <strong id="readonlyBannerTitle">Subscription Read-Only Mode:</strong>
+      <span id="readonlyBannerMsg">Your workspace data is safely preserved. Renew your subscription to resume writes.</span>
+    </div>
+
+    <main class="main-grid">
+      <!-- Firebase Web Config Card (shown until configured or toggleable) -->
+      <section id="configSection" class="card">
+        <div class="card-header">
+          <h2>Firebase Cloud Connection</h2>
+          <span class="pill pill-blue">gen-lang-client-0012111168</span>
+        </div>
+        <p class="muted">
+          Connects directly to STOCKORA's named Firestore Enterprise database
+          (<code>ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500</code>).
+          Paste your Firebase Web App credentials from Firebase Console (or deploy via Firebase Hosting auto-init).
+        </p>
+        <form id="firebaseConfigForm" class="form-grid">
+          <label>
+            <span>Web API Key</span>
+            <input id="cfgApiKey" type="password" placeholder="AIza..." required />
+          </label>
+          <label>
+            <span>Auth Domain</span>
+            <input id="cfgAuthDomain" type="text" value="gen-lang-client-0012111168.firebaseapp.com" required />
+          </label>
+          <label>
+            <span>Web App ID</span>
+            <input id="cfgAppId" type="text" placeholder="1:101429291360:web:..." required />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save & Connect</button>
+            <button type="button" id="toggleConfigBtn" class="btn btn-ghost">Hide</button>
+          </div>
+        </form>
+        <div id="authStatus" class="status-line muted">Not connected yet.</div>
+      </section>
+
+      <!-- Workspace Navigation Tabs -->
+      <nav id="portalNav" class="tabs hidden">
+        <button class="tab active" data-tab="overview" data-i18n="nav_overview">Overview</button>
+        <button class="tab" data-tab="inventory" data-i18n="nav_inventory">Inventory</button>
+        <button class="tab" data-tab="operations" data-i18n="nav_operations">Purchases & Sales</button>
+        <button class="tab" data-tab="devices" data-i18n="nav_devices">Devices & Sync</button>
+        <button class="tab" data-tab="security" data-i18n="nav_security">Support & Domains</button>
+        <button class="tab" data-tab="backup" data-i18n="nav_backup">Backup Decrypt</button>
+        <button class="tab hidden" id="superAdminTabBtn" data-tab="superadmin">Super Admin</button>
+      </nav>
+
+      <!-- Overview Panel -->
+      <section id="tab-overview" class="tab-panel card hidden">
+        <div class="card-header">
+          <div>
+            <h2 id="companyTitle">Workspace Overview</h2>
+            <div id="companyMeta" class="muted">Select a workspace</div>
+          </div>
+          <div class="badge-row">
+            <span id="roleBadge" class="pill pill-orange">ROLE</span>
+            <span id="planBadge" class="pill pill-blue">PLAN</span>
+          </div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Products</div><div id="kpiProducts" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Low Stock Alerts</div><div id="kpiLowStock" class="kpi-val warn">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Sales Documents</div><div id="kpiSales" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Purchase Orders</div><div id="kpiPurchases" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Customers</div><div id="kpiCustomers" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Active Deliveries</div><div id="kpiDeliveries" class="kpi-val">0</div></div>
+        </div>
+        <div class="subgrid">
+          <div class="subcard">
+            <h3>Enabled SaaS Modules</h3>
+            <div id="modulesList" class="chip-wrap"></div>
+          </div>
+          <div class="subcard">
+            <h3>Announcements</h3>
+            <ul id="announcementsList" class="clean-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Inventory Panel -->
+      <section id="tab-inventory" class="tab-panel card hidden">
+        <div class="card-header">
+          <h2>Products & Stock Levels</h2>
+          <input id="productSearch" type="search" class="input-sm" placeholder="Search SKU or name..." />
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Stock</th>
+                <th>Reorder</th>
+                <th>Cost</th>
+                <th>Selling</th>
+              </tr>
+            </thead>
+            <tbody id="productsTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Operations Panel -->
+      <section id="tab-operations" class="tab-panel card hidden">
+        <div class="subgrid">
+          <div>
+            <h3>Recent Sales Invoices & Orders</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Doc #</th><th>Customer</th><th>Type</th><th>Total</th></tr></thead>
+                <tbody id="salesTbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h3>Recent Purchase Orders</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>PO #</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead>
+                <tbody id="poTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Devices & Sync Panel -->
+      <section id="tab-devices" class="tab-panel card hidden">
+        <div class="card-header">
+          <h2>Registered Company Devices & Sync Telemetry</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>User</th>
+                <th>OS / App</th>
+                <th>Status</th>
+                <th>Pending Queue</th>
+                <th>Last Sync</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Support Grants & Custom Domains Panel -->
+      <section id="tab-security" class="tab-panel card hidden">
+        <div class="subgrid">
+          <div class="subcard">
+            <h3>Zero-Trust Support Access Grants</h3>
+            <p class="muted">Super Admin has zero access to private company subcollections unless a time-bounded grant below is ACTIVE.</p>
+            <ul id="grantsList" class="clean-list"></ul>
+          </div>
+          <div class="subcard">
+            <h3>Custom White-Label Web Domains</h3>
+            <p class="muted">Point a CNAME record to your STOCKORA web host and add the TXT verification record below.</p>
+            <ul id="domainsList" class="clean-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Offline / Encrypted .stkbkp Backup Inspector (works even before Firebase login!) -->
+      <section id="tab-backup" class="tab-panel card">
+        <div class="card-header">
+          <h2>Encrypted Backup Inspector (<code>.stkbkp</code> AES-256-GCM)</h2>
+          <span class="pill pill-blue">Client-Side WebCrypto</span>
+        </div>
+        <p class="muted">
+          Decrypt and verify SHA-256 integrity of any STOCKORA <code>.stkbkp</code> archive directly in your browser.
+          Passphrases never leave your device.
+        </p>
+        <div class="form-grid">
+          <label>
+            <span>Select <code>.stkbkp</code> File</span>
+            <input id="backupFileInput" type="file" accept=".stkbkp,application/octet-stream,application/json" />
+          </label>
+          <label>
+            <span>Decryption Passphrase</span>
+            <input id="backupPassphrase" type="password" placeholder="Enter backup passphrase" />
+          </label>
+          <div class="form-actions">
+            <button id="decryptBackupBtn" type="button" class="btn btn-orange">Decrypt & Verify SHA-256</button>
+          </div>
+        </div>
+        <pre id="backupPreview" class="code-box hidden"></pre>
+      </section>
+
+      <!-- Super Admin Registry Panel (only visible when token/admins doc grants Super Admin) -->
+      <section id="tab-superadmin" class="tab-panel card hidden">
+        <div class="card-header">
+          <h2>STOCKORA Platform Super Admin Registry</h2>
+          <span class="pill pill-orange">Metadata Only (Privacy Protected)</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Company ID</th><th>Name</th><th>Industry</th><th>Plan</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody id="superAdminCompaniesTbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

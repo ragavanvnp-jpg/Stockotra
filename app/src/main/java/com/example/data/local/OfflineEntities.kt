@@ -25,10 +25,16 @@ data class OfflineQueueEntity(
     val notes: String?,
     val createdByUid: String,
     val createdByName: String?,
-    val syncState: String = "PENDING", // PENDING, SYNCING, CONFLICT, FAILED, SYNCED
+    val syncState: String = "PENDING", // PENDING, SYNCING, REQUIRES_REVIEW, CONFLICT, FAILED, SYNCED
     val attempts: Int = 0,
     val lastError: String? = null,
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    // v4 sync metadata
+    val deviceId: String = "unknown_device",
+    val payloadVersion: Int = 1,
+    val dependencyId: String? = null,
+    val checksumSha256: String? = null,
+    val serverAckEpochMs: Long? = null
 )
 
 @Entity(tableName = "cached_products")
@@ -109,3 +115,14 @@ data class OfflineDeliveryUpdateEntity(
     val lastError: String? = null
 )
 
+@Entity(tableName = "sync_cursors")
+data class SyncCursorEntity(
+    @PrimaryKey val cursorKey: String, // e.g., "$companyId:products"
+    val companyId: String,
+    val collectionName: String,
+    val lastSyncedEpochMs: Long = 0L,
+    val lastPullCount: Int = 0,
+    val lastPushCount: Int = 0,
+    val lastHealthStatus: String = "IDLE",
+    val lastHealthMessage: String? = null
+)
