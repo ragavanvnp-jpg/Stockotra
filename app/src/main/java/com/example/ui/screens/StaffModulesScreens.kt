@@ -74,7 +74,7 @@ fun StaffPinLoginDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Security, contentDescription = null, tint = LemonYellow)
+                Icon(Icons.Default.Security, contentDescription = null, tint = stockoraHighlightTextColor())
                 Text("Staff Individual PIN Login", fontWeight = FontWeight.Bold)
             }
         },
@@ -124,25 +124,25 @@ fun StaffPinLoginDialog(
                     onClick = { showForgotPinHelp = !showForgotPinHelp },
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("Forgot PIN or Locked Out?", color = ElectricLavenderLight)
+                    Text("Forgot PIN or Locked Out?", color = stockoraLavenderTextColor())
                 }
                 if (showForgotPinHelp) {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))) {
                         Text(
                             "For security, PINs are salted & hashed and cannot be recovered. Ask your Company Admin to reset your PIN or unlock your lockout inside Staff Master -> Security.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ElectricLavenderLight,
+                            color = stockoraLavenderTextColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
 
                 errorMsg?.let { msg ->
-                    Surface(shape = MaterialTheme.shapes.small, color = CrimsonSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraDangerBg()) {
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
-                            color = CrimsonOnSoft,
+                            color = stockoraDangerColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -179,7 +179,7 @@ fun StaffPinLoginDialog(
                 }
             ) {
                 if (isSubmitting) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CharcoalBlack)
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 } else {
                     Text("Sign In with PIN")
                 }
@@ -217,14 +217,14 @@ fun StaffPinSwitcherDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (currentVerifiedMember != null) {
-                    Surface(shape = MaterialTheme.shapes.small, color = EmeraldSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraSuccessBg()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Active PIN Operator", style = MaterialTheme.typography.labelSmall, color = EmeraldSuccess)
+                                Text("Active PIN Operator", style = MaterialTheme.typography.labelSmall, color = stockoraSuccessColor())
                                 Text(
                                     "${currentVerifiedMember.displayName} (${currentVerifiedMember.employeeId ?: currentVerifiedMember.userId})",
                                     fontWeight = FontWeight.Bold
@@ -275,12 +275,12 @@ fun StaffPinSwitcherDialog(
                 evalFeedback?.let { eval ->
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = if (eval.allowed) EmeraldSoft else CrimsonSoft
+                        color = if (eval.allowed) stockoraSuccessBg() else stockoraDangerBg()
                     ) {
                         Text(
                             text = eval.message,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (eval.allowed) EmeraldSuccess else CrimsonDanger,
+                            color = if (eval.allowed) stockoraSuccessColor() else stockoraDangerColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -380,7 +380,7 @@ fun ForcePinChangeDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth().testTag("force_pin_confirm_input")
                 )
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -502,11 +502,11 @@ fun StaffMasterScreen(
                 ) {
                     if (snapshot.isViewOnlyOwner) {
                         item {
-                            Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     "Owner Monitoring Mode: View staff profiles, vehicles & login security history (Company Admin manages creation/PIN resets).",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = ElectricLavenderLight,
+                                    color = stockoraLavenderTextColor(),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -527,7 +527,7 @@ fun StaffMasterScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Tenant ID for Staff PIN Login", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(company.id, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = LemonYellow)
+                                    Text(company.id, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                                 }
                                 snapshot.activeMember?.let { me ->
                                     TextButton(onClick = { changingOwnPinFor = me }) {
@@ -553,7 +553,7 @@ fun StaffMasterScreen(
                                 value = "$lockedCount",
                                 subtitle = "5-attempt protection",
                                 icon = Icons.Default.LockClock,
-                                accentColor = if (lockedCount > 0) CrimsonDanger else ElectricLavender,
+                                accentColor = if (lockedCount > 0) stockoraDangerColor() else ElectricLavender,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -633,14 +633,14 @@ fun StaffMasterScreen(
                                             Surface(
                                                 modifier = Modifier.size(48.dp),
                                                 shape = CircleShape,
-                                                color = ElectricLavenderSoft,
+                                                color = stockoraLavenderChipBg(),
                                                 border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f))
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
                                                         member.displayName.take(2).uppercase(),
                                                         fontWeight = FontWeight.Bold,
-                                                        color = LemonYellow
+                                                        color = stockoraHighlightTextColor()
                                                     )
                                                 }
                                             }
@@ -651,8 +651,9 @@ fun StaffMasterScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                                if (!member.employeeId.isNullOrBlank()) {
-                                                    StatusPill(member.employeeId!!, ElectricLavenderSoft, ElectricLavenderLight)
+                                                val empId = member.employeeId
+                                                if (!empId.isNullOrBlank()) {
+                                                    StatusPill(empId, stockoraLavenderChipBg(), stockoraLavenderTextColor())
                                                 }
                                             }
                                             Text(
@@ -668,14 +669,14 @@ fun StaffMasterScreen(
                                         StatusPill(
                                             text = if (isLocked) "LOCKED" else st.label,
                                             containerColor = when {
-                                                isLocked || st == StaffAccountStatus.SUSPENDED || st == StaffAccountStatus.RESIGNED -> CrimsonSoft
-                                                st == StaffAccountStatus.INACTIVE -> AmberSoft
-                                                else -> EmeraldSoft
+                                                isLocked || st == StaffAccountStatus.SUSPENDED || st == StaffAccountStatus.RESIGNED -> stockoraDangerBg()
+                                                st == StaffAccountStatus.INACTIVE -> stockoraWarningBg()
+                                                else -> stockoraSuccessBg()
                                             },
                                             contentColor = when {
-                                                isLocked || st == StaffAccountStatus.SUSPENDED || st == StaffAccountStatus.RESIGNED -> CrimsonDanger
-                                                st == StaffAccountStatus.INACTIVE -> AmberWarning
-                                                else -> EmeraldSuccess
+                                                isLocked || st == StaffAccountStatus.SUSPENDED || st == StaffAccountStatus.RESIGNED -> stockoraDangerColor()
+                                                st == StaffAccountStatus.INACTIVE -> stockoraWarningColor()
+                                                else -> stockoraSuccessColor()
                                             }
                                         )
                                     }
@@ -698,13 +699,13 @@ fun StaffMasterScreen(
                                             label = { Text(if (!member.pinHash.isNullOrBlank()) "PIN Configured" else "No PIN") }
                                         )
                                         if (member.forcePinChange) {
-                                            StatusPill("Force PIN Reset", AmberSoft, AmberWarning)
+                                            StatusPill("Force PIN Reset", stockoraWarningBg(), stockoraWarningColor())
                                         }
                                     }
 
-                                    if (member.lastLoginEpochMs != null) {
+                                    member.lastLoginEpochMs?.let { lastLogin ->
                                         Text(
-                                            "Last PIN verification: ${DateFormat.format("yyyy-MM-dd HH:mm", Date(member.lastLoginEpochMs!!))}",
+                                            "Last PIN verification: ${DateFormat.format("yyyy-MM-dd HH:mm", Date(lastLogin))}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -732,7 +733,7 @@ fun StaffMasterScreen(
                                                 TextButton(
                                                     onClick = { onUnlockOrRevokeSession(member, false, true) }
                                                 ) {
-                                                    Text("Revoke Session", color = CrimsonDanger)
+                                                    Text("Revoke Session", color = stockoraDangerColor())
                                                 }
                                             }
                                         }
@@ -776,14 +777,14 @@ fun StaffMasterScreen(
                                     StatusPill(
                                         text = ev.eventType,
                                         containerColor = when {
-                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> CrimsonSoft
-                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> EmeraldSoft
-                                            else -> ElectricLavenderSoft
+                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> stockoraDangerBg()
+                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> stockoraSuccessBg()
+                                            else -> stockoraLavenderChipBg()
                                         },
                                         contentColor = when {
-                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> CrimsonOnSoft
-                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> EmeraldOnSoft
-                                            else -> ElectricLavenderLight
+                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> stockoraDangerColor()
+                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> stockoraSuccessColor()
+                                            else -> stockoraLavenderTextColor()
                                         }
                                     )
                                 }
@@ -1055,7 +1056,7 @@ private fun StaffEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                validationError?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                validationError?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {

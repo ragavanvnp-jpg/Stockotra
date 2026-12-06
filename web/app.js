@@ -21,6 +21,7 @@ import {
 const PROJECT_ID = "gen-lang-client-0012111168";
 const DATABASE_ID = "ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500";
 const STORAGE_KEY = "stockora_web_firebase_cfg";
+const THEME_KEY = "stockora_web_theme";
 
 const LANGUAGES = [
   { code: "en", label: "English", rtl: false },
@@ -50,8 +51,8 @@ const I18N = {
   en: {
     tagline: "One Platform. Every Business. Complete Control.",
     nav_overview: "Overview",
-    nav_inventory: "Inventory",
-    nav_operations: "Purchases & Sales",
+    nav_inventory: "Inventory & Warehouses",
+    nav_operations: "Purchases, Sales & Transfers",
     nav_devices: "Devices & Sync",
     nav_security: "Support & Domains",
     nav_backup: "Backup Decrypt",
@@ -59,8 +60,8 @@ const I18N = {
   ar: {
     tagline: "منصة واحدة. لكل الأعمال. تحكم كامل.",
     nav_overview: "نظرة عامة",
-    nav_inventory: "المخزون",
-    nav_operations: "المشتريات والمبيعات",
+    nav_inventory: "المخزون والمستودعات",
+    nav_operations: "المشتريات والمبيعات والتحويلات",
     nav_devices: "الأجهزة والمزامنة",
     nav_security: "الدعم والنطاقات",
     nav_backup: "فك تشفير النسخ",
@@ -68,8 +69,8 @@ const I18N = {
   ta: {
     tagline: "ஒரே தளம். அனைத்து வணிகமும். முழு கட்டுப்பாடு.",
     nav_overview: "மேலோட்டம்",
-    nav_inventory: "சரக்கு",
-    nav_operations: "கொள்முதல் & விற்பனை",
+    nav_inventory: "சரக்கு & கிடங்குகள்",
+    nav_operations: "கொள்முதல், விற்பனை & மாற்றம்",
     nav_devices: "சாதனங்கள் & ஒத்திசைவு",
     nav_security: "ஆதரவு & டொமைன்கள்",
     nav_backup: "காப்பு மறைகுறியீடு",
@@ -77,8 +78,8 @@ const I18N = {
   ja: {
     tagline: "ひとつのプラットフォーム。すべてのビジネスを完全に管理。",
     nav_overview: "概要",
-    nav_inventory: "在庫",
-    nav_operations: "購買・販売",
+    nav_inventory: "在庫と倉庫",
+    nav_operations: "購買・販売・移動",
     nav_devices: "デバイスと同期",
     nav_security: "サポートとドメイン",
     nav_backup: "バックアップ復号",
@@ -95,6 +96,21 @@ let activeCompany = null;
 let cachedProducts = [];
 
 const el = (id) => document.getElementById(id);
+
+function initThemeToggle() {
+  const saved = localStorage.getItem(THEME_KEY) || "light";
+  applyTheme(saved === "dark");
+  el("themeToggleBtn").addEventListener("click", () => {
+    const nextDark = !document.body.classList.contains("dark-theme");
+    localStorage.setItem(THEME_KEY, nextDark ? "dark" : "light");
+    applyTheme(nextDark);
+  });
+}
+
+function applyTheme(dark) {
+  document.body.classList.toggle("dark-theme", dark);
+  el("themeToggleBtn").textContent = dark ? "Light Surface" : "Charcoal Dark";
+}
 
 function initLanguageSelector() {
   const select = el("languageSelect");
@@ -181,7 +197,7 @@ async function loadTenantWorkspaces() {
   companies.forEach((c) => {
     const opt = document.createElement("option");
     opt.value = c.id;
-    opt.textContent = `${c.name} (${c.subscriptionPlan})`;
+    opt.textContent = `${c.name} (${c.industryType || "WORKSPACE"})`;
     sel.appendChild(opt);
   });
 
@@ -200,7 +216,7 @@ async function loadCompanyData(company) {
   activeCompany = company;
   el("companyTitle").textContent = company.name;
   el("companyMeta").textContent = `${company.industryType} • ${company.currencyCode} • VAT ${company.taxRatePercent}%`;
-  el("planBadge").textContent = `${company.subscriptionPlan} (${company.status})`;
+  el("statusBadge").textContent = company.status || "ACTIVE";
 
   if (["EXPIRED", "SUSPENDED", "CANCELLED"].includes(company.status)) {
     el("readonlyBanner").classList.remove("hidden");
@@ -227,8 +243,10 @@ async function loadCompanyData(company) {
       .then((s) => s.docs.map((d) => ({ id: d.id, ...d.data() })))
       .catch(() => []);
 
-  const [products, sales, pos, customers, deliveries, devices, grants, domains, announcements] = await Promise.all([
+  const [products, warehouseStock, stockMovements, sales, pos, customers, deliveries, devices, grants, domains, announcements] = await Promise.all([
     subQ("products"),
+    subQ("warehouseStock"),
+    subQ("stockMovements"),
     subQ("salesOrders"),
     subQ("purchaseOrders"),
     subQ("customers"),
@@ -240,15 +258,24 @@ async function loadCompanyData(company) {
   ]);
 
   cachedProducts = products;
+  const stockValuation = products.reduce(
+    (sum, p) => sum + Number(p.stockQuantity || 0) * Number(p.costPrice || 0),
+    0
+  );
   el("kpiProducts").textContent = String(products.length);
-  el("kpiLowStock").textContent = String(products.filter((p) => (p.stockQuantity || 0) <= (p.reorderLevel || 0)).length);
+  el("kpiValuation").textContent = `${company.currencyCode || "AED"} ${stockValuation.toFixed(2)}`;
+  el("kpiLowStock").textContent = String(
+    products.filter((p) => Number(p.stockQuantity || 0) <= Math.max(Number(p.reorderLevel || 0), Number(p.minStock || 0))).length
+  );
+  el("kpiWarehouseBalances").textContent = String(warehouseStock.length);
   el("kpiSales").textContent = String(sales.length);
   el("kpiPurchases").textContent = String(pos.length);
   el("kpiCustomers").textContent = String(customers.length);
   el("kpiDeliveries").textContent = String(deliveries.filter((d) => !["DELIVERED", "CANCELLED"].includes(d.status)).length);
 
   renderProducts(products);
-  renderSalesAndPurchases(sales, pos);
+  renderWarehouseStock(warehouseStock);
+  renderSalesAndPurchases(sales, pos, stockMovements);
   renderDevices(devices);
   renderSecurity(grants, domains, announcements);
 }
@@ -256,12 +283,14 @@ async function loadCompanyData(company) {
 function renderProducts(list) {
   const tbody = el("productsTbody");
   tbody.innerHTML = "";
-  list.slice(0, 100).forEach((p) => {
+  list.slice(0, 120).forEach((p) => {
     const tr = document.createElement("tr");
+    const catLabel = p.subcategoryName ? `${p.categoryName || "-"} › ${p.subcategoryName}` : (p.categoryName || "-");
+    const skuCell = p.barcode ? `<code>${escapeHtml(p.sku)}</code><br/><small class="muted">${escapeHtml(p.barcode)}</small>` : `<code>${escapeHtml(p.sku)}</code>`;
     tr.innerHTML = `
-      <td><code>${escapeHtml(p.sku)}</code></td>
+      <td>${skuCell}</td>
       <td>${escapeHtml(p.name)}</td>
-      <td>${escapeHtml(p.categoryName || "-")}</td>
+      <td>${escapeHtml(catLabel)}</td>
       <td><strong>${p.stockQuantity ?? 0}</strong> ${escapeHtml(p.unitOfMeasure || "")}</td>
       <td>${p.reorderLevel ?? 0}</td>
       <td>${Number(p.costPrice || 0).toFixed(2)}</td>
@@ -270,7 +299,21 @@ function renderProducts(list) {
   });
 }
 
-function renderSalesAndPurchases(sales, pos) {
+function renderWarehouseStock(balances) {
+  const tbody = el("warehouseStockTbody");
+  tbody.innerHTML = "";
+  balances.slice(0, 120).forEach((w) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${escapeHtml(w.locationName || w.locationCode || w.locationId)}</td>
+      <td><code>${escapeHtml(w.productSku)}</code></td>
+      <td>${escapeHtml(w.productName)}</td>
+      <td><strong>${w.quantity ?? 0}</strong></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderSalesAndPurchases(sales, pos, movements) {
   const sBody = el("salesTbody");
   sBody.innerHTML = "";
   sales.slice(0, 30).forEach((s) => {
@@ -285,6 +328,18 @@ function renderSalesAndPurchases(sales, pos) {
     tr.innerHTML = `<td>${escapeHtml(p.poNumber)}</td><td>${escapeHtml(p.supplierName)}</td><td>${escapeHtml(p.status)}</td><td>${Number(p.grandTotal || 0).toFixed(2)}</td>`;
     pBody.appendChild(tr);
   });
+  const mBody = el("movementsTbody");
+  mBody.innerHTML = "";
+  movements.slice(0, 40).forEach((m) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><code>${escapeHtml(m.referenceNo || "-")}</code></td>
+      <td>${escapeHtml(m.movementType)}</td>
+      <td>${escapeHtml(m.productName || m.productSku)}</td>
+      <td>+${m.qtyIn ?? 0} / -${m.qtyOut ?? 0}</td>
+      <td>${escapeHtml(m.notes || "-")}</td>`;
+    mBody.appendChild(tr);
+  });
 }
 
 function renderDevices(devices) {
@@ -297,7 +352,7 @@ function renderDevices(devices) {
       <td>${escapeHtml(d.deviceName)}</td>
       <td>${escapeHtml(d.assignedUserName)}</td>
       <td>${escapeHtml(d.osVersion)} / v${escapeHtml(d.appVersion)}</td>
-      <td><span class="pill ${d.approvalStatus === "REVOKED" ? "pill-orange" : "pill-blue"}">${escapeHtml(d.approvalStatus)}</span></td>
+      <td><span class="pill ${d.approvalStatus === "REVOKED" ? "pill-lemon" : "pill-lavender"}">${escapeHtml(d.approvalStatus)}</span></td>
       <td>${d.pendingQueueCount || 0} pending / ${d.failedQueueCount || 0} err</td>
       <td>${escapeHtml(lastSync)}</td>`;
     tbody.appendChild(tr);
@@ -344,7 +399,6 @@ async function loadSuperAdminDirectory() {
       <td><code>${escapeHtml(d.id)}</code></td>
       <td>${escapeHtml(c.name)}</td>
       <td>${escapeHtml(c.industryType)}</td>
-      <td>${escapeHtml(c.subscriptionPlan)}</td>
       <td>${escapeHtml(c.status)}</td>
       <td><button class="btn btn-ghost sa-toggle" data-id="${escapeHtml(d.id)}" data-next="${nextStatus}">Set ${nextStatus}</button></td>`;
     tbody.appendChild(tr);
@@ -359,7 +413,6 @@ async function loadSuperAdminDirectory() {
   });
 }
 
-// --- Client-side AES-256-GCM .stkbkp Decryption matching EncryptedBackupManager.kt ---
 async function decryptStkbkpFile() {
   const file = el("backupFileInput").files?.[0];
   const passphrase = el("backupPassphrase").value.trim();
@@ -406,6 +459,7 @@ async function decryptStkbkpFile() {
         counts: {
           categories: (payload.categories || []).length,
           locations: (payload.locations || []).length,
+          warehouseStock: (payload.warehouseStock || []).length,
           products: (payload.products || []).length,
           suppliers: (payload.suppliers || []).length,
           customers: (payload.customers || []).length,
@@ -430,7 +484,7 @@ function escapeHtml(val) {
     .replace(/"/g, "&quot;");
 }
 
-// --- Bootstrap ---
+initThemeToggle();
 initLanguageSelector();
 bindTabs();
 
@@ -456,7 +510,10 @@ el("productSearch").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
   renderProducts(
     cachedProducts.filter(
-      (p) => (p.name || "").toLowerCase().includes(q) || (p.sku || "").toLowerCase().includes(q)
+      (p) =>
+        (p.name || "").toLowerCase().includes(q) ||
+        (p.sku || "").toLowerCase().includes(q) ||
+        (p.barcode || "").toLowerCase().includes(q)
     )
   );
 });
@@ -475,7 +532,6 @@ el("firebaseConfigForm").addEventListener("submit", async (e) => {
   await tryInitFirebase(cfg);
 });
 
-// Auto-connect via Firebase Hosting reserved init.json or saved local config
 (async () => {
   try {
     const hostingRes = await fetch("/__/firebase/init.json");

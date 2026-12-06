@@ -134,6 +134,7 @@ fun SmartScannerOverlay(
     val batchItems = remember { mutableStateListOf<ScanResolution>() }
     var lastScanTimeMs by remember { mutableLongStateOf(0L) }
     var lastScannedRaw by remember { mutableStateOf("") }
+    var duplicateWarning by remember { mutableStateOf<String?>(null) }
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -158,11 +159,13 @@ fun SmartScannerOverlay(
         lastResolution = res
         when (mode) {
             ScannerCaptureMode.SINGLE -> {
+                duplicateWarning = null
                 if (res !is ScanResolution.UnknownCode || bypassCooldown) {
                     onSingleResult(res)
                 }
             }
             ScannerCaptureMode.CONTINUOUS -> {
+                duplicateWarning = null
                 if (res !is ScanResolution.UnknownCode) {
                     batchItems.add(0, res)
                     onSingleResult(res)
@@ -178,7 +181,10 @@ fun SmartScannerOverlay(
                         else -> false
                     }
                 }
-                if (!dup && res !is ScanResolution.UnknownCode) {
+                if (dup) {
+                    duplicateWarning = "Duplicate scan blocked: '$raw' is already queued in this batch."
+                } else if (res !is ScanResolution.UnknownCode) {
+                    duplicateWarning = null
                     batchItems.add(0, res)
                 }
             }
@@ -222,7 +228,10 @@ fun SmartScannerOverlay(
                 ScannerCaptureMode.entries.forEach { m ->
                     FilterChip(
                         selected = mode == m,
-                        onClick = { mode = m },
+                        onClick = {
+                            mode = m
+                            duplicateWarning = null
+                        },
                         label = { Text(m.label) }
                     )
                 }
@@ -314,7 +323,7 @@ fun SmartScannerOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = LemonYellow)
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = stockoraHighlightTextColor())
                         Text("Allow camera permission for live ML Kit QR/Barcode scanning, or enter code manually below.")
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Enable Camera Scanner")
@@ -323,14 +332,27 @@ fun SmartScannerOverlay(
                 }
             }
 
+            duplicateWarning?.let { dupMsg ->
+                Surface(shape = MaterialTheme.shapes.small, color = stockoraWarningBg(), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.WarningAmber, contentDescription = null, tint = stockoraWarningColor(), modifier = Modifier.size(18.dp))
+                        Text(dupMsg, color = stockoraWarningColor(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
             lastResolution?.let { res ->
                 val (msg, container, fg) = when (res) {
                     is ScanResolution.MatchedProduct ->
-                        Triple("Product: ${res.product.name} (${res.product.sku}) • Stock: ${res.product.stockQuantity}", EmeraldSoft, EmeraldOnSoft)
+                        Triple("Product: ${res.product.name} (${res.product.sku}) • Stock: ${res.product.stockQuantity}", stockoraSuccessBg(), stockoraSuccessColor())
                     is ScanResolution.MatchedTrackedItem ->
-                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", ElectricLavenderSoft, ElectricLavenderLight)
+                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", stockoraLavenderChipBg(), stockoraLavenderTextColor())
                     is ScanResolution.UnknownCode ->
-                        Triple(res.reason, CrimsonSoft, CrimsonOnSoft)
+                        Triple(res.reason, stockoraDangerBg(), stockoraDangerColor())
                 }
                 Surface(shape = MaterialTheme.shapes.small, color = container, modifier = Modifier.fillMaxWidth()) {
                     Text(msg, color = fg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
@@ -373,7 +395,7 @@ fun SmartScannerOverlay(
                         }
                         ListItem(
                             headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
-                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElectricLavender) }
+                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = stockoraLavenderTextColor()) }
                         )
                     }
                 } else if (products.isNotEmpty()) {

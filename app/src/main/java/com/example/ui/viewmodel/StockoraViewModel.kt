@@ -5,12 +5,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
+import com.example.data.local.CachedWarehouseStockEntity
 import com.example.data.local.OfflineAttendancePunchEntity
 import com.example.data.local.OfflineDeliveryUpdateEntity
 import com.example.data.local.OfflineQueueEntity
 import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
+import com.example.domain.logic.LocationTransferDirection
+import com.example.domain.logic.MultiProductTransferLine
 import com.example.domain.logic.PinAttemptEvaluation
 import com.example.domain.logic.VehicleTransferDirection
 import com.example.domain.model.*
@@ -63,7 +66,10 @@ data class WorkspaceSnapshot(
     val deliveries: List<DeliveryDoc> = emptyList(),
     val offlineDeliveryUpdates: List<OfflineDeliveryUpdateEntity> = emptyList(),
     val financeAccounts: List<FinanceAccountDoc> = emptyList(),
-    val financialEntries: List<FinancialEntryDoc> = emptyList()
+    val financialEntries: List<FinancialEntryDoc> = emptyList(),
+    // v5 warehouse-wise stock balances
+    val warehouseStock: List<WarehouseStockBalanceDoc> = emptyList(),
+    val cachedOfflineWarehouseStock: List<CachedWarehouseStockEntity> = emptyList()
 ) {
     val activeMember: CompanyMemberDoc?
         get() = members.firstOrNull { it.userId == userProfile?.userId }
@@ -140,8 +146,13 @@ data class WorkspaceSnapshot(
         return if (memberModules.isEmpty() || isCompanyAdmin || isViewOnlyOwner) true else module.name in memberModules
     }
 
+    val visibleNotifications: List<NotificationDoc>
+        get() = notifications.filter { n ->
+            n.targetRoles.isEmpty() || isCompanyAdmin || isViewOnlyOwner || activeRole.name in n.targetRoles
+        }
+
     val unreadNotificationsCount: Int
-        get() = notifications.count { !it.markedRead }
+        get() = visibleNotifications.count { !it.markedRead }
 
     val pendingOfflineCount: Int
         get() = offlineQueue.count { it.syncState == "PENDING" || it.syncState == "FAILED" || it.syncState == "CONFLICT" } +
@@ -346,12 +357,33 @@ class StockoraViewModel(
         }
         val safeQueue = repository.observeOfflineQueue(cid)
         val safeCachedProducts = repository.observeCachedProductsOffline(cid)
+        val safeWarehouseStock = repository.observeWarehouseStock(cid, currentUserId).catch {
+            if (it is CancellationException) throw it
+            emit(emptyList())
+        }
+        val safeCachedWhStock = repository.observeCachedWarehouseStockOffline(cid)
 
         val coreA = combine(safeMembers, safeCategories, safeProducts, safeLocations, safeParties) { m, c, p, l, pt ->
             CoreTenantDataA(m, c, p, l, pt)
         }
-        val coreB = combine(safeTransactions, safeAuditLogs, safeNotifications, safeQueue, safeCachedProducts) { t, a, n, q, cp ->
-            CoreTenantDataB(t, a, n, q, cp)
+        val coreB = combine(
+            safeTransactions,
+            safeAuditLogs,
+            safeNotifications,
+            safeQueue,
+            combine(safeCachedProducts, safeWarehouseStock, safeCachedWhStock) { cp, ws, cws ->
+                Triple(cp, ws, cws)
+            }
+        ) { t, a, n, q, whTriple ->
+            CoreTenantDataB(
+                transactions = t,
+                auditLogs = a,
+                notifications = n,
+                offlineQueue = q,
+                cachedProducts = whTriple.first,
+                warehouseStock = whTriple.second,
+                cachedWarehouseStock = whTriple.third
+            )
         }
 
         val ops = opsRepository
@@ -372,7 +404,9 @@ class StockoraViewModel(
                         auditLogs = b.auditLogs,
                         notifications = b.notifications,
                         offlineQueue = b.offlineQueue,
-                        superAdminCompanies = adminCompanies
+                        superAdminCompanies = adminCompanies,
+                        warehouseStock = b.warehouseStock,
+                        cachedOfflineWarehouseStock = b.cachedWarehouseStock
                     )
                 )
             }
@@ -457,7 +491,9 @@ class StockoraViewModel(
                         shiftConfigs = ob.shifts,
                         attendancePolicy = ob.policy,
                         attendancePunches = ob.punches,
-                        offlineAttendancePunches = ob.offlinePunches
+                        offlineAttendancePunches = ob.offlinePunches,
+                        warehouseStock = b.warehouseStock,
+                        cachedOfflineWarehouseStock = b.cachedWarehouseStock
                     )
                 )
             }
@@ -538,7 +574,9 @@ class StockoraViewModel(
                     deliveries = entData.finDel.deliveries,
                     offlineDeliveryUpdates = entData.finDel.offlineDeliveries,
                     financeAccounts = entData.finDel.accounts,
-                    financialEntries = entData.finDel.entries
+                    financialEntries = entData.finDel.entries,
+                    warehouseStock = b.warehouseStock,
+                    cachedOfflineWarehouseStock = b.cachedWarehouseStock
                 )
             )
         }
@@ -557,7 +595,9 @@ class StockoraViewModel(
         val auditLogs: List<AuditLogDoc>,
         val notifications: List<NotificationDoc>,
         val offlineQueue: List<OfflineQueueEntity>,
-        val cachedProducts: List<CachedProductEntity>
+        val cachedProducts: List<CachedProductEntity>,
+        val warehouseStock: List<WarehouseStockBalanceDoc>,
+        val cachedWarehouseStock: List<CachedWarehouseStockEntity>
     )
 
     private data class OpsTenantDataA(
@@ -917,6 +957,51 @@ class StockoraViewModel(
             _isBusy.value = false
             res.onSuccess { _bannerMessage.value = "Transferred $quantity ${product.sku} successfully." }
                 .onFailure { _bannerMessage.value = it.localizedMessage ?: "Stock transfer blocked." }
+        }
+    }
+
+    fun executeSmartLocationTransfer(
+        company: CompanyDoc,
+        direction: LocationTransferDirection,
+        sourceId: String,
+        sourceName: String,
+        destinationId: String,
+        destinationName: String,
+        lines: List<MultiProductTransferLine>,
+        productsById: Map<String, ProductDoc>,
+        warehouseStock: List<WarehouseStockBalanceDoc>,
+        vehicleStock: List<VehicleStockBalanceDoc>,
+        notes: String?,
+        onDone: () -> Unit = {}
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.executeSmartLocationTransfer(
+                company = company,
+                direction = direction,
+                sourceId = sourceId,
+                sourceName = sourceName,
+                destinationId = destinationId,
+                destinationName = destinationName,
+                lines = lines,
+                productsById = productsById,
+                warehouseStock = warehouseStock,
+                vehicleStock = vehicleStock,
+                notes = notes,
+                actorName = currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess { id ->
+                _bannerMessage.value = if (id.startsWith("QUEUED_OFFLINE:")) {
+                    "Transfer queued offline & encrypted. Will sync automatically when online."
+                } else {
+                    "Smart transfer completed ($sourceName -> $destinationName)."
+                }
+                onDone()
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "Smart transfer failed."
+            }
         }
     }
 

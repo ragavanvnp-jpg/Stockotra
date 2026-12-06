@@ -118,14 +118,14 @@ fun SalesBillingScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = ElectricLavenderSoft,
+                    color = stockoraLavenderChipBg(),
                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         "Operational Invoicing & UAE ${company.taxRatePercent}% VAT Tracker (confirm statutory UAE FTA tax compliance independently). Quotations & Orders reserve 0 stock; Invoices/Delivery Orders deduct stock once.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricLavenderLight,
+                        color = stockoraLavenderTextColor(),
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -250,16 +250,16 @@ fun SalesBillingScreen(
                                 StatusPill(
                                     text = if (docEnum == SalesDocType.CANCELLED) "CANCELLED" else order.paymentStatus,
                                     containerColor = when {
-                                        docEnum == SalesDocType.CANCELLED -> CrimsonSoft
-                                        order.paymentStatus == "PAID" -> EmeraldSoft
-                                        order.paymentStatus == "PARTIAL" -> AmberSoft
-                                        else -> ElectricLavenderSoft
+                                        docEnum == SalesDocType.CANCELLED -> stockoraDangerBg()
+                                        order.paymentStatus == "PAID" -> stockoraSuccessBg()
+                                        order.paymentStatus == "PARTIAL" -> stockoraWarningBg()
+                                        else -> stockoraLavenderChipBg()
                                     },
                                     contentColor = when {
-                                        docEnum == SalesDocType.CANCELLED -> CrimsonOnSoft
-                                        order.paymentStatus == "PAID" -> EmeraldOnSoft
-                                        order.paymentStatus == "PARTIAL" -> AmberOnSoft
-                                        else -> ElectricLavenderLight
+                                        docEnum == SalesDocType.CANCELLED -> stockoraDangerColor()
+                                        order.paymentStatus == "PAID" -> stockoraSuccessColor()
+                                        order.paymentStatus == "PARTIAL" -> stockoraWarningColor()
+                                        else -> stockoraLavenderTextColor()
                                     }
                                 )
                             }
@@ -268,23 +268,23 @@ fun SalesBillingScreen(
                                 Text(
                                     "Total: ${formatMoney(order.grandTotal, company.currencyCode)} (VAT ${formatMoney(order.vatAmount, company.currencyCode)})",
                                     fontWeight = FontWeight.Bold,
-                                    color = LemonYellow
+                                    color = stockoraHighlightTextColor()
                                 )
                                 Text(
                                     if (order.stockDeducted) "Stock Deducted" else "0 Stock Impact",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (order.stockDeducted) EmeraldSuccess else TextMutedGrey
+                                    color = if (order.stockDeducted) stockoraSuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             if (balance > 0.01 && docEnum in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)) {
                                 Text(
                                     "Balance Due: ${formatMoney(balance, company.currencyCode)} (Paid: ${formatMoney(order.paidAmount, company.currencyCode)})",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = AmberWarning
+                                    color = stockoraWarningColor()
                                 )
                             }
                             order.cancellationReason?.let {
-                                Text("Cancellation Reason: $it", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
+                                Text("Cancellation Reason: $it", style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
                             }
 
                             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +332,7 @@ fun SalesBillingScreen(
                                     }.onFailure { err -> onShowMessage(err.localizedMessage ?: "PDF failed.") }
                                 }) { Text("Simplified PDF") }
                                 if (canCancel && docEnum != SalesDocType.CANCELLED) {
-                                    TextButton(onClick = { cancelTarget = order }) { Text("Cancel", color = CrimsonDanger) }
+                                    TextButton(onClick = { cancelTarget = order }) { Text("Cancel", color = stockoraDangerColor()) }
                                 }
                             }
                         }
@@ -474,8 +474,8 @@ private fun SalesDocBuilderDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = CharcoalElevated,
-                    border = BorderStroke(1.dp, CharcoalBorder)
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Add Line Item", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -534,7 +534,7 @@ private fun SalesDocBuilderDialog(
                 lineItems.forEachIndexed { idx, line ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${line.productName} x${line.quantity} = ${formatMoney(line.lineTotal, company.currencyCode)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { lineItems.removeAt(idx) }) { Text("Remove", color = CrimsonDanger) }
+                        TextButton(onClick = { lineItems.removeAt(idx) }) { Text("Remove", color = stockoraDangerColor()) }
                     }
                 }
 
@@ -546,7 +546,7 @@ private fun SalesDocBuilderDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = ElectricLavenderSoft,
+                    color = stockoraLavenderChipBg(),
                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
@@ -554,13 +554,13 @@ private fun SalesDocBuilderDialog(
                             "Subtotal: ${formatMoney(totals.subtotal, company.currencyCode)} • VAT: ${formatMoney(totals.vatAmount, company.currencyCode)} • Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)}",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodySmall,
-                            color = LemonYellow
+                            color = stockoraHighlightTextColor()
                         )
                     }
                 }
 
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes / Terms") }, modifier = Modifier.fillMaxWidth())
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -628,7 +628,7 @@ private fun RecordCustomerPaymentDialog(
         title = { Text("Payment for ${order.docNumber}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Open Due: ${formatMoney(openDue, company.currencyCode)}", fontWeight = FontWeight.Bold, color = LemonYellow)
+                Text("Open Due: ${formatMoney(openDue, company.currencyCode)}", fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PaymentEntryKind.entries.forEach { k ->
                         FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })

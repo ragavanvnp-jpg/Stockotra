@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -18,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -37,21 +39,22 @@ import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
 import com.example.data.remote.StockoraSaasAdminRepository
 import com.example.data.sync.StockoraSyncScheduler
+import com.example.domain.logic.LocationTransferDirection
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TransactionType
 import com.example.ui.auth.configureAppCheck
 import com.example.ui.auth.signOut
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.SmartTransferDialog
 import com.example.ui.components.StockoraBrandBadge
 import com.example.ui.screens.*
 import com.example.ui.theme.CharcoalBlack
-import com.example.ui.theme.CharcoalBorder
-import com.example.ui.theme.CharcoalSurface
 import com.example.ui.theme.ElectricLavender
 import com.example.ui.theme.LemonYellow
+import com.example.ui.theme.LightGreyBg
 import com.example.ui.theme.StockoraTheme
-import com.example.ui.theme.TextMutedGrey
+import com.example.ui.theme.stockoraHighlightTextColor
 import com.example.ui.viewmodel.StockoraAiViewModel
 import com.example.ui.viewmodel.StockoraSaasViewModel
 import com.example.ui.viewmodel.StockoraViewModel
@@ -258,7 +261,20 @@ private fun AuthenticatedWorkspaceShell(
         profile?.languageCode ?: activeCompany?.languageCode ?: fallbackLanguage.code
     )
     val themeMode = ThemeMode.fromRaw(profile?.themeMode)
-    val useDarkTheme = true
+    val systemDark = isSystemInDarkTheme()
+    val useDarkTheme = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
+    LaunchedEffect(useDarkTheme) {
+        val activity = context as? ComponentActivity ?: return@LaunchedEffect
+        val barColor = if (useDarkTheme) CharcoalBlack.toArgb() else LightGreyBg.toArgb()
+        activity.enableEdgeToEdge(
+            statusBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb()),
+            navigationBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb())
+        )
+    }
 
     val layoutDir = if (activeLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val localizedStrings = remember(activeLanguage) { StockoraLocalization.stringsFor(activeLanguage) }
@@ -291,6 +307,7 @@ private fun AuthenticatedWorkspaceShell(
             var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
             var showAiAdvisorSheet by remember { mutableStateOf(false) }
             var showStaffPinSwitcherDialog by remember { mutableStateOf(false) }
+            var smartTransferInitialDir by remember { mutableStateOf<LocationTransferDirection?>(null) }
 
             if (activeSubRoute != null) {
                 BackHandler { activeSubRoute = null }
@@ -604,6 +621,9 @@ private fun AuthenticatedWorkspaceShell(
                                                 viewModel.recordVehicleMaintenance(
                                                     data.activeCompany, v, maint, alsoExp, acc
                                                 )
+                                            },
+                                            onOpenSmartTransfer = {
+                                                smartTransferInitialDir = LocationTransferDirection.WAREHOUSE_TO_VEHICLE
                                             }
                                         )
 
@@ -774,6 +794,9 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenSyncMonitor = { activeSubRoute = StockoraSubRoute.SYNC_MONITOR },
                                                 onOpenDevicesSubscriptions = { activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS },
                                                 onOpenDriveBackup = { activeSubRoute = StockoraSubRoute.DRIVE_BACKUP },
+                                                onOpenSmartTransfer = {
+                                                    smartTransferInitialDir = LocationTransferDirection.WAREHOUSE_TO_WAREHOUSE
+                                                },
                                                 verifiedOperatorMember = verifiedOperatorMember
                                             )
 
@@ -783,7 +806,10 @@ private fun AuthenticatedWorkspaceShell(
                                                 onDeleteProduct = { viewModel.deleteProduct(data.activeCompany, it) },
                                                 onSaveCategory = { viewModel.saveCategory(data.activeCompany, it) },
                                                 onSaveLocation = { viewModel.saveLocation(data.activeCompany, it) },
-                                                onOpenSmartScan = { activeSubRoute = StockoraSubRoute.SMART_SCAN }
+                                                onOpenSmartScan = { activeSubRoute = StockoraSubRoute.SMART_SCAN },
+                                                onOpenSmartTransfer = {
+                                                    smartTransferInitialDir = LocationTransferDirection.WAREHOUSE_TO_WAREHOUSE
+                                                }
                                             )
 
                                             StockoraTab.OPERATIONS -> OperationsScreen(
@@ -805,7 +831,10 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenDeliveries = { activeSubRoute = StockoraSubRoute.DELIVERIES },
                                                 onOpenVehicles = { activeSubRoute = StockoraSubRoute.VEHICLES },
                                                 onOpenAccountsExpenses = { activeSubRoute = StockoraSubRoute.ACCOUNTS_EXPENSES },
-                                                onOpenStaffMaster = { activeSubRoute = StockoraSubRoute.STAFF_MASTER }
+                                                onOpenStaffMaster = { activeSubRoute = StockoraSubRoute.STAFF_MASTER },
+                                                onOpenSmartTransfer = {
+                                                    smartTransferInitialDir = LocationTransferDirection.WAREHOUSE_TO_WAREHOUSE
+                                                }
                                             )
 
                                             StockoraTab.REPORTS -> ReportsScreen(
@@ -907,6 +936,38 @@ private fun AuthenticatedWorkspaceShell(
                             }
                         )
                     }
+
+                    smartTransferInitialDir?.let { initialDir ->
+                        if (data.activeCompany != null) {
+                            SmartTransferDialog(
+                                company = data.activeCompany,
+                                products = data.products,
+                                locations = data.locations,
+                                vehicles = data.vehicles,
+                                warehouseStock = data.warehouseStock,
+                                vehicleStock = data.vehicleStock,
+                                trackedItems = data.trackedItems,
+                                initialDirection = initialDir,
+                                onDismiss = { smartTransferInitialDir = null },
+                                onConfirmTransfer = { dir, srcId, srcName, dstId, dstName, lines, notes ->
+                                    viewModel.executeSmartLocationTransfer(
+                                        company = data.activeCompany,
+                                        direction = dir,
+                                        sourceId = srcId,
+                                        sourceName = srcName,
+                                        destinationId = dstId,
+                                        destinationName = dstName,
+                                        lines = lines,
+                                        productsById = data.products.associateBy { it.id },
+                                        warehouseStock = data.warehouseStock,
+                                        vehicleStock = data.vehicleStock,
+                                        notes = notes,
+                                        onDone = { smartTransferInitialDir = null }
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -937,7 +998,7 @@ private fun AdaptiveSaasScaffold(
 
         if (useRail) {
             Scaffold(
-                containerColor = CharcoalBlack,
+                containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing
             ) { padding ->
@@ -947,7 +1008,7 @@ private fun AdaptiveSaasScaffold(
                         .padding(padding)
                 ) {
                     NavigationRail(
-                        containerColor = CharcoalSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         header = {
                             StockoraBrandBadge(compact = true, modifier = Modifier.padding(vertical = 8.dp))
                         }
@@ -958,10 +1019,10 @@ private fun AdaptiveSaasScaffold(
                                 onClick = { onTabSelected(tab) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = CharcoalBlack,
-                                    selectedTextColor = LemonYellow,
+                                    selectedTextColor = stockoraHighlightTextColor(),
                                     indicatorColor = LemonYellow,
-                                    unselectedIconColor = TextMutedGrey,
-                                    unselectedTextColor = TextMutedGrey
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
                                 icon = {
                                     BadgedBox(
@@ -982,7 +1043,7 @@ private fun AdaptiveSaasScaffold(
                             )
                         }
                     }
-                    VerticalDivider(color = CharcoalBorder)
+                    VerticalDivider(color = MaterialTheme.colorScheme.outline)
                     Box(modifier = Modifier.weight(1f)) {
                         content(PaddingValues(0.dp))
                     }
@@ -990,14 +1051,14 @@ private fun AdaptiveSaasScaffold(
             }
         } else {
             Scaffold(
-                containerColor = CharcoalBlack,
+                containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     Column {
-                        HorizontalDivider(color = CharcoalBorder, thickness = 0.8.dp)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 0.8.dp)
                         NavigationBar(
-                            containerColor = CharcoalSurface,
+                            containerColor = MaterialTheme.colorScheme.surface,
                             windowInsets = WindowInsets.navigationBars
                         ) {
                             navItems.forEach { (tab, label, icon) ->
@@ -1006,10 +1067,10 @@ private fun AdaptiveSaasScaffold(
                                     onClick = { onTabSelected(tab) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = CharcoalBlack,
-                                        selectedTextColor = LemonYellow,
+                                        selectedTextColor = stockoraHighlightTextColor(),
                                         indicatorColor = LemonYellow,
-                                        unselectedIconColor = TextMutedGrey,
-                                        unselectedTextColor = TextMutedGrey
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                                     icon = {
                                         BadgedBox(

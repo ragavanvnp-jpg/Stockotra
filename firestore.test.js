@@ -1020,4 +1020,180 @@ test("v4 SaaS: Devices, Subscriptions, Encrypted Backups, Custom Domains, and No
   );
 });
 
+test("v5 Update 3: Admin-only QR creation/retirement, warehouseStock balances, immutable transactions, and Owner view-only across v1/v5", async () => {
+  const OWNER_UID = "v5_owner";
+  const ADMIN_UID = "v5_admin";
+  const STAFF_UID = "v5_staff";
+  const members = [OWNER_UID, ADMIN_UID, STAFF_UID];
+  const t = pastTime();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_v5").set({
+      name: "STOCKORA Global Supply",
+      industryType: "WAREHOUSING",
+      ownerId: OWNER_UID,
+      memberUids: members,
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      companyAddress: "Plot 12, Jebel Ali",
+      companyPhone: "+97140001111",
+      enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "TRANSFERS", "QR_BARCODE"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    const putMember = (uid, role, perms) =>
+      db.collection("companies").doc("cmp_v5").collection("members").doc(uid).set({
+        companyId: "cmp_v5",
+        userId: uid,
+        displayName: role,
+        role,
+        permissions: perms,
+        active: true,
+        memberUids: members,
+        createdAt: t,
+        updatedAt: t,
+      });
+    await putMember(OWNER_UID, "COMPANY_OWNER", ["VIEW"]);
+    await putMember(ADMIN_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "MANAGE_INVENTORY", "MANAGE_SETTINGS"]);
+    await putMember(STAFF_UID, "STAFF", ["VIEW", "CREATE"]);
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+
+  // Staff CANNOT create new QR tracked items; Admin CAN
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_v5").collection("trackedItems").doc("itm_staff_bad").set({
+      companyId: "cmp_v5",
+      itemId: "ITM-BAD",
+      activeQrCode: "QR-BAD",
+      qrHistory: [],
+      productId: "prd_1",
+      status: "AVAILABLE",
+      createdByUid: STAFF_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v5").collection("trackedItems").doc("itm_v5").set({
+      companyId: "cmp_v5",
+      itemId: "ITM-V5",
+      activeQrCode: "QR-V5-001",
+      qrHistory: [],
+      productId: "prd_1",
+      status: "AVAILABLE",
+      createdByUid: ADMIN_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Staff CANNOT retire QR item; Admin CAN
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_v5").collection("trackedItems").doc("itm_v5").update({
+      status: "RETIRED",
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v5").collection("trackedItems").doc("itm_v5").update({
+      status: "RETIRED",
+      updatedAt: pastTime(400),
+    })
+  );
+
+  // Warehouse stock balance update works for Staff with CREATE (transfer) and Admin, denied for view-only Owner
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_v5").collection("warehouseStock").doc("wh1_prd1").set({
+      companyId: "cmp_v5",
+      locationId: "wh1",
+      locationCode: "WH-1",
+      locationName: "Main Hub",
+      productId: "prd1",
+      productSku: "SKU-1",
+      productName: "Valve",
+      quantity: 50,
+      memberUids: members,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    staffDb.collection("companies").doc("cmp_v5").collection("warehouseStock").doc("wh1_prd1").set({
+      companyId: "cmp_v5",
+      locationId: "wh1",
+      locationCode: "WH-1",
+      locationName: "Main Hub",
+      productId: "prd1",
+      productSku: "SKU-1",
+      productName: "Valve",
+      quantity: 50,
+      memberUids: members,
+      updatedAt: t,
+    })
+  );
+
+  // Transactions cannot be deleted once recorded
+  await assertSucceeds(
+    staffDb.collection("companies").doc("cmp_v5").collection("transactions").doc("tx_v5").set({
+      companyId: "cmp_v5",
+      referenceNo: "TRF-0001",
+      txType: "TRANSFER",
+      status: "COMPLETED",
+      quantity: 5,
+      unitPrice: 0,
+      taxAmount: 0,
+      discountAmount: 0,
+      totalAmount: 0,
+      paidAmount: 0,
+      createdByUid: STAFF_UID,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(adminDb.collection("companies").doc("cmp_v5").collection("transactions").doc("tx_v5").delete());
+
+  // Enriched AuditLog & Notification creation with targetRoles/category/device fields
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v5").collection("auditLogs").doc("aud_v5").set({
+      companyId: "cmp_v5",
+      actorUid: ADMIN_UID,
+      action: "SMART_TRANSFER",
+      entityType: "WarehouseStock",
+      entityId: "wh1_prd1",
+      summary: "Transferred 5 units",
+      previousValue: "55",
+      newValue: "50",
+      deviceId: "dev_1",
+      deviceModel: "Pixel 8",
+      transactionRef: "TRF-0001",
+      memberUids: members,
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_v5").collection("notifications").doc("not_v5").set({
+      companyId: "cmp_v5",
+      title: "Low Stock Alert",
+      message: "Valve reached reorder threshold",
+      severity: "WARNING",
+      markedRead: false,
+      targetRoles: ["COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"],
+      category: "LOW_STOCK",
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+});
+
+
 

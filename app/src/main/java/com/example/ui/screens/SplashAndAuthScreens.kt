@@ -228,12 +228,12 @@ fun AuthScreen(
                             text = strings.tagline,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = LemonYellow
+                            color = stockoraHighlightTextColor()
                         )
                         Text(
                             text = "Multi-company inventory, fleet, UAE VAT billing, deliveries, staff PIN security, offline sync, and role-based control in one global platform.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextLightGrey
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -262,7 +262,7 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_onboarding_saas),
-                        contentDescription = "Multi-branch SaaS architecture",
+                        contentDescription = "Multi-branch architecture",
                         modifier = Modifier
                             .size(72.dp)
                             .clip(RoundedCornerShape(12.dp)),
@@ -270,12 +270,12 @@ fun AuthScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "9 Industry Templates",
+                            text = "Multi-Industry Workspace Templates",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Retail, Wholesale, Distribution, Gas Delivery, Manufacturing, Construction, Automotive & Warehousing.",
+                            text = "Retail, Wholesale, Distribution, Manufacturing, Construction, Automotive, FMCG & Warehousing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -420,8 +420,8 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("staff_pin_login_button"),
-                border = BorderStroke(1.5.dp, ElectricLavender),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavender),
+                border = BorderStroke(1.5.dp, stockoraLavenderTextColor()),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
                 shape = MaterialTheme.shapes.medium
             ) {
                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -458,7 +458,7 @@ private fun FeatureHighlightChip(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = title, tint = ElectricLavender, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = title, tint = stockoraLavenderTextColor(), modifier = Modifier.size(20.dp))
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

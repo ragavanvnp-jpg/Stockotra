@@ -76,8 +76,8 @@ fun SyncMonitorScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = if (isNetworkOnline) EmeraldSoft.copy(alpha = 0.45f) else AmberSoft,
-                    border = BorderStroke(1.dp, if (isNetworkOnline) EmeraldSuccess else AmberWarning)
+                    color = if (isNetworkOnline) stockoraSuccessBg() else stockoraWarningBg(),
+                    border = BorderStroke(1.dp, if (isNetworkOnline) stockoraSuccessColor() else stockoraWarningColor())
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -95,7 +95,7 @@ fun SyncMonitorScreen(
                                 Icon(
                                     if (isNetworkOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
                                     contentDescription = null,
-                                    tint = if (isNetworkOnline) EmeraldSuccess else AmberWarning
+                                    tint = if (isNetworkOnline) stockoraSuccessColor() else stockoraWarningColor()
                                 )
                                 Text(
                                     if (isNetworkOnline) "Online • WorkManager Auto-Sync Ready" else "Offline • Local Queue Active",
@@ -105,8 +105,8 @@ fun SyncMonitorScreen(
                             }
                             StatusPill(
                                 text = TenantStatus.fromRaw(company.status).label,
-                                containerColor = ElectricLavenderSoft,
-                                contentColor = ElectricLavenderLight
+                                containerColor = stockoraLavenderChipBg(),
+                                contentColor = stockoraLavenderTextColor()
                             )
                         }
                         Text(
@@ -146,10 +146,10 @@ fun SyncMonitorScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    QueueStatCard("Pending", pendingTx + pendingPunches + pendingDeliveries, AmberWarning, Modifier.weight(1f))
-                    QueueStatCard("Synced", syncedTx, EmeraldSuccess, Modifier.weight(1f))
-                    QueueStatCard("Failed", failedTx, CrimsonDanger, Modifier.weight(1f))
-                    QueueStatCard("Review", reviewTx, ElectricLavender, Modifier.weight(1f))
+                    QueueStatCard("Pending", pendingTx + pendingPunches + pendingDeliveries, stockoraWarningColor(), Modifier.weight(1f))
+                    QueueStatCard("Synced", syncedTx, stockoraSuccessColor(), Modifier.weight(1f))
+                    QueueStatCard("Failed", failedTx, stockoraDangerColor(), Modifier.weight(1f))
+                    QueueStatCard("Review", reviewTx, stockoraLavenderTextColor(), Modifier.weight(1f))
                 }
             }
 
@@ -170,8 +170,8 @@ fun SyncMonitorScreen(
                                 Text(cursor.collectionName.uppercase(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 StatusPill(
                                     text = cursor.lastHealthStatus,
-                                    containerColor = if (cursor.lastHealthStatus == "HEALTHY") EmeraldSoft else AmberSoft,
-                                    contentColor = if (cursor.lastHealthStatus == "HEALTHY") EmeraldOnSoft else AmberOnSoft
+                                    containerColor = if (cursor.lastHealthStatus == "HEALTHY") stockoraSuccessBg() else stockoraWarningBg(),
+                                    contentColor = if (cursor.lastHealthStatus == "HEALTHY") stockoraSuccessColor() else stockoraWarningColor()
                                 )
                             }
                             Text(
@@ -202,7 +202,7 @@ fun SyncMonitorScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldSuccess)
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = stockoraSuccessColor())
                             Text("All local operations are synchronized cleanly.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -229,21 +229,21 @@ fun SyncMonitorScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 item.lastError?.let {
-                                    Text(it, style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 StatusPill(
                                     text = status.label,
                                     containerColor = when (status) {
-                                        SyncRecordStatus.SYNCED -> EmeraldSoft
-                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonSoft
-                                        else -> AmberSoft
+                                        SyncRecordStatus.SYNCED -> stockoraSuccessBg()
+                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> stockoraDangerBg()
+                                        else -> stockoraWarningBg()
                                     },
                                     contentColor = when (status) {
-                                        SyncRecordStatus.SYNCED -> EmeraldOnSoft
-                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonOnSoft
-                                        else -> AmberOnSoft
+                                        SyncRecordStatus.SYNCED -> stockoraSuccessColor()
+                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> stockoraDangerColor()
+                                        else -> stockoraWarningColor()
                                     }
                                 )
                                 if (status == SyncRecordStatus.SYNCED || status == SyncRecordStatus.FAILED) {

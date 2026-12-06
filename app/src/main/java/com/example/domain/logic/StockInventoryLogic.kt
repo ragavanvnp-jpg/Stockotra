@@ -95,4 +95,81 @@ object StockInventoryLogic {
     }
 
     fun cycleCountVariance(systemStock: Long, countedStock: Long): Long = countedStock - systemStock
+
+    fun isEpochInTimeframe(
+        epochMs: Long,
+        timeframe: ReportTimeframe,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (timeframe == ReportTimeframe.ALL) return true
+        if (epochMs <= 0L) return false
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = nowEpochMs
+        val cutoffMs = when (timeframe) {
+            ReportTimeframe.DAILY -> {
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                cal.set(java.util.Calendar.MINUTE, 0)
+                cal.set(java.util.Calendar.SECOND, 0)
+                cal.set(java.util.Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            ReportTimeframe.WEEKLY -> {
+                cal.add(java.util.Calendar.DAY_OF_YEAR, -6)
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                cal.set(java.util.Calendar.MINUTE, 0)
+                cal.set(java.util.Calendar.SECOND, 0)
+                cal.set(java.util.Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            ReportTimeframe.MONTHLY -> {
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                cal.set(java.util.Calendar.MINUTE, 0)
+                cal.set(java.util.Calendar.SECOND, 0)
+                cal.set(java.util.Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            ReportTimeframe.ALL -> 0L
+        }
+        return epochMs >= cutoffMs
+    }
+
+    fun computeSoldGoodsCogs(
+        salesOrders: List<com.example.domain.model.SalesOrderDoc>,
+        products: List<ProductDoc>,
+        movements: List<StockMovementDoc>,
+        timeframe: ReportTimeframe = ReportTimeframe.ALL,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Double {
+        val productCostMap = products.associateBy { it.id }
+        val invoicedOrders = salesOrders.filter {
+            it.stockDeducted &&
+                (it.docType == com.example.domain.model.SalesDocType.SALES_INVOICE.name ||
+                    it.docType == com.example.domain.model.SalesDocType.DELIVERY_ORDER.name) &&
+                isEpochInTimeframe(it.issueEpochMs, timeframe, nowEpochMs)
+        }
+        if (invoicedOrders.isNotEmpty()) {
+            return invoicedOrders.sumOf { order ->
+                order.items.sumOf { line ->
+                    val cost = productCostMap[line.productId]?.costPrice ?: 0.0
+                    line.quantity.coerceAtLeast(0L) * cost
+                }
+            }
+        }
+        // Fallback to SALE_OUT stock movements when legacy sales were logged via quick Transaction ledger
+        return movements.filter {
+            it.movementType == com.example.domain.model.StockMovementType.SALE_OUT.name &&
+                isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe, nowEpochMs)
+        }.sumOf { mov ->
+            val unitCost = if (mov.unitCost > 0.0) mov.unitCost else (productCostMap[mov.productId]?.costPrice ?: 0.0)
+            mov.qtyOut.coerceAtLeast(0L) * unitCost
+        }
+    }
+}
+
+enum class ReportTimeframe(val label: String) {
+    ALL("All Time"),
+    DAILY("Daily"),
+    WEEKLY("Weekly"),
+    MONTHLY("Monthly")
 }

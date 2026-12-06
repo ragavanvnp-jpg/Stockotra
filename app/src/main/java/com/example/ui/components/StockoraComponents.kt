@@ -68,7 +68,7 @@ fun StockoraBrandBadge(
                     text = "STOCKORA",
                     style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = TextWhite
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.width(5.dp))
                 Box(
@@ -80,9 +80,9 @@ fun StockoraBrandBadge(
             }
             if (!compact) {
                 Text(
-                    text = "Enterprise Multi-Tenant SaaS",
+                    text = "Enterprise Inventory & BI",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextMutedGrey
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -111,6 +111,16 @@ fun KpiMetricCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val resolvedAccent = if (isStockoraLightTheme() && accentColor == LemonYellow) {
+                CharcoalBlack
+            } else {
+                accentColor
+            }
+            val iconChipBg = if (isStockoraLightTheme() && accentColor == LemonYellow) {
+                LemonYellow.copy(alpha = 0.35f)
+            } else {
+                accentColor.copy(alpha = 0.16f)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -128,13 +138,13 @@ fun KpiMetricCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(accentColor.copy(alpha = 0.16f)),
+                        .background(iconChipBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = accentColor,
+                        tint = resolvedAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -143,14 +153,14 @@ fun KpiMetricCard(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (highlightValue) LemonYellow else TextWhite,
+                color = if (highlightValue) stockoraHighlightTextColor() else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = TextMutedGrey,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -214,7 +224,7 @@ fun SectionHeader(
             TextButton(
                 onClick = onAction,
                 modifier = Modifier.minimumInteractiveComponentSize(),
-                colors = ButtonDefaults.textButtonColors(contentColor = LemonYellow)
+                colors = ButtonDefaults.textButtonColors(contentColor = stockoraLavenderTextColor())
             ) {
                 Text(actionLabel, fontWeight = FontWeight.SemiBold)
             }
@@ -255,7 +265,7 @@ fun EmptyStateView(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = TextWhite
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
                 text = hint,
@@ -282,12 +292,13 @@ fun RevenueExpenseBarChart(
     modifier: Modifier = Modifier
 ) {
     val maxVal = maxOf(salesTotal, purchaseTotal, expenseTotal, 1.0)
+    val expenseBarColor = if (isStockoraLightTheme()) CharcoalBlack.copy(alpha = 0.78f) else ElectricLavenderLight.copy(alpha = 0.85f)
     val bars = listOf(
         Triple("Sales", salesTotal, LemonYellow),
         Triple("Purchases", purchaseTotal, ElectricLavender),
-        Triple("Expenses", expenseTotal, ElectricLavenderLight.copy(alpha = 0.78f))
+        Triple("Expenses", expenseTotal, expenseBarColor)
     )
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     var animated by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { animated = true }
     val progress by animateFloatAsState(

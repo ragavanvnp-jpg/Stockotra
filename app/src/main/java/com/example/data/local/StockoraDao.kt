@@ -94,4 +94,13 @@ interface StockoraDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSyncCursor(cursor: SyncCursorEntity)
+
+    @Query("SELECT * FROM cached_warehouse_stock WHERE companyId = :companyId ORDER BY productName ASC")
+    fun observeCachedWarehouseStock(companyId: String): Flow<List<CachedWarehouseStockEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedWarehouseStock(items: List<CachedWarehouseStockEntity>)
+
+    @Query("DELETE FROM cached_warehouse_stock WHERE companyId = :companyId")
+    suspend fun clearCachedWarehouseStock(companyId: String)
 }

@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.example.R
+import com.example.core.security.LocalCipherHelper
+import com.example.core.sync.DeviceIdentityHelper
 import com.example.data.local.CachedProductEntity
+import com.example.data.local.CachedWarehouseStockEntity
 import com.example.data.local.OfflineQueueEntity
 import com.example.data.local.StockoraDao
 import com.example.data.local.StockoraDatabase
 import com.example.domain.model.*
+import org.json.JSONObject
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -308,6 +312,10 @@ class StockoraRepository(
             company.dateFormat?.takeIf { it.isNotBlank() }?.let { updates["dateFormat"] = it.take(24) }
             company.primaryColorHex?.takeIf { it.isNotBlank() }?.let { updates["primaryColorHex"] = it.take(16) }
             company.tagline?.takeIf { it.isNotBlank() }?.let { updates["tagline"] = it.take(140) }
+            updates["companyAddress"] = company.companyAddress?.takeIf { it.isNotBlank() }?.take(240) ?: FieldValue.delete()
+            updates["companyPhone"] = company.companyPhone?.takeIf { it.isNotBlank() }?.take(40) ?: FieldValue.delete()
+            updates["invoiceHeaderNote"] = company.invoiceHeaderNote?.takeIf { it.isNotBlank() }?.take(200) ?: FieldValue.delete()
+            updates["invoiceFooterNote"] = company.invoiceFooterNote?.takeIf { it.isNotBlank() }?.take(200) ?: FieldValue.delete()
 
             db.collection("companies").document(company.id).update(updates).await()
             appendAuditLog(
@@ -405,6 +413,29 @@ class StockoraRepository(
 
     fun observeCachedProductsOffline(companyId: String): Flow<List<CachedProductEntity>> =
         dao.observeCachedProducts(companyId)
+
+    fun observeWarehouseStock(companyId: String, userId: String): Flow<List<WarehouseStockBalanceDoc>> =
+        observeTenantCollection<WarehouseStockBalanceDoc>(companyId, "warehouseStock", userId).map { list ->
+            val cached = list.map { w ->
+                CachedWarehouseStockEntity(
+                    balanceId = w.id.ifBlank { "${w.locationId}_${w.productId}" },
+                    companyId = companyId,
+                    locationId = w.locationId,
+                    locationCode = w.locationCode,
+                    productId = w.productId,
+                    productSku = w.productSku,
+                    productName = w.productName,
+                    quantity = w.quantity
+                )
+            }
+            if (cached.isNotEmpty()) {
+                dao.upsertCachedWarehouseStock(cached)
+            }
+            list.sortedBy { "${it.locationCode}-${it.productName}" }
+        }
+
+    fun observeCachedWarehouseStockOffline(companyId: String): Flow<List<CachedWarehouseStockEntity>> =
+        dao.observeCachedWarehouseStock(companyId)
 
     fun observeLocations(companyId: String, userId: String): Flow<List<LocationDoc>> =
         observeTenantCollection(companyId, "locations", userId)
@@ -522,8 +553,22 @@ class StockoraRepository(
         val path = "companies/${company.id}/categories/$catId"
         return try {
             require(category.name.isNotBlank()) { "Category name cannot be blank." }
+            val parentId = category.parentCategoryId?.takeIf { it.isNotBlank() }?.take(128)
+            require(parentId != catId) { "Category cannot be its own parent." }
+            if (parentId != null) {
+                var cursorId: String? = parentId
+                var hop = 0
+                while (cursorId != null && hop < 6) {
+                    val parentSnap = db.collection("companies").document(company.id)
+                        .collection("categories").document(cursorId).get().await()
+                    val ancestorParent = parentSnap.getString("parentCategoryId")?.takeIf { it.isNotBlank() }
+                    require(ancestorParent != catId) { "Circular category hierarchy detected." }
+                    cursorId = ancestorParent
+                    hop++
+                }
+            }
             val memberUids = company.memberUids.ifEmpty { listOf(uid) }
-            val payload = category.copy(companyId = company.id, memberUids = memberUids)
+            val payload = category.copy(companyId = company.id, parentCategoryId = parentId, memberUids = memberUids)
             val docRef = db.collection("companies").document(company.id).collection("categories").document(catId)
             if (category.id.isBlank()) {
                 docRef.set(payload.toCreateMap()).await()
@@ -534,6 +579,7 @@ class StockoraRepository(
                     "memberUids" to memberUids,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                updates["parentCategoryId"] = parentId ?: FieldValue.delete()
                 payload.description?.let { updates["description"] = it.take(240) }
                 payload.colorHex?.let { updates["colorHex"] = it.take(16) }
                 docRef.update(updates).await()
@@ -709,10 +755,15 @@ class StockoraRepository(
             ?: "tx_${UUID.randomUUID().toString().replace("-", "").take(16)}"
 
         if (!isNetworkConnected()) {
-            val deviceMeta = com.example.core.sync.DeviceIdentityHelper.getDeviceMetadata(appContext)
-            val checksum = com.example.core.sync.DeviceIdentityHelper.sha256Hex(
+            val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
+            val checksum = DeviceIdentityHelper.sha256Hex(
                 "$offlineId|${company.id}|${tx.referenceNo}|${tx.txType}|${tx.quantity}|${tx.totalAmount}"
             )
+            val rawNotes = tx.notes.orEmpty()
+            val encrypted = if (rawNotes.isNotBlank()) {
+                val envelope = JSONObject().put("notes", rawNotes).toString()
+                LocalCipherHelper.encryptText(appContext, envelope)
+            } else null
             val queued = OfflineQueueEntity(
                 clientOfflineId = offlineId,
                 companyId = company.id,
@@ -731,13 +782,15 @@ class StockoraRepository(
                 partyName = tx.partyName,
                 sourceLocationId = tx.sourceLocationId,
                 targetLocationId = tx.targetLocationId,
-                notes = tx.notes,
+                notes = if (encrypted != null) "[Encrypted offline notes]" else tx.notes,
                 createdByUid = uid,
                 createdByName = actorName,
                 syncState = "PENDING",
                 deviceId = deviceMeta.deviceId,
-                payloadVersion = 1,
-                checksumSha256 = checksum
+                payloadVersion = 2,
+                checksumSha256 = checksum,
+                encryptedPayload = encrypted?.ciphertextBase64,
+                payloadIv = encrypted?.ivBase64
             )
             dao.upsertQueueItem(queued)
             com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
@@ -750,37 +803,41 @@ class StockoraRepository(
     suspend fun syncPendingOfflineQueue(company: CompanyDoc, actorName: String): Result<Int> {
         if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
         if (TenantStatus.fromRaw(company.status).isWriteRestricted()) {
-            return Result.failure(IllegalStateException("Subscription is ${company.status}. Writes are paused safely until reactivated."))
+            return Result.failure(IllegalStateException("Workspace is ${company.status}. Writes are paused safely until reactivated."))
         }
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val pending = dao.getPendingQueue(company.id)
         var syncedCount = 0
         for (item in pending) {
             dao.updateQueueState(item.clientOfflineId, "SYNCING", null)
-            val tx = TransactionDoc(
-                id = item.clientOfflineId,
-                companyId = item.companyId,
-                referenceNo = item.referenceNo,
-                txType = item.txType,
-                status = item.status,
-                productId = item.productId,
-                productName = item.productName,
-                quantity = item.quantity,
-                unitPrice = item.unitPrice,
-                taxAmount = item.taxAmount,
-                discountAmount = item.discountAmount,
-                totalAmount = item.totalAmount,
-                paidAmount = item.paidAmount,
-                partyId = item.partyId,
-                partyName = item.partyName,
-                sourceLocationId = item.sourceLocationId,
-                targetLocationId = item.targetLocationId,
-                notes = item.notes,
-                createdByUid = item.createdByUid,
-                createdByName = item.createdByName,
-                clientOfflineId = item.clientOfflineId,
-                memberUids = company.memberUids
-            )
-            val res = syncTransactionToCloud(company, tx, actorName)
+            val decryptedJson = LocalCipherHelper.decryptText(appContext, item.encryptedPayload, item.payloadIv)
+
+            val res: Result<String> = if (item.txType == TransactionType.TRANSFER.name) {
+                val transferMeta = SmartTransferExecutor.deserializeTransferMetadata(decryptedJson ?: item.linesJson)
+                if (transferMeta != null) {
+                    SmartTransferExecutor.executeOnline(
+                        db = db,
+                        appContext = appContext,
+                        uid = uid,
+                        company = company,
+                        direction = transferMeta.direction,
+                        sourceId = transferMeta.sourceId,
+                        sourceName = transferMeta.sourceName,
+                        destinationId = transferMeta.destinationId,
+                        destinationName = transferMeta.destinationName,
+                        lines = transferMeta.lines,
+                        notes = transferMeta.notes,
+                        actorName = actorName,
+                        transferId = item.clientOfflineId,
+                        referenceNo = item.referenceNo
+                    )
+                } else {
+                    syncSingleQueueTx(company, item, decryptedJson, actorName)
+                }
+            } else {
+                syncSingleQueueTx(company, item, decryptedJson, actorName)
+            }
+
             if (res.isSuccess) {
                 dao.updateQueueState(item.clientOfflineId, "SYNCED", null, System.currentTimeMillis())
                 syncedCount++
@@ -798,6 +855,42 @@ class StockoraRepository(
             }
         }
         return Result.success(syncedCount)
+    }
+
+    private suspend fun syncSingleQueueTx(
+        company: CompanyDoc,
+        item: OfflineQueueEntity,
+        decryptedJson: String?,
+        actorName: String
+    ): Result<String> {
+        val restoredNotes = decryptedJson?.let { raw ->
+            runCatching { JSONObject(raw).optString("notes", "") }.getOrNull()?.takeIf { it.isNotBlank() }
+        } ?: item.notes?.takeUnless { it == "[Encrypted offline notes]" }
+        val tx = TransactionDoc(
+            id = item.clientOfflineId,
+            companyId = item.companyId,
+            referenceNo = item.referenceNo,
+            txType = item.txType,
+            status = item.status,
+            productId = item.productId,
+            productName = item.productName,
+            quantity = item.quantity,
+            unitPrice = item.unitPrice,
+            taxAmount = item.taxAmount,
+            discountAmount = item.discountAmount,
+            totalAmount = item.totalAmount,
+            paidAmount = item.paidAmount,
+            partyId = item.partyId,
+            partyName = item.partyName,
+            sourceLocationId = item.sourceLocationId,
+            targetLocationId = item.targetLocationId,
+            notes = restoredNotes,
+            createdByUid = item.createdByUid,
+            createdByName = item.createdByName,
+            clientOfflineId = item.clientOfflineId,
+            memberUids = company.memberUids
+        )
+        return syncTransactionToCloud(company, tx, actorName)
     }
 
     suspend fun retryFailedAndReviewSync(companyId: String) {
@@ -886,7 +979,9 @@ class StockoraRepository(
                             memberUids = memberUids,
                             title = "Low Stock Alert: ${prod.name}",
                             message = "SKU ${prod.sku} dropped to $newStock ${prod.unitOfMeasure} (reorder level: ${prod.reorderLevel}).",
-                            severity = if (newStock == 0L) "CRITICAL" else "WARNING"
+                            severity = if (newStock == 0L) "CRITICAL" else "WARNING",
+                            targetRoles = listOf("COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"),
+                            category = "LOW_STOCK"
                         )
                     }
                 }
@@ -1006,7 +1101,9 @@ class StockoraRepository(
         memberUids: List<String>,
         title: String,
         message: String,
-        severity: String
+        severity: String,
+        targetRoles: List<String> = emptyList(),
+        category: String = "SYSTEM"
     ) {
         val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val notif = NotificationDoc(
@@ -1015,6 +1112,8 @@ class StockoraRepository(
             message = message,
             severity = severity,
             markedRead = false,
+            targetRoles = targetRoles,
+            category = category,
             memberUids = memberUids
         )
         try {
@@ -1033,9 +1132,13 @@ class StockoraRepository(
         action: String,
         entityType: String,
         entityId: String,
-        summary: String
+        summary: String,
+        previousValue: String? = null,
+        newValue: String? = null,
+        transactionRef: String? = null
     ) {
         val uid = auth.currentUser?.uid ?: return
+        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
         val logId = "aud_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val log = AuditLogDoc(
             companyId = companyId,
@@ -1045,6 +1148,11 @@ class StockoraRepository(
             entityType = entityType,
             entityId = entityId,
             summary = summary,
+            previousValue = previousValue,
+            newValue = newValue,
+            deviceId = deviceMeta.deviceId,
+            deviceModel = deviceMeta.deviceName,
+            transactionRef = transactionRef,
             memberUids = memberUids
         )
         try {

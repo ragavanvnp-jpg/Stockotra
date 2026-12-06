@@ -72,7 +72,7 @@ fun WorkspaceSettingsScreen(
         item {
             SectionHeader(
                 title = strings.navWorkspace,
-                subtitle = "${company.name} • ${SubscriptionPlan.fromRaw(company.subscriptionPlan).label} Plan"
+                subtitle = "${company.name} • ${IndustryType.fromRaw(company.industryType).label}"
             )
         }
 
@@ -90,7 +90,7 @@ fun WorkspaceSettingsScreen(
                 ) {
                     SectionHeader(
                         title = "Cloud Sync, Devices & Encrypted Backup",
-                        subtitle = "WorkManager auto-sync, subscription quotas, support access grants & AES-256 Drive vault"
+                        subtitle = "WorkManager auto-sync, registered devices, support access grants & AES-256 Drive vault"
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -110,7 +110,7 @@ fun WorkspaceSettingsScreen(
                         ) {
                             Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Devices & Plan", maxLines = 1)
+                            Text("Devices & Web", maxLines = 1)
                         }
                     }
                     OutlinedButton(
@@ -252,8 +252,8 @@ fun WorkspaceSettingsScreen(
                             }
                             StatusPill(
                                 text = if (member.active) "ACTIVE" else "DISABLED",
-                                containerColor = if (member.active) EmeraldSoft else CrimsonSoft,
-                                contentColor = if (member.active) EmeraldOnSoft else CrimsonOnSoft
+                                containerColor = if (member.active) stockoraSuccessBg() else stockoraDangerBg(),
+                                contentColor = if (member.active) stockoraSuccessColor() else stockoraDangerColor()
                             )
                         }
                     }
@@ -400,15 +400,15 @@ fun WorkspaceSettingsScreen(
                         val pl = SubscriptionPlan.fromRaw(tenant.subscriptionPlan)
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            color = CharcoalElevated,
-                            border = BorderStroke(1.dp, CharcoalBorder)
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(tenant.name, fontWeight = FontWeight.Bold)
-                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members • ${pl.label}")
+                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members")
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TenantStatus.entries.forEach { targetStatus ->
                                         FilterChip(
@@ -436,6 +436,10 @@ private fun CompanyCustomizationDialog(
 ) {
     var name by remember { mutableStateOf(company.name) }
     var tagline by remember { mutableStateOf(company.tagline.orEmpty()) }
+    var address by remember { mutableStateOf(company.companyAddress.orEmpty()) }
+    var phone by remember { mutableStateOf(company.companyPhone.orEmpty()) }
+    var invoiceHeaderNote by remember { mutableStateOf(company.invoiceHeaderNote.orEmpty()) }
+    var invoiceFooterNote by remember { mutableStateOf(company.invoiceFooterNote.orEmpty()) }
     var currency by remember { mutableStateOf(company.currencyCode) }
     var taxText by remember { mutableStateOf(company.taxRatePercent.toString()) }
     var vatNumber by remember { mutableStateOf(company.vatNumber.orEmpty()) }
@@ -459,6 +463,10 @@ private fun CompanyCustomizationDialog(
             ) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Company Name *") }, singleLine = true)
                 OutlinedTextField(value = tagline, onValueChange = { tagline = it }, label = { Text("Business Tagline") }, singleLine = true)
+                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Business Phone") }, singleLine = true)
+                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Company Address") })
+                OutlinedTextField(value = invoiceHeaderNote, onValueChange = { invoiceHeaderNote = it }, label = { Text("Invoice Header Note") }, singleLine = true)
+                OutlinedTextField(value = invoiceFooterNote, onValueChange = { invoiceFooterNote = it }, label = { Text("Invoice Footer Note") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = currency, onValueChange = { currency = it.uppercase() }, label = { Text("Currency") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = taxText, onValueChange = { taxText = it }, label = { Text("VAT %") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -526,6 +534,10 @@ private fun CompanyCustomizationDialog(
                         company.copy(
                             name = name.trim(),
                             tagline = tagline.trim().ifBlank { null },
+                            companyAddress = address.trim().ifBlank { null },
+                            companyPhone = phone.trim().ifBlank { null },
+                            invoiceHeaderNote = invoiceHeaderNote.trim().ifBlank { null },
+                            invoiceFooterNote = invoiceFooterNote.trim().ifBlank { null },
                             currencyCode = currency.trim().take(6).ifBlank { "AED" },
                             taxRatePercent = (taxText.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 100.0),
                             vatNumber = vatNumber.trim().ifBlank { null },

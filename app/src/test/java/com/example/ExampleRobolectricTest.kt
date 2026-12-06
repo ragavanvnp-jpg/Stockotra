@@ -167,7 +167,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 StockoraDatabase.MIGRATION_1_2,
                 StockoraDatabase.MIGRATION_2_3,
-                StockoraDatabase.MIGRATION_3_4
+                StockoraDatabase.MIGRATION_3_4,
+                StockoraDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()
@@ -337,7 +338,8 @@ class ExampleRobolectricTest {
             .addMigrations(
                 StockoraDatabase.MIGRATION_1_2,
                 StockoraDatabase.MIGRATION_2_3,
-                StockoraDatabase.MIGRATION_3_4
+                StockoraDatabase.MIGRATION_3_4,
+                StockoraDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()
@@ -582,7 +584,12 @@ class ExampleRobolectricTest {
         rawSql.close()
 
         val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
-            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3, StockoraDatabase.MIGRATION_3_4)
+            .addMigrations(
+                StockoraDatabase.MIGRATION_1_2,
+                StockoraDatabase.MIGRATION_2_3,
+                StockoraDatabase.MIGRATION_3_4,
+                StockoraDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -676,5 +683,255 @@ class ExampleRobolectricTest {
             .build()
         val result = worker.doWork()
         assertTrue(result is androidx.work.ListenableWorker.Result.Success)
+    }
+
+    @Test
+    fun `localCipherHelper encrypts AES-256-GCM decrypts cleanly and rejects tampered ciphertext`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val secretJson = """{"referenceNo":"TRF-900","notes":"Confidential warehouse batch"}"""
+        val encrypted = com.example.core.security.LocalCipherHelper.encryptText(context, secretJson)
+        assertNotNull(encrypted)
+        assertNotEquals(secretJson, encrypted!!.ciphertextBase64)
+
+        val decrypted = com.example.core.security.LocalCipherHelper.decryptText(
+            context,
+            encrypted.ciphertextBase64,
+            encrypted.ivBase64
+        )
+        assertEquals(secretJson, decrypted)
+
+        val tamperedCipher = encrypted.ciphertextBase64.dropLast(2) + "AA"
+        assertNull(com.example.core.security.LocalCipherHelper.decryptText(context, tamperedCipher, encrypted.ivBase64))
+    }
+
+    @Test
+    fun `room MIGRATION_4_5 preserves v4 queue rows and adds cached_warehouse_stock`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("test_mig_v4_v5.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val rawSql = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_queue` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `referenceNo` TEXT NOT NULL,
+                `txType` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `productId` TEXT,
+                `productName` TEXT,
+                `quantity` INTEGER NOT NULL,
+                `unitPrice` REAL NOT NULL,
+                `taxAmount` REAL NOT NULL,
+                `discountAmount` REAL NOT NULL,
+                `totalAmount` REAL NOT NULL,
+                `paidAmount` REAL NOT NULL,
+                `partyId` TEXT,
+                `partyName` TEXT,
+                `sourceLocationId` TEXT,
+                `targetLocationId` TEXT,
+                `notes` TEXT,
+                `createdByUid` TEXT NOT NULL,
+                `createdByName` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT,
+                `createdAtEpochMs` INTEGER NOT NULL,
+                `deviceId` TEXT NOT NULL DEFAULT 'unknown_device',
+                `payloadVersion` INTEGER NOT NULL DEFAULT 1,
+                `dependencyId` TEXT,
+                `checksumSha256` TEXT,
+                `serverAckEpochMs` INTEGER
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_products` (
+                `productId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `sku` TEXT NOT NULL,
+                `barcode` TEXT,
+                `name` TEXT NOT NULL,
+                `categoryName` TEXT,
+                `unitOfMeasure` TEXT NOT NULL,
+                `sellingPrice` REAL NOT NULL,
+                `stockQuantity` INTEGER NOT NULL,
+                `reorderLevel` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_attendance_punches` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `staffUid` TEXT NOT NULL,
+                `staffName` TEXT NOT NULL,
+                `staffRole` TEXT NOT NULL,
+                `shiftId` TEXT,
+                `shiftName` TEXT,
+                `punchType` TEXT NOT NULL,
+                `localDateYmd` TEXT NOT NULL,
+                `deviceCapturedEpochMs` INTEGER NOT NULL,
+                `latitude` REAL,
+                `longitude` REAL,
+                `accuracyMeters` REAL,
+                `gpsStatus` TEXT NOT NULL,
+                `gpsDistanceMeters` REAL,
+                `geofenceOverrideReason` TEXT,
+                `selfieLocalRef` TEXT,
+                `selfieSha256` TEXT,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `cached_customers` (
+                `customerId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `customerCode` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `mobile` TEXT NOT NULL,
+                `whatsapp` TEXT,
+                `taxTrn` TEXT,
+                `creditLimit` REAL NOT NULL,
+                `currentBalance` REAL NOT NULL,
+                `active` INTEGER NOT NULL,
+                `updatedAtEpochMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `offline_delivery_updates` (
+                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `deliveryId` TEXT NOT NULL,
+                `targetStatus` TEXT NOT NULL,
+                `deliveredQty` INTEGER NOT NULL,
+                `failedReason` TEXT,
+                `podSignatureRef` TEXT,
+                `podSignatureSha256` TEXT,
+                `podPhotoRef` TEXT,
+                `podPhotoSha256` TEXT,
+                `podLatitude` REAL,
+                `podLongitude` REAL,
+                `podConsentCaptured` INTEGER NOT NULL,
+                `podNotes` TEXT,
+                `capturedEpochMs` INTEGER NOT NULL,
+                `updatedByUid` TEXT NOT NULL,
+                `syncState` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            CREATE TABLE `sync_cursors` (
+                `cursorKey` TEXT NOT NULL PRIMARY KEY,
+                `companyId` TEXT NOT NULL,
+                `collectionName` TEXT NOT NULL,
+                `lastSyncedEpochMs` INTEGER NOT NULL,
+                `lastPullCount` INTEGER NOT NULL,
+                `lastPushCount` INTEGER NOT NULL,
+                `lastHealthStatus` TEXT NOT NULL,
+                `lastHealthMessage` TEXT
+            )
+            """.trimIndent()
+        )
+        rawSql.execSQL(
+            """
+            INSERT INTO `offline_queue` VALUES (
+                'v4_tx_1', 'cmp_v5', 'TRF-400', 'TRANSFER', 'PENDING', 'p1', 'Item V4',
+                5, 20.0, 0.0, 0.0, 100.0, 0.0, NULL, NULL, 'wh_1', 'wh_2', 'v4 preserved',
+                'u1', 'Staff V4', 'PENDING', 0, NULL, 1700000000000, 'dev_1', 1, NULL, NULL, NULL
+            )
+            """.trimIndent()
+        )
+        rawSql.version = 4
+        rawSql.close()
+
+        val migratedDb = Room.databaseBuilder(context, StockoraDatabase::class.java, dbFile.name)
+            .addMigrations(StockoraDatabase.MIGRATION_1_2, StockoraDatabase.MIGRATION_2_3, StockoraDatabase.MIGRATION_3_4, StockoraDatabase.MIGRATION_4_5)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = migratedDb.stockoraDao()
+            val preserved = dao.observeQueueForCompany("cmp_v5").first()
+            assertEquals(1, preserved.size)
+            assertEquals("v4_tx_1", preserved.first().clientOfflineId)
+
+            dao.upsertCachedWarehouseStock(
+                listOf(
+                    com.example.data.local.CachedWarehouseStockEntity(
+                        balanceId = "wh1_p1",
+                        companyId = "cmp_v5",
+                        locationId = "wh_1",
+                        locationCode = "WH-MAIN",
+                        productId = "p1",
+                        productSku = "SKU-1",
+                        productName = "Item V4",
+                        quantity = 30L
+                    )
+                )
+            )
+            val cachedWh = dao.observeCachedWarehouseStock("cmp_v5").first()
+            assertEquals(1, cachedWh.size)
+            assertEquals(30L, cachedWh.first().quantity)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `reportExporter includes custom company address phone and footer note and snapshot filters notifications`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val company = CompanyDoc(
+            id = "cmp_brand",
+            name = "Al Noor Trading LLC",
+            currencyCode = "AED",
+            companyAddress = "Jebel Ali Industrial 1, Dubai",
+            companyPhone = "+971 4 555 0101",
+            invoiceHeaderNote = "ISO 9001 Certified Warehouse",
+            invoiceFooterNote = "Thank you for partnering with STOCKORA"
+        )
+        val table = ReportTable(
+            title = "Warehouse Balances",
+            subtitle = "Update 3 Audit",
+            headers = listOf("Warehouse", "SKU", "Qty"),
+            rows = listOf(listOf("Main", "SKU-9", "14")),
+            summaryItems = listOf("Units" to "14")
+        )
+        val csv = ReportExporter.exportCsv(context, company, table, asExcelCompatible = false).getOrThrow().readText()
+        assertTrue(csv.contains("Jebel Ali Industrial 1, Dubai"))
+        assertTrue(csv.contains("+971 4 555 0101"))
+        assertTrue(csv.contains("Thank you for partnering with STOCKORA"))
+
+        val staffMember = com.example.domain.model.CompanyMemberDoc(
+            userId = "u_staff",
+            role = com.example.domain.model.CompanyRole.STAFF.name,
+            active = true
+        )
+        val snap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = com.example.domain.model.UserProfileDoc(userId = "u_staff"),
+            activeCompany = company,
+            members = listOf(staffMember),
+            notifications = listOf(
+                com.example.domain.model.NotificationDoc(id = "n1", title = "Admin Only", targetRoles = listOf("COMPANY_ADMIN")),
+                com.example.domain.model.NotificationDoc(id = "n2", title = "Staff Alert", targetRoles = listOf("STAFF")),
+                com.example.domain.model.NotificationDoc(id = "n3", title = "Broadcast", targetRoles = emptyList())
+            )
+        )
+        val visibleIds = snap.visibleNotifications.map { it.id }
+        assertEquals(listOf("n2", "n3"), visibleIds)
     }
 }

@@ -91,11 +91,11 @@ service cloud.firestore {
 
     function hasCompanyPermission(companyId, perm) {
       return isSignedIn() && (
-        isCompanyOwner(companyId) ||
+        isV2CompanyAdmin(companyId) ||
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
-          (memberDoc(companyId).role in ['COMPANY_OWNER', 'COMPANY_ADMIN'] ||
-           perm in memberDoc(companyId).permissions))
+          memberDoc(companyId).role != 'COMPANY_OWNER' &&
+          perm in memberDoc(companyId).permissions)
       );
     }
 
@@ -163,6 +163,10 @@ service cloud.firestore {
         (!('driveBackupSchedule' in data) || (data.driveBackupSchedule in ['MANUAL', 'DAILY', 'WEEKLY'])) &&
         (!('lastSyncEpochMs' in data) || (data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0)) &&
         (!('activeSupportGrantId' in data) || (data.activeSupportGrantId is string && data.activeSupportGrantId.size() <= 128)) &&
+        (!('companyAddress' in data) || (data.companyAddress is string && data.companyAddress.size() <= 240)) &&
+        (!('companyPhone' in data) || (data.companyPhone is string && data.companyPhone.size() <= 40)) &&
+        (!('invoiceHeaderNote' in data) || (data.invoiceHeaderNote is string && data.invoiceHeaderNote.size() <= 200)) &&
+        (!('invoiceFooterNote' in data) || (data.invoiceFooterNote is string && data.invoiceFooterNote.size() <= 200)) &&
         isBoundedStringList(data.enabledModules, 30) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -310,6 +314,11 @@ service cloud.firestore {
         data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 64 &&
         data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+        (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 200)) &&
+        (!('newValue' in data) || (data.newValue is string && data.newValue.size() <= 200)) &&
+        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
+        (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 64)) &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -320,6 +329,8 @@ service cloud.firestore {
         data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
         data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
         data.markedRead is bool &&
+        (!('targetRoles' in data) || isBoundedStringList(data.targetRoles, 10)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 32)) &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -429,6 +440,8 @@ service cloud.firestore {
         data.deviceCapturedEpochMs is int && data.deviceCapturedEpochMs > 0 &&
         data.gpsStatus in ['VERIFIED', 'OUTSIDE_GEOFENCE', 'UNAVAILABLE_EXCEPTION'] &&
         data.verificationStatus in ['SERVER_VERIFIED', 'PENDING_VERIFICATION'] &&
+        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -508,6 +521,19 @@ service cloud.firestore {
         data.loadedQty is int && data.loadedQty >= 0 &&
         data.emptyReturnQty is int && data.emptyReturnQty >= 0 &&
         data.damagedQty is int && data.damagedQty >= 0 &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWarehouseStock(data, companyId) {
+      return data.companyId == companyId &&
+        data.locationId is string && data.locationId.size() >= 1 && data.locationId.size() <= 128 &&
+        data.locationCode is string && data.locationCode.size() >= 1 && data.locationCode.size() <= 24 &&
+        data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 80 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 64 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+        data.quantity is int && data.quantity >= 0 &&
         isBoundedStringList(data.memberUids, 50) &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -762,6 +788,7 @@ service cloud.firestore {
           'primaryColorHex', 'tagline', 'enabledModules',
           'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
           'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+          'companyAddress', 'companyPhone', 'invoiceHeaderNote', 'invoiceFooterNote',
           'createdAt', 'updatedAt'
         ]) &&
         isValidCompany(incoming());
@@ -778,19 +805,20 @@ service cloud.firestore {
             ])
           ) ||
           (
-            (existing().ownerId == request.auth.uid || hasCompanyPermission(companyId, 'MANAGE_SETTINGS') || isV2CompanyAdmin(companyId)) &&
+            (hasCompanyPermission(companyId, 'MANAGE_SETTINGS') || isV2CompanyAdmin(companyId)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'industryType', 'memberUids', 'status', 'subscriptionPlan',
               'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
               'primaryColorHex', 'tagline', 'enabledModules',
               'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
               'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+              'companyAddress', 'companyPhone', 'invoiceHeaderNote', 'invoiceFooterNote',
               'updatedAt'
             ])
           )
         );
       allow delete: if isSignedIn() && isValidId(companyId) &&
-        (existing().ownerId == request.auth.uid || isSuperAdmin());
+        (isV2CompanyAdmin(companyId) || isSuperAdmin());
 
       match /members/{memberId} {
         allow get: if isValidId(memberId) && (isCompanyMember(companyId) || request.auth.uid == memberId);
@@ -808,7 +836,7 @@ service cloud.firestore {
             'memberUids', 'createdAt', 'updatedAt'
           ]) &&
           (
-            isCompanyOwner(companyId) ||
+            isV2CompanyAdmin(companyId) ||
             hasCompanyPermission(companyId, 'MANAGE_USERS')
           );
         allow update: if isSignedIn() && isValidId(memberId) &&
@@ -819,7 +847,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           (
             (
-              (isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'email', 'displayName', 'role', 'permissions', 'branchId', 'active',
                 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
@@ -840,7 +868,7 @@ service cloud.firestore {
           );
         allow delete: if isSignedIn() && isValidId(memberId) &&
           !isCompanyWriteRestricted(companyId) &&
-          (isCompanyOwner(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
+          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
       }
 
       match /categories/{categoryId} {
@@ -960,7 +988,7 @@ service cloud.firestore {
             (hasCompanyPermission(companyId, 'APPROVE') &&
              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidAmount', 'notes', 'updatedAt']))
           );
-        allow delete: if isSignedIn() && isValidId(transactionId) && !isCompanyWriteRestricted(companyId) && hasCompanyPermission(companyId, 'DELETE');
+        allow delete: if false;
       }
 
       match /auditLogs/{logId} {
@@ -970,7 +998,11 @@ service cloud.firestore {
           isCompanyMemberStrict(companyId) &&
           isValidAuditLog(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
-          incoming().keys().hasOnly(['companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']);
+          incoming().keys().hasOnly([
+            'companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId',
+            'summary', 'previousValue', 'newValue', 'deviceId', 'deviceModel', 'transactionRef',
+            'memberUids', 'createdAt'
+          ]);
         allow update, delete: if false;
       }
 
@@ -981,14 +1013,17 @@ service cloud.firestore {
           isCompanyMemberStrict(companyId) &&
           isValidNotification(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']);
+          incoming().keys().hasOnly([
+            'companyId', 'title', 'message', 'severity', 'markedRead',
+            'targetRoles', 'category', 'memberUids', 'createdAt', 'updatedAt'
+          ]);
         allow update: if isSignedIn() && isValidId(notificationId) &&
           isCompanyMemberStrict(companyId) &&
           isValidNotification(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['markedRead', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(notificationId) && isCompanyMemberStrict(companyId);
+        allow delete: if isSignedIn() && isValidId(notificationId) && isV2CompanyAdmin(companyId);
       }
 
       match /suppliers/{supplierId} {
@@ -1021,7 +1056,10 @@ service cloud.firestore {
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['EDIT', 'APPROVE']);
-        allow delete: if isSignedIn() && isValidId(poId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(poId) &&
+          !isCompanyWriteRestricted(companyId) &&
+          isV2CompanyAdmin(companyId) &&
+          existing().status in ['DRAFT', 'PURCHASE_ORDER', 'CANCELLED'];
       }
 
       match /trackedItems/{itemId} {
@@ -1031,7 +1069,7 @@ service cloud.firestore {
           !isCompanyWriteRestricted(companyId) &&
           isValidTrackedItem(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
-          hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
+          isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(itemId) &&
           !isCompanyWriteRestricted(companyId) &&
           isValidTrackedItem(incoming(), companyId) &&
@@ -1043,6 +1081,7 @@ service cloud.firestore {
             (
               incoming().activeQrCode == existing().activeQrCode &&
               incoming().qrHistory == existing().qrHistory &&
+              incoming().status != 'RETIRED' &&
               hasAnyV2OperationalPerm(companyId, ['EDIT', 'CREATE', 'MANAGE_INVENTORY'])
             )
           );
@@ -1205,6 +1244,23 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      match /warehouseStock/{balanceId} {
+        allow get: if isValidId(balanceId) && isCompanyMember(companyId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
+        allow create: if isSignedIn() && isValidId(balanceId) &&
+          !isCompanyWriteRestricted(companyId) &&
+          isValidWarehouseStock(incoming(), companyId) &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
+        allow update: if isSignedIn() && isValidId(balanceId) &&
+          !isCompanyWriteRestricted(companyId) &&
+          isValidWarehouseStock(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          incoming().locationId == existing().locationId &&
+          incoming().productId == existing().productId &&
+          hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'MANAGE_INVENTORY']);
+        allow delete: if false;
+      }
+
       match /customers/{customerId} {
         allow get: if isValidId(customerId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
@@ -1235,7 +1291,11 @@ service cloud.firestore {
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'APPROVE']);
-        allow delete: if isSignedIn() && isValidId(orderId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
+        allow delete: if isSignedIn() && isValidId(orderId) &&
+          !isCompanyWriteRestricted(companyId) &&
+          isV2CompanyAdmin(companyId) &&
+          existing().stockDeducted == false &&
+          !(existing().docType in ['SALES_INVOICE', 'DELIVERY_ORDER']);
       }
 
       match /payments/{paymentId} {
@@ -1327,7 +1387,6 @@ service cloud.firestore {
           incoming().deviceId == existing().deviceId &&
           incoming().createdAt == existing().createdAt &&
           (
-            isCompanyOwner(companyId) ||
             isV2CompanyAdmin(companyId) ||
             (
               isCompanyMemberStrict(companyId) &&
@@ -1335,7 +1394,7 @@ service cloud.firestore {
               incoming().approvalStatus == existing().approvalStatus
             )
           );
-        allow delete: if isSignedIn() && isValidId(deviceId) && (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+        allow delete: if isSignedIn() && isValidId(deviceId) && isV2CompanyAdmin(companyId);
       }
 
       match /subscriptions/{subId} {
@@ -1343,7 +1402,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create, update: if isSignedIn() && isValidId(subId) &&
           isValidSubscription(incoming(), companyId) &&
-          (isSuperAdmin() || isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+          (isSuperAdmin() || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
         allow delete: if false;
       }
 
@@ -1359,13 +1418,13 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(grantId) &&
           isValidSupportAccessGrant(incoming(), companyId) &&
           incoming().authorizedByUid == request.auth.uid &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+          isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(grantId) &&
           isValidSupportAccessGrant(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().supportAgentUid == existing().supportAgentUid &&
           incoming().createdAt == existing().createdAt &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId)) &&
+          isV2CompanyAdmin(companyId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAtEpochMs', 'updatedAt']);
         allow delete: if false;
       }
@@ -1376,12 +1435,12 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(backupId) &&
           isValidBackupRecord(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'EXPORT') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'EXPORT') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
         allow update: if isSignedIn() && isValidId(backupId) &&
           isValidBackupRecord(incoming(), companyId) &&
           incoming().companyId == existing().companyId &&
           incoming().sha256Checksum == existing().sha256Checksum &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId)) &&
+          isV2CompanyAdmin(companyId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['lastRestoredAtEpochMs', 'lastRestoredByUid', 'status', 'updatedAt']);
         allow delete: if false;
       }
@@ -1391,8 +1450,8 @@ service cloud.firestore {
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create, update: if isSignedIn() && isValidId(domainId) &&
           isValidCustomDomain(incoming(), companyId) &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
-        allow delete: if isSignedIn() && isValidId(domainId) && (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+        allow delete: if isSignedIn() && isValidId(domainId) && isV2CompanyAdmin(companyId);
       }
 
       match /announcements/{announcementId} {
@@ -1401,7 +1460,7 @@ service cloud.firestore {
         allow create: if isSignedIn() && isValidId(announcementId) &&
           isValidAnnouncement(incoming(), companyId) &&
           incoming().createdByUid == request.auth.uid &&
-          (isCompanyOwner(companyId) || isV2CompanyAdmin(companyId));
+          isV2CompanyAdmin(companyId);
         allow update, delete: if false;
       }
     }

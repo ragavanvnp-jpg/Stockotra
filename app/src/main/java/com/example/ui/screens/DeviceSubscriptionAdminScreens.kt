@@ -50,7 +50,7 @@ fun DeviceSubscriptionAdminScreen(
     val activeLang = AppLanguage.fromCode(snapshot.userProfile?.languageCode ?: company.languageCode)
     val isAdmin = snapshot.isCompanyAdmin && !snapshot.isViewOnlyOwner
 
-    var subTab by remember { mutableStateOf(0) } // 0: Devices, 1: Plan & Billing, 2: Support & Domain & Updates
+    var subTab by remember { mutableStateOf(0) } // 0: Devices, 1: Support & Web
     var showGrantDialog by remember { mutableStateOf(false) }
     var showAnnouncementDialog by remember { mutableStateOf(false) }
     var domainInput by remember(company.customDomainHost) { mutableStateOf(company.customDomainHost.orEmpty()) }
@@ -59,7 +59,7 @@ fun DeviceSubscriptionAdminScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("${strings.deviceManagement} & Plan", fontWeight = FontWeight.Bold) },
+                title = { Text("${strings.deviceManagement} & Web", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("saas_admin_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -71,8 +71,7 @@ fun DeviceSubscriptionAdminScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             TabRow(selectedTabIndex = subTab) {
                 Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("Devices (${saasSnapshot.devices.size})") })
-                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Subscription") })
-                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Support & Web") })
+                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Support & Web") })
             }
 
             when (subTab) {
@@ -126,8 +125,8 @@ fun DeviceSubscriptionAdminScreen(
                                             }
                                             StatusPill(
                                                 text = status.label,
-                                                containerColor = if (status == DeviceApprovalStatus.ACTIVE) EmeraldSoft else CrimsonSoft,
-                                                contentColor = if (status == DeviceApprovalStatus.ACTIVE) EmeraldOnSoft else CrimsonOnSoft
+                                                containerColor = if (status == DeviceApprovalStatus.ACTIVE) stockoraSuccessBg() else stockoraDangerBg(),
+                                                contentColor = if (status == DeviceApprovalStatus.ACTIVE) stockoraSuccessColor() else stockoraDangerColor()
                                             )
                                         }
                                         Text(
@@ -145,117 +144,6 @@ fun DeviceSubscriptionAdminScreen(
                                                     )
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    val plan = SubscriptionPlan.fromRaw(company.subscriptionPlan)
-                    val tenantStatus = TenantStatus.fromRaw(company.status)
-                    val currentSub = saasSnapshot.subscriptions.firstOrNull()
-                    var selectedPlan by remember(plan) { mutableStateOf(plan) }
-                    var selectedCycle by remember(company.billingCycle) { mutableStateOf(company.billingCycle ?: "MONTHLY") }
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (tenantStatus.isWriteRestricted()) {
-                            item {
-                                Surface(
-                                    shape = MaterialTheme.shapes.medium,
-                                    color = AmberSoft,
-                                    border = BorderStroke(1.dp, AmberWarning)
-                                ) {
-                                    Text(
-                                        strings.readOnlySubscriptionBanner,
-                                        modifier = Modifier.padding(14.dp),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AmberOnSoft
-                                    )
-                                }
-                            }
-                        }
-
-                        item {
-                            Surface(
-                                shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
-                                shadowElevation = 2.dp
-                            ) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("${plan.label} Plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = LemonYellow)
-                                        StatusPill(
-                                            text = tenantStatus.label,
-                                            containerColor = if (tenantStatus.isWriteRestricted()) CrimsonSoft else EmeraldSoft,
-                                            contentColor = if (tenantStatus.isWriteRestricted()) CrimsonOnSoft else EmeraldOnSoft
-                                        )
-                                    }
-                                    Text(
-                                        "Billing: $selectedCycle • Days remaining: ${currentSub?.daysRemaining() ?: 365}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    HorizontalDivider()
-                                    Text("Quota Usage vs Plan Limits", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    Text("• Users: ${snapshot.members.size} / ${plan.maxUsers}")
-                                    Text("• Branches & Warehouses: ${snapshot.locations.size} / ${plan.maxBranches}")
-                                    Text("• Registered Devices: ${saasSnapshot.devices.size} / ${plan.maxDevices}")
-                                    Text("• Cloud Backup Allowance: ${plan.maxStorageMb} MB")
-                                }
-                            }
-                        }
-
-                        if (isAdmin) {
-                            item {
-                                Surface(
-                                    shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        SectionHeader(title = "Change Subscription Tier", subtitle = "No business data is ever deleted on downgrade or expiry")
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            listOf("MONTHLY", "YEARLY").forEach { cycle ->
-                                                FilterChip(
-                                                    selected = selectedCycle == cycle,
-                                                    onClick = { selectedCycle = cycle },
-                                                    label = { Text(cycle) }
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            SubscriptionPlan.entries.forEach { tier ->
-                                                val price = if (selectedCycle == "YEARLY") tier.yearlyUsd else tier.monthlyUsd
-                                                FilterChip(
-                                                    selected = selectedPlan == tier,
-                                                    onClick = { selectedPlan = tier },
-                                                    label = { Text("${tier.label} ($$price)") }
-                                                )
-                                            }
-                                        }
-                                        Button(
-                                            onClick = { onUpdateSubscription(selectedPlan, selectedCycle, TenantStatus.ACTIVE) },
-                                            enabled = !isBusy,
-                                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("update_subscription_button")
-                                        ) {
-                                            Text("Activate ${selectedPlan.label} ($selectedCycle)")
                                         }
                                     }
                                 }
@@ -292,8 +180,8 @@ fun DeviceSubscriptionAdminScreen(
                                             val active = grant.isCurrentlyActive()
                                             Surface(
                                                 shape = MaterialTheme.shapes.small,
-                                                color = CharcoalElevated,
-                                                border = BorderStroke(1.dp, if (active) AmberWarning else CharcoalBorder)
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, if (active) AmberWarning else MaterialTheme.colorScheme.outline)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -310,13 +198,13 @@ fun DeviceSubscriptionAdminScreen(
                                                     }
                                                     if (active && isAdmin) {
                                                         TextButton(onClick = { onRevokeSupportAccess(grant) }) {
-                                                            Text("Revoke", color = CrimsonDanger)
+                                                            Text("Revoke", color = stockoraDangerColor())
                                                         }
                                                     } else {
                                                         StatusPill(
                                                             text = if (active) "ACTIVE" else grant.status,
-                                                            containerColor = if (active) AmberSoft else MaterialTheme.colorScheme.surfaceVariant,
-                                                            contentColor = if (active) AmberOnSoft else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            containerColor = if (active) stockoraWarningBg() else MaterialTheme.colorScheme.surfaceVariant,
+                                                            contentColor = if (active) stockoraWarningColor() else MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
                                                 }
@@ -361,7 +249,7 @@ fun DeviceSubscriptionAdminScreen(
                                         Text(
                                             "${dom.hostname} • ${dom.verificationStatus} • TXT: ${dom.verificationToken}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = ElectricLavenderLight
+                                            color = stockoraLavenderTextColor()
                                         )
                                     }
                                 }
@@ -386,7 +274,7 @@ fun DeviceSubscriptionAdminScreen(
                                     saasSnapshot.announcements.take(4).forEach { ann ->
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            color = ElectricLavenderSoft,
+                                            color = stockoraLavenderChipBg(),
                                             border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.35f))
                                         ) {
                                             Column(Modifier.fillMaxWidth().padding(10.dp)) {
@@ -408,7 +296,7 @@ fun DeviceSubscriptionAdminScreen(
                                         Text(
                                             "Installed: v${rel.currentVersionName} (${rel.currentVersionCode}) • Latest: v${rel.latestVersionName} (${rel.latestVersionCode})\n${rel.releaseNotes}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (rel.latestVersionCode > rel.currentVersionCode) AmberWarning else EmeraldSuccess
+                                            color = if (rel.latestVersionCode > rel.currentVersionCode) stockoraWarningColor() else stockoraSuccessColor()
                                         )
                                     }
                                 }

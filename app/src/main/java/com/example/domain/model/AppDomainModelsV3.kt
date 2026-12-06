@@ -206,6 +206,35 @@ data class VehicleStockBalanceDoc(
 
 @Keep
 @IgnoreExtraProperties
+data class WarehouseStockBalanceDoc(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val locationId: String = "",
+    val locationCode: String = "",
+    val locationName: String = "",
+    val productId: String = "",
+    val productSku: String = "",
+    val productName: String = "",
+    val quantity: Long = 0L,
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "companyId" to companyId,
+        "locationId" to locationId,
+        "locationCode" to locationCode.take(24),
+        "locationName" to locationName.take(80),
+        "productId" to productId,
+        "productSku" to productSku.take(64),
+        "productName" to productName.take(120),
+        "quantity" to quantity.coerceAtLeast(0L),
+        "memberUids" to memberUids.distinct().take(50),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
 data class CustomerDoc(
     @DocumentId val id: String = "",
     val companyId: String = "",

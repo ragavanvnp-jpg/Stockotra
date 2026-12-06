@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -219,8 +220,11 @@ fun SmartScanScreen(
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Product QR & Barcode Catalog", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                                if (!snapshot.isViewOnlyOwner) {
-                                    TextButton(onClick = { showRegisterItemDialog = true }) {
+                                if (snapshot.isCompanyAdmin) {
+                                    TextButton(
+                                        onClick = { showRegisterItemDialog = true },
+                                        modifier = Modifier.testTag("admin_register_qr_button")
+                                    ) {
                                         Text("+ Register Physical QR Item")
                                     }
                                 }
@@ -247,7 +251,7 @@ fun SmartScanScreen(
                                         }
                                         if (!snapshot.isViewOnlyOwner) {
                                             IconButton(onClick = { cycleCountTarget = prod }) {
-                                                Icon(Icons.Default.FactCheck, contentDescription = "Cycle count product")
+                                                Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = "Cycle count product")
                                             }
                                         }
                                     }
@@ -263,11 +267,11 @@ fun SmartScanScreen(
                     }
 
                     1 -> {
-                        if (!snapshot.isViewOnlyOwner) {
+                        if (snapshot.isCompanyAdmin) {
                             item {
                                 OutlinedButton(
                                     onClick = { showRegisterItemDialog = true },
-                                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("admin_register_tracked_item_button")
                                 ) {
                                     Icon(Icons.Default.AddCircleOutline, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
@@ -279,7 +283,7 @@ fun SmartScanScreen(
                             item {
                                 EmptyStateView(
                                     title = "No Tracked Physical Items",
-                                    hint = "Assign unique item QRs to serialized assets, gas cylinders, or pallets to track status & authorized QR replacements."
+                                    hint = "Assign unique item QRs to serialized assets or containers to track status & authorized QR replacements."
                                 )
                             }
                         } else {
@@ -291,7 +295,7 @@ fun SmartScanScreen(
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text("${item.itemId} • ${item.productName}", fontWeight = FontWeight.Bold)
-                                            StatusPill(item.status, ElectricLavenderSoft, ElectricLavenderLight)
+                                            StatusPill(item.status, stockoraLavenderChipBg(), stockoraLavenderTextColor())
                                         }
                                         Text("Active QR: ${item.activeQrCode}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                         Text(
@@ -300,13 +304,13 @@ fun SmartScanScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         if (item.qrHistory.isNotEmpty()) {
-                                            Text("Retired QRs (${item.qrHistory.size}): ${item.qrHistory.joinToString { it.oldQrCode }}", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger)
+                                            Text("Retired QRs (${item.qrHistory.size}): ${item.qrHistory.joinToString { it.oldQrCode }}", style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
                                         }
                                         if (!snapshot.isViewOnlyOwner) {
                                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 items(listOf(TrackedItemStatus.AVAILABLE, TrackedItemStatus.FULL, TrackedItemStatus.EMPTY, TrackedItemStatus.IN_TRANSIT, TrackedItemStatus.DELIVERED, TrackedItemStatus.DAMAGED)) { st ->
                                                     AssistChip(
-                                                        onClick = { onTransitionItemStatus(item, st, item.currentLocationId, item.currentLocationName, item.vehicleId, "Manual transition") },
+                                                        onClick = { onTransitionItemStatus(item, st, item.currentLocationId, item.currentLocationName, item.vehicleId, "Scan transition") },
                                                         label = { Text(st.label) }
                                                     )
                                                 }
@@ -341,7 +345,7 @@ fun SmartScanScreen(
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${ver.referenceNo} • ${ver.productName}", fontWeight = FontWeight.Bold)
-                                        StatusPill(st.label, ElectricLavenderSoft, ElectricLavenderLight)
+                                        StatusPill(st.label, stockoraLavenderChipBg(), stockoraLavenderTextColor())
                                     }
                                     Text("System: ${ver.systemStock} | Counted: ${ver.countedStock} | Variance: ${ver.variance}", style = MaterialTheme.typography.bodySmall)
                                     ver.reason?.let { Text("Reason: $it", style = MaterialTheme.typography.bodySmall) }
@@ -466,8 +470,8 @@ private fun ScannedResolutionActionCard(
 ) {
     when (resolution) {
         is ScanResolution.UnknownCode -> {
-            Surface(shape = MaterialTheme.shapes.medium, color = CrimsonSoft, modifier = Modifier.fillMaxWidth()) {
-                Text("Scan Alert: ${resolution.reason}", color = CrimsonDanger, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(14.dp))
+            Surface(shape = MaterialTheme.shapes.medium, color = stockoraDangerBg(), modifier = Modifier.fillMaxWidth()) {
+                Text("Scan Alert: ${resolution.reason}", color = stockoraDangerColor(), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(14.dp))
             }
         }
         is ScanResolution.MatchedProduct -> {
@@ -477,37 +481,60 @@ private fun ScannedResolutionActionCard(
             Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, LemonYellow)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Scanned Product: ${prod.name}", fontWeight = FontWeight.Bold)
-                    Text("SKU: ${prod.sku} • On Hand: ${prod.stockQuantity} ${prod.unitOfMeasure}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "SKU: ${prod.sku} • On Hand: ${prod.stockQuantity} ${prod.unitOfMeasure}${prod.warehouseId?.let { locId -> snapshot.locations.firstOrNull { it.id == locId }?.let { " • ${it.name}" } } ?: ""}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     val expiry = StockInventoryLogic.classifyExpiry(prod.expiryDateEpochMs)
                     if (expiry != com.example.domain.logic.ExpiryAlertState.NONE) {
-                        StatusPill(expiry.label, if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) CrimsonSoft else AmberSoft, if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) CrimsonOnSoft else AmberOnSoft)
+                        StatusPill(
+                            expiry.label,
+                            if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) stockoraDangerBg() else stockoraWarningBg(),
+                            if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) stockoraDangerColor() else stockoraWarningColor()
+                        )
                     }
-                    if (!snapshot.isViewOnlyOwner) {
+                    if (snapshot.isCompanyAdmin) {
                         OutlinedTextField(
                             value = qtyStr,
                             onValueChange = { qtyStr = it },
-                            label = { Text("Bulk Quantity") },
+                            label = { Text("Admin Manual Stock Qty") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true
                         )
                         val qty = (qtyStr.toLongOrNull() ?: 1L).coerceAtLeast(1L)
-                        if (prod.stockQuantity - qty < 0 && snapshot.isCompanyAdmin) {
+                        if (prod.stockQuantity - qty < 0) {
                             OutlinedTextField(value = overrideReason, onValueChange = { overrideReason = it }, label = { Text("Admin Negative-Stock Override Reason") })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    onStockDelta(prod, StockMovementType.QR_SCAN_OP, qty, null, prod.warehouseId, false, null, "Smart Scan +$qty")
+                                    onStockDelta(prod, StockMovementType.QR_SCAN_OP, qty, null, prod.warehouseId, false, null, "Admin Smart Scan +$qty")
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Stock IN (+$qty)") }
                             OutlinedButton(
                                 onClick = {
-                                    val needsOverride = prod.stockQuantity - qty < 0 && snapshot.isCompanyAdmin && overrideReason.isNotBlank()
-                                    onStockDelta(prod, StockMovementType.SALE_OUT, -qty, prod.warehouseId, null, needsOverride, overrideReason.takeIf { it.isNotBlank() }, "Smart Scan -$qty")
+                                    val needsOverride = prod.stockQuantity - qty < 0 && overrideReason.isNotBlank()
+                                    onStockDelta(prod, StockMovementType.SALE_OUT, -qty, prod.warehouseId, null, needsOverride, overrideReason.takeIf { it.isNotBlank() }, "Admin Smart Scan -$qty")
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Issue (-$qty)") }
+                        }
+                    } else if (!snapshot.isViewOnlyOwner) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    onStockDelta(prod, StockMovementType.QR_SCAN_OP, 1L, null, prod.warehouseId, false, null, "Staff QR Scan (+1)")
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Record Scan (+1)") }
+                            OutlinedButton(
+                                enabled = prod.stockQuantity >= 1L,
+                                onClick = {
+                                    onStockDelta(prod, StockMovementType.SALE_OUT, -1L, prod.warehouseId, null, false, null, "Staff Dispatch Scan (-1)")
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Dispatch (-1)") }
                         }
                     }
                 }
@@ -515,7 +542,7 @@ private fun ScannedResolutionActionCard(
         }
         is ScanResolution.MatchedTrackedItem -> {
             val item = snapshot.trackedItems.firstOrNull { it.id == resolution.item.id } ?: resolution.item
-            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, EmeraldSuccess)) {
+            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, stockoraSuccessColor())) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Scanned Physical Item: ${item.itemId}", fontWeight = FontWeight.Bold)
                     Text("${item.productName} • Active QR: ${item.activeQrCode} • Status: ${item.status}", style = MaterialTheme.typography.bodySmall)

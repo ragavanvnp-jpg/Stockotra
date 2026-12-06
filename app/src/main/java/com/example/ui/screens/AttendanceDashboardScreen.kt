@@ -143,13 +143,13 @@ fun AttendanceDashboardScreen(
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiMetricCard("Present", "${presentStaffUids.size}", "Out of ${activeMembers.size} active", Icons.Default.HowToReg, LemonYellow, Modifier.weight(1f))
-                                KpiMetricCard("Absent", "${(activeMembers.size - presentStaffUids.size).coerceAtLeast(0)}", "Date: $selectedDateYmd", Icons.Default.PersonOff, CrimsonDanger, Modifier.weight(1f))
+                                KpiMetricCard("Absent", "${(activeMembers.size - presentStaffUids.size).coerceAtLeast(0)}", "Date: $selectedDateYmd", Icons.Default.PersonOff, stockoraDangerColor(), Modifier.weight(1f))
                             }
                         }
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 KpiMetricCard("Working / Break", "$workingCount / $onBreakCount", "Completed: $completedCount", Icons.Default.WorkHistory, ElectricLavender, Modifier.weight(1f))
-                                KpiMetricCard("Late / Overtime", "$lateCount / ${overtimeTotalMin}m", "Dubai shift rules", Icons.Default.Schedule, AmberWarning, Modifier.weight(1f))
+                                KpiMetricCard("Late / Overtime", "$lateCount / ${overtimeTotalMin}m", "Dubai shift rules", Icons.Default.Schedule, stockoraWarningColor(), Modifier.weight(1f))
                             }
                         }
                         item {
@@ -175,16 +175,16 @@ fun AttendanceDashboardScreen(
                                         Text("${punch.staffName} • ${PunchType.fromRaw(punch.punchType).label}", fontWeight = FontWeight.Bold)
                                         StatusPill(
                                             punch.gpsStatus,
-                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) EmeraldSoft else AmberSoft,
-                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) EmeraldOnSoft else AmberOnSoft
+                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) stockoraSuccessBg() else stockoraWarningBg(),
+                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) stockoraSuccessColor() else stockoraWarningColor()
                                         )
                                     }
                                     Text(
                                         "${punch.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(punch.deviceCapturedEpochMs)} • Shift: ${punch.shiftName ?: "-"}",
                                         style = MaterialTheme.typography.bodySmall
                                     )
-                                    punch.geofenceOverrideReason?.let { Text("GPS Exception: $it", style = MaterialTheme.typography.bodySmall, color = AmberOnSoft) }
-                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = ElectricLavenderLight) }
+                                    punch.geofenceOverrideReason?.let { Text("GPS Exception: $it", style = MaterialTheme.typography.bodySmall, color = stockoraWarningColor()) }
+                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = stockoraLavenderTextColor()) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (!punch.selfieLocalRef.isNullOrBlank() && snapshot.canViewAllStaffSelfies) {
                                             OutlinedButton(onClick = { selfiePreviewPunch = punch }, modifier = Modifier.weight(1f)) {

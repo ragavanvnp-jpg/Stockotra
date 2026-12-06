@@ -55,7 +55,8 @@ fun InventoryScreen(
     onDeleteProduct: (String) -> Unit,
     onSaveCategory: (CategoryDoc) -> Unit,
     onSaveLocation: (LocationDoc) -> Unit,
-    onOpenSmartScan: () -> Unit = {}
+    onOpenSmartScan: () -> Unit = {},
+    onOpenSmartTransfer: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -65,7 +66,7 @@ fun InventoryScreen(
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
 
     var editingProduct by remember { mutableStateOf<ProductDoc?>(null) }
-    var showCategoryDialog by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<CategoryDoc?>(null) }
     var showLocationDialog by remember { mutableStateOf(false) }
     var barcodePreviewProduct by remember { mutableStateOf<ProductDoc?>(null) }
     var showScannerModal by remember { mutableStateOf(false) }
@@ -73,13 +74,22 @@ fun InventoryScreen(
     val canManageInventory = snapshot.hasPermission(Permission.MANAGE_INVENTORY) || snapshot.hasPermission(Permission.CREATE)
     val canDelete = snapshot.hasPermission(Permission.DELETE)
 
-    val filteredProducts = remember(snapshot.products, searchQuery, selectedCategoryFilter) {
+    val filteredProducts = remember(snapshot.products, snapshot.categories, searchQuery, selectedCategoryFilter) {
+        val selectedCatObj = snapshot.categories.firstOrNull { it.name == selectedCategoryFilter }
+        val matchingCatNames = if (selectedCatObj == null) {
+            emptySet()
+        } else {
+            val childNames = snapshot.categories.filter { it.parentCategoryId == selectedCatObj.id }.map { it.name }
+            (listOf(selectedCatObj.name) + childNames).toSet()
+        }
         snapshot.products.filter { p ->
             val matchesQuery = searchQuery.isBlank() ||
                 p.name.contains(searchQuery, ignoreCase = true) ||
                 p.sku.contains(searchQuery, ignoreCase = true) ||
                 (p.barcode?.contains(searchQuery, ignoreCase = true) == true)
-            val matchesCat = selectedCategoryFilter == null || p.categoryName == selectedCategoryFilter
+            val matchesCat = selectedCategoryFilter == null ||
+                p.categoryName == selectedCategoryFilter ||
+                (p.categoryName != null && p.categoryName in matchingCatNames)
             matchesQuery && matchesCat
         }
     }
@@ -166,12 +176,25 @@ fun InventoryScreen(
                             OutlinedButton(
                                 onClick = onOpenSmartScan,
                                 border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
                                 modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("inventory_open_smart_scan_button")
                             ) {
                                 Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("STOCKORA SMART SCAN (Dual QR / Cycle Count / Labels)")
+                            }
+                        }
+                    }
+
+                    if (!snapshot.isViewOnlyOwner && snapshot.isModuleEnabled(SaasModule.TRANSFERS) && snapshot.hasPermission(Permission.CREATE)) {
+                        item {
+                            FilledTonalButton(
+                                onClick = onOpenSmartTransfer,
+                                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("inventory_smart_transfer_button")
+                            ) {
+                                Icon(Icons.Default.SwapHoriz, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("4-Way Smart Transfer (Warehouse <-> Fleet)")
                             }
                         }
                     }
@@ -212,11 +235,15 @@ fun InventoryScreen(
                         }
                     } else {
                         items(filteredProducts, key = { it.id }) { prod ->
-                            val isLow = prod.stockQuantity <= prod.reorderLevel
+                            val lowThreshold = prod.minStock ?: prod.reorderLevel
+                            val isLow = prod.stockQuantity <= lowThreshold
+                            val whBalances = remember(snapshot.warehouseStock, prod.id) {
+                                snapshot.warehouseStock.filter { it.productId == prod.id }
+                            }
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
                                 color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                border = BorderStroke(1.dp, if (isLow) CrimsonDanger.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                                 shadowElevation = 3.dp
                             ) {
                                 Column(
@@ -236,11 +263,35 @@ fun InventoryScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        StatusPill(
-                                            text = "${prod.stockQuantity} ${prod.unitOfMeasure}",
-                                            containerColor = if (isLow) CrimsonSoft else EmeraldSoft,
-                                            contentColor = if (isLow) CrimsonOnSoft else EmeraldOnSoft
-                                        )
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            StatusPill(
+                                                text = "${prod.stockQuantity} ${prod.unitOfMeasure}",
+                                                containerColor = if (isLow) stockoraDangerBg() else stockoraSuccessBg(),
+                                                contentColor = if (isLow) stockoraDangerColor() else stockoraSuccessColor()
+                                            )
+                                            if (isLow) {
+                                                StatusPill(
+                                                    text = "REORDER <= $lowThreshold",
+                                                    containerColor = stockoraWarningBg(),
+                                                    contentColor = stockoraWarningColor()
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (whBalances.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            whBalances.forEach { bal ->
+                                                StatusPill(
+                                                    text = "${bal.locationCode}: ${bal.quantity}",
+                                                    containerColor = stockoraLavenderChipBg(),
+                                                    contentColor = stockoraLavenderTextColor()
+                                                )
+                                            }
+                                        }
                                     }
 
                                     Row(
@@ -248,27 +299,27 @@ fun InventoryScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 "Sell: ${formatMoney(prod.sellingPrice, company.currencyCode)}  •  Cost: ${formatMoney(prod.costPrice, company.currencyCode)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = LemonYellow
+                                                color = stockoraHighlightTextColor()
                                             )
                                             if (!prod.brand.isNullOrBlank()) {
-                                                Text("Brand: ${prod.brand} • ${CostingMethod.fromRaw(prod.costingMethod).label}", style = MaterialTheme.typography.labelSmall, color = ElectricLavenderLight)
+                                                Text("Brand: ${prod.brand} • ${CostingMethod.fromRaw(prod.costingMethod).label}", style = MaterialTheme.typography.labelSmall, color = stockoraLavenderTextColor())
                                             }
                                             val expState = StockInventoryLogic.classifyExpiry(prod.expiryDateEpochMs)
                                             if (expState == ExpiryAlertState.EXPIRED || expState == ExpiryAlertState.EXPIRING_SOON) {
                                                 Text(
                                                     "Expiry Alert: ${expState.label} (${prod.expiryDateEpochMs?.let { AttendanceCalculator.formatDubaiDateYmd(it) } ?: ""})",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = CrimsonDanger,
+                                                    color = stockoraDangerColor(),
                                                     fontWeight = FontWeight.Bold
                                                 )
                                             }
                                             if (!prod.cylinderCapacity.isNullOrBlank()) {
-                                                Text("Cylinder: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = ElectricLavender)
+                                                Text("Capacity: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = stockoraLavenderTextColor())
                                             }
                                             val extraStockBits = listOfNotNull(
                                                 prod.minStock?.let { "Min: $it" },
@@ -327,18 +378,28 @@ fun InventoryScreen(
                 ) {
                     item {
                         SectionHeader(
-                            title = "Product Categories",
-                            subtitle = "Organize and prioritize inventory folders for ${company.name}",
+                            title = "Categories & Subcategories",
+                            subtitle = "Organize parent folders and nested subcategories for ${company.name}",
                             actionLabel = if (canManageInventory) "+ Add" else null,
-                            onAction = if (canManageInventory) { { showCategoryDialog = true } } else null
+                            onAction = if (canManageInventory) { { editingCategory = CategoryDoc(companyId = company.id) } } else null
                         )
                     }
-                    items(snapshot.categories, key = { it.id }) { cat ->
-                        val catIdx = snapshot.categories.indexOfFirst { it.id == cat.id }
+                    val catById = snapshot.categories.associateBy { it.id }
+                    val orderedCategories = snapshot.categories.sortedWith(
+                        compareBy<CategoryDoc> { c ->
+                            val parent = c.parentCategoryId?.let { catById[it] }
+                            parent?.sortOrder ?: c.sortOrder
+                        }.thenBy { c -> if (c.parentCategoryId == null) 0 else 1 }
+                            .thenBy { it.sortOrder }
+                    )
+                    items(orderedCategories, key = { it.id }) { cat ->
+                        val catIdx = orderedCategories.indexOfFirst { it.id == cat.id }
+                        val parentName = cat.parentCategoryId?.let { catById[it]?.name }
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                            modifier = Modifier.padding(start = if (parentName != null) 20.dp else 0.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -347,13 +408,23 @@ fun InventoryScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = LemonYellow)
+                                Icon(
+                                    if (parentName != null) Icons.Default.SubdirectoryArrowRight else Icons.Default.Folder,
+                                    contentDescription = null,
+                                    tint = if (parentName != null) stockoraLavenderTextColor() else stockoraHighlightTextColor()
+                                )
                                 Column(Modifier.weight(1f)) {
                                     Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    parentName?.let {
+                                        Text("Subcategory of $it", style = MaterialTheme.typography.labelSmall, color = stockoraLavenderTextColor())
+                                    }
                                     cat.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                                 }
                                 if (canManageInventory) {
                                     Row {
+                                        IconButton(onClick = { editingCategory = cat }) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit category")
+                                        }
                                         IconButton(
                                             enabled = catIdx > 0,
                                             onClick = {
@@ -363,7 +434,7 @@ fun InventoryScreen(
                                             Icon(Icons.Default.ArrowUpward, contentDescription = "Move category up")
                                         }
                                         IconButton(
-                                            enabled = catIdx in 0 until (snapshot.categories.size - 1),
+                                            enabled = catIdx in 0 until (orderedCategories.size - 1),
                                             onClick = {
                                                 onSaveCategory(cat.copy(sortOrder = cat.sortOrder + 1))
                                             }
@@ -423,8 +494,8 @@ fun InventoryScreen(
                                 }
                                 StatusPill(
                                     text = if (loc.active) "ACTIVE" else "INACTIVE",
-                                    containerColor = if (loc.active) EmeraldSoft else CrimsonSoft,
-                                    contentColor = if (loc.active) EmeraldOnSoft else CrimsonOnSoft
+                                    containerColor = if (loc.active) stockoraSuccessBg() else stockoraDangerBg(),
+                                    contentColor = if (loc.active) stockoraSuccessColor() else stockoraDangerColor()
                                 )
                             }
                         }
@@ -451,28 +522,45 @@ fun InventoryScreen(
         )
     }
 
-    if (showCategoryDialog) {
-        var catName by remember { mutableStateOf("") }
-        var catDesc by remember { mutableStateOf("") }
+    editingCategory?.let { initialCat ->
+        var catName by remember(initialCat.id) { mutableStateOf(initialCat.name) }
+        var catDesc by remember(initialCat.id) { mutableStateOf(initialCat.description.orEmpty()) }
+        var parentCatId by remember(initialCat.id) { mutableStateOf(initialCat.parentCategoryId) }
+        val eligibleParents = snapshot.categories.filter { it.id != initialCat.id && it.parentCategoryId == null }
         AlertDialog(
-            onDismissRequest = { showCategoryDialog = false },
-            title = { Text("New Category", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { editingCategory = null },
+            title = { Text(if (initialCat.id.isBlank()) "New Category / Subcategory" else "Edit Category", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = catName, onValueChange = { catName = it }, label = { Text("Category Name *") }, singleLine = true)
                     OutlinedTextField(value = catDesc, onValueChange = { catDesc = it }, label = { Text("Description") })
+                    if (eligibleParents.isNotEmpty()) {
+                        Text("Parent Category (Optional Subcategory)", style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = parentCatId == null, onClick = { parentCatId = null }, label = { Text("Top-Level") })
+                            eligibleParents.forEach { p ->
+                                FilterChip(selected = parentCatId == p.id, onClick = { parentCatId = p.id }, label = { Text(p.name) })
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     enabled = catName.trim().isNotEmpty(),
                     onClick = {
-                        showCategoryDialog = false
-                        onSaveCategory(CategoryDoc(companyId = company.id, name = catName.trim(), description = catDesc.trim().ifBlank { null }))
+                        editingCategory = null
+                        onSaveCategory(
+                            initialCat.copy(
+                                name = catName.trim(),
+                                parentCategoryId = parentCatId,
+                                description = catDesc.trim().ifBlank { null }
+                            )
+                        )
                     }
                 ) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { showCategoryDialog = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { editingCategory = null }) { Text("Cancel") } }
         )
     }
 
@@ -535,7 +623,7 @@ fun InventoryScreen(
                         formatMoney(prod.sellingPrice, company.currencyCode),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = LemonYellow
+                        color = stockoraHighlightTextColor()
                     )
                 }
             },

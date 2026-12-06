@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.example.BuildConfig
+import com.example.core.security.LocalCipherHelper
+import com.example.core.sync.DeviceIdentityHelper
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.OfflineDeliveryUpdateEntity
+import com.example.data.local.OfflineQueueEntity
 import com.example.data.local.StockoraDao
 import com.example.domain.logic.*
 import com.example.domain.model.*
@@ -812,6 +815,108 @@ class StockoraEnterpriseRepository(
         }
     }
 
+    suspend fun executeSmartLocationTransfer(
+        company: CompanyDoc,
+        direction: LocationTransferDirection,
+        sourceId: String,
+        sourceName: String,
+        destinationId: String,
+        destinationName: String,
+        lines: List<MultiProductTransferLine>,
+        productsById: Map<String, ProductDoc>,
+        warehouseStock: List<WarehouseStockBalanceDoc>,
+        vehicleStock: List<VehicleStockBalanceDoc>,
+        notes: String?,
+        actorName: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        if (!isNetworkConnected()) {
+            // Offline pre-validation using latest cached/snapshot balances
+            val availMap = lines.associate { line ->
+                val avail = if (direction.sourceType == TransferEndpointType.WAREHOUSE) {
+                    warehouseStock.firstOrNull { it.locationId == sourceId && it.productId == line.productId }?.quantity
+                        ?: productsById[line.productId]?.stockQuantity ?: 0L
+                } else {
+                    vehicleStock.firstOrNull { it.vehicleId == sourceId && it.productId == line.productId }?.loadedQty ?: 0L
+                }
+                line.productId to avail
+            }
+            val consolidated = VehicleDeliveryLogic.validateSmartLocationTransfer(
+                direction = direction,
+                sourceId = sourceId,
+                destinationId = destinationId,
+                lines = lines,
+                sourceAvailableByProduct = availMap
+            ).getOrElse { return Result.failure(it) }
+
+            val offlineId = "trf_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val refNo = "TRF-${offlineId.takeLast(6).uppercase()}"
+            val metadataJson = SmartTransferExecutor.serializeTransferMetadata(
+                direction = direction,
+                sourceId = sourceId,
+                sourceName = sourceName,
+                destinationId = destinationId,
+                destinationName = destinationName,
+                notes = notes,
+                lines = consolidated
+            )
+            val encrypted = LocalCipherHelper.encryptText(appContext, metadataJson)
+            val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
+            val totalQty = consolidated.sumOf { it.quantity }
+            val totalVal = consolidated.sumOf { it.quantity * (productsById[it.productId]?.costPrice ?: 0.0) }
+            val checksum = DeviceIdentityHelper.sha256Hex("$offlineId|${company.id}|$refNo|$totalQty|$totalVal")
+
+            dao.upsertQueueItem(
+                OfflineQueueEntity(
+                    clientOfflineId = offlineId,
+                    companyId = company.id,
+                    referenceNo = refNo,
+                    txType = TransactionType.TRANSFER.name,
+                    status = TransactionStatus.COMPLETED.name,
+                    productId = consolidated.firstOrNull()?.productId,
+                    productName = "${consolidated.size} SKU(s): $sourceName -> $destinationName".take(120),
+                    quantity = totalQty,
+                    unitPrice = if (totalQty > 0L) totalVal / totalQty else 0.0,
+                    taxAmount = 0.0,
+                    discountAmount = 0.0,
+                    totalAmount = totalVal,
+                    paidAmount = 0.0,
+                    partyId = null,
+                    partyName = null,
+                    sourceLocationId = sourceId,
+                    targetLocationId = destinationId,
+                    notes = if (encrypted != null) "[Encrypted transfer payload]" else notes,
+                    createdByUid = uid,
+                    createdByName = actorName,
+                    syncState = "PENDING",
+                    deviceId = deviceMeta.deviceId,
+                    payloadVersion = 2,
+                    checksumSha256 = checksum,
+                    encryptedPayload = encrypted?.ciphertextBase64,
+                    payloadIv = encrypted?.ivBase64,
+                    linesJson = if (encrypted == null) metadataJson else null
+                )
+            )
+            com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
+            return Result.success("QUEUED_OFFLINE:$offlineId")
+        }
+
+        return SmartTransferExecutor.executeOnline(
+            db = db,
+            appContext = appContext,
+            uid = uid,
+            company = company,
+            direction = direction,
+            sourceId = sourceId,
+            sourceName = sourceName,
+            destinationId = destinationId,
+            destinationName = destinationName,
+            lines = lines,
+            notes = notes,
+            actorName = actorName
+        )
+    }
+
     // --- CUSTOMERS ---
 
     suspend fun saveCustomer(
@@ -906,6 +1011,7 @@ class StockoraEnterpriseRepository(
             val cusRef = order.customerId?.takeIf { it.isNotBlank() }?.let { compRef.collection("customers").document(it) }
             val isNew = order.id.isBlank()
 
+            val whId = order.warehouseId?.takeIf { it.isNotBlank() }
             db.runTransaction { tr ->
                 val prevSnap = if (!isNew) tr.get(docRef) else null
                 val prevOrder = prevSnap?.toObject(SalesOrderDoc::class.java)
@@ -914,9 +1020,15 @@ class StockoraEnterpriseRepository(
                 val cusSnap = cusRef?.let { tr.get(it) }
                 val customer = cusSnap?.toObject(CustomerDoc::class.java)
 
+                val whLoc = whId?.let { tr.get(compRef.collection("locations").document(it)).toObject(LocationDoc::class.java) }
                 val prodSnaps = computedLines.associate { line ->
                     line.productId to tr.get(compRef.collection("products").document(line.productId))
                 }
+                val whBalSnaps = if (whId != null) {
+                    computedLines.associate { line ->
+                        line.productId to tr.get(compRef.collection("warehouseStock").document("${whId}_${line.productId}"))
+                    }
+                } else emptyMap()
 
                 var nextStockDeducted = wasStockDeducted
 
@@ -932,6 +1044,25 @@ class StockoraEnterpriseRepository(
                             throw IllegalStateException("Insufficient stock for ${prod.name} (available: ${prod.stockQuantity}, needed: ${line.quantity})")
                         }
                         tr.update(prodRef, mapOf("stockQuantity" to newStock, "updatedAt" to FieldValue.serverTimestamp()))
+                        if (whId != null && whLoc != null) {
+                            val existingWh = whBalSnaps[line.productId]?.toObject(WarehouseStockBalanceDoc::class.java)
+                            val nextWhQty = ((existingWh?.quantity ?: prod.stockQuantity) - line.quantity).coerceAtLeast(0L)
+                            tr.set(
+                                compRef.collection("warehouseStock").document("${whId}_${prod.id}"),
+                                WarehouseStockBalanceDoc(
+                                    id = "${whId}_${prod.id}",
+                                    companyId = company.id,
+                                    locationId = whId,
+                                    locationCode = whLoc.code.ifBlank { whId.take(12) },
+                                    locationName = whLoc.name.ifBlank { existingWh?.locationName?.ifBlank { whId } ?: whId },
+                                    productId = prod.id,
+                                    productSku = prod.sku,
+                                    productName = prod.name,
+                                    quantity = nextWhQty,
+                                    memberUids = memberUids
+                                ).toCreateMap()
+                            )
+                        }
                         val movId = "mov_sal_${docId}_${line.productId}".take(120)
                         val movement = StockMovementDoc(
                             companyId = company.id,
@@ -945,7 +1076,7 @@ class StockoraEnterpriseRepository(
                             previousStock = prod.stockQuantity,
                             newStock = newStock,
                             unitCost = prod.costPrice,
-                            fromLocationId = order.warehouseId,
+                            fromLocationId = whId,
                             referenceType = targetType.name,
                             referenceId = docId,
                             referenceNo = docNo,
@@ -967,6 +1098,25 @@ class StockoraEnterpriseRepository(
                             ?: throw IllegalStateException("Product ${line.productName} not found.")
                         val newStock = prod.stockQuantity + line.quantity
                         tr.update(prodRef, mapOf("stockQuantity" to newStock, "updatedAt" to FieldValue.serverTimestamp()))
+                        if (whId != null && whLoc != null) {
+                            val existingWh = whBalSnaps[line.productId]?.toObject(WarehouseStockBalanceDoc::class.java)
+                            val nextWhQty = (existingWh?.quantity ?: 0L) + line.quantity
+                            tr.set(
+                                compRef.collection("warehouseStock").document("${whId}_${prod.id}"),
+                                WarehouseStockBalanceDoc(
+                                    id = "${whId}_${prod.id}",
+                                    companyId = company.id,
+                                    locationId = whId,
+                                    locationCode = whLoc.code.ifBlank { whId.take(12) },
+                                    locationName = whLoc.name.ifBlank { existingWh?.locationName?.ifBlank { whId } ?: whId },
+                                    productId = prod.id,
+                                    productSku = prod.sku,
+                                    productName = prod.name,
+                                    quantity = nextWhQty,
+                                    memberUids = memberUids
+                                ).toCreateMap()
+                            )
+                        }
                         val movId = "mov_sret_${docId}_${line.productId}".take(120)
                         val movement = StockMovementDoc(
                             companyId = company.id,
@@ -980,7 +1130,7 @@ class StockoraEnterpriseRepository(
                             previousStock = prod.stockQuantity,
                             newStock = newStock,
                             unitCost = prod.costPrice,
-                            toLocationId = order.warehouseId,
+                            toLocationId = whId,
                             referenceType = SalesDocType.SALES_RETURN.name,
                             referenceId = docId,
                             referenceNo = docNo,
@@ -1001,6 +1151,25 @@ class StockoraEnterpriseRepository(
                         val prod = prodSnaps[line.productId]?.toObject(ProductDoc::class.java) ?: continue
                         val newStock = prod.stockQuantity + line.quantity
                         tr.update(prodRef, mapOf("stockQuantity" to newStock, "updatedAt" to FieldValue.serverTimestamp()))
+                        if (whId != null && whLoc != null) {
+                            val existingWh = whBalSnaps[line.productId]?.toObject(WarehouseStockBalanceDoc::class.java)
+                            val nextWhQty = (existingWh?.quantity ?: 0L) + line.quantity
+                            tr.set(
+                                compRef.collection("warehouseStock").document("${whId}_${prod.id}"),
+                                WarehouseStockBalanceDoc(
+                                    id = "${whId}_${prod.id}",
+                                    companyId = company.id,
+                                    locationId = whId,
+                                    locationCode = whLoc.code.ifBlank { whId.take(12) },
+                                    locationName = whLoc.name.ifBlank { existingWh?.locationName?.ifBlank { whId } ?: whId },
+                                    productId = prod.id,
+                                    productSku = prod.sku,
+                                    productName = prod.name,
+                                    quantity = nextWhQty,
+                                    memberUids = memberUids
+                                ).toCreateMap()
+                            )
+                        }
                         val movId = "mov_scanc_${docId}_${line.productId}".take(120)
                         val movement = StockMovementDoc(
                             companyId = company.id,
@@ -1013,7 +1182,7 @@ class StockoraEnterpriseRepository(
                             previousStock = prod.stockQuantity,
                             newStock = newStock,
                             unitCost = prod.costPrice,
-                            toLocationId = order.warehouseId,
+                            toLocationId = whId,
                             referenceType = "SalesCancellation",
                             referenceId = docId,
                             referenceNo = docNo,
@@ -1053,7 +1222,7 @@ class StockoraEnterpriseRepository(
                             )
                         )
                     } else if (targetType == SalesDocType.CANCELLED && prevPosted) {
-                        val open = ((prevOrder?.grandTotal ?: 0.0) - (prevOrder?.paidAmount ?: 0.0)).coerceAtLeast(0.0)
+                        val open = (prevOrder.grandTotal - prevOrder.paidAmount).coerceAtLeast(0.0)
                         tr.update(
                             cusRef,
                             mapOf(
@@ -1627,9 +1796,13 @@ class StockoraEnterpriseRepository(
         action: String,
         entityType: String,
         entityId: String,
-        summary: String
+        summary: String,
+        previousValue: String? = null,
+        newValue: String? = null,
+        transactionRef: String? = null
     ) {
         val uid = auth.currentUser?.uid ?: return
+        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
         val logId = "aud_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val log = AuditLogDoc(
             companyId = companyId,
@@ -1639,6 +1812,11 @@ class StockoraEnterpriseRepository(
             entityType = entityType,
             entityId = entityId,
             summary = summary,
+            previousValue = previousValue,
+            newValue = newValue,
+            deviceId = deviceMeta.deviceId,
+            deviceModel = deviceMeta.deviceName,
+            transactionRef = transactionRef,
             memberUids = memberUids
         )
         runCatching {

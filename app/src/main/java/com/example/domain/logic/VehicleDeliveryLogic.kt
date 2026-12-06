@@ -12,6 +12,30 @@ enum class VehicleTransferDirection(val label: String) {
     VEHICLE_TO_VEHICLE("Vehicle -> Vehicle Transfer")
 }
 
+enum class LocationTransferDirection(
+    val label: String,
+    val sourceType: TransferEndpointType,
+    val destinationType: TransferEndpointType
+) {
+    WAREHOUSE_TO_WAREHOUSE("Warehouse -> Warehouse", TransferEndpointType.WAREHOUSE, TransferEndpointType.WAREHOUSE),
+    WAREHOUSE_TO_VEHICLE("Warehouse -> Vehicle", TransferEndpointType.WAREHOUSE, TransferEndpointType.VEHICLE),
+    VEHICLE_TO_WAREHOUSE("Vehicle -> Warehouse", TransferEndpointType.VEHICLE, TransferEndpointType.WAREHOUSE),
+    VEHICLE_TO_VEHICLE("Vehicle -> Vehicle", TransferEndpointType.VEHICLE, TransferEndpointType.VEHICLE)
+}
+
+enum class TransferEndpointType {
+    WAREHOUSE,
+    VEHICLE
+}
+
+data class MultiProductTransferLine(
+    val productId: String,
+    val productSku: String,
+    val productName: String,
+    val quantity: Long,
+    val trackedItemId: String? = null
+)
+
 object VehicleDeliveryLogic {
     fun normalizeRegistration(reg: String): String =
         reg.trim().uppercase().replace(Regex("\\s+"), " ")
@@ -105,5 +129,43 @@ object VehicleDeliveryLogic {
     fun hasUnrecordedEmptyReturn(delivery: DeliveryDoc): Boolean {
         val emptyTotal = delivery.items.sumOf { it.emptyReturnedQty }
         return emptyTotal > 0L && !delivery.emptyReturnRecorded
+    }
+
+    fun validateSmartLocationTransfer(
+        direction: LocationTransferDirection,
+        sourceId: String?,
+        destinationId: String?,
+        lines: List<MultiProductTransferLine>,
+        sourceAvailableByProduct: Map<String, Long>
+    ): Result<List<MultiProductTransferLine>> {
+        if (sourceId.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("Select a valid source location."))
+        }
+        if (destinationId.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("Select a valid destination location."))
+        }
+        if (sourceId == destinationId && direction.sourceType == direction.destinationType) {
+            return Result.failure(IllegalArgumentException("Source and destination must be different."))
+        }
+        if (lines.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Add at least one product to transfer."))
+        }
+        val consolidated = linkedMapOf<String, MultiProductTransferLine>()
+        for (line in lines) {
+            if (line.productId.isBlank() || line.quantity <= 0L) {
+                return Result.failure(IllegalArgumentException("All transfer lines must have a valid product and positive quantity."))
+            }
+            val existing = consolidated[line.productId]
+            consolidated[line.productId] = if (existing == null) line else existing.copy(quantity = existing.quantity + line.quantity)
+        }
+        for (line in consolidated.values) {
+            val available = sourceAvailableByProduct[line.productId] ?: 0L
+            if (line.quantity > available) {
+                return Result.failure(
+                    IllegalStateException("Insufficient stock for ${line.productName} at source (available: $available, requested: ${line.quantity}).")
+                )
+            }
+        }
+        return Result.success(consolidated.values.toList())
     }
 }

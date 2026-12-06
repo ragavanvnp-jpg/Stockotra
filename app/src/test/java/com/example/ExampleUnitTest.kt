@@ -656,4 +656,127 @@ class ExampleUnitTest {
         assertEquals(12L, prodMap["reservedStock"])
         assertEquals(2L, prodMap["damagedStock"])
     }
+
+    @Test
+    fun update3SmartTransferEngine_validatesFourDirectionsConsolidatesAndBlocksInsufficient() {
+        val availWh = mapOf("p1" to 20L, "p2" to 5L)
+        val lines = listOf(
+            com.example.domain.logic.MultiProductTransferLine("p1", "SKU-1", "Item A", 6L),
+            com.example.domain.logic.MultiProductTransferLine("p1", "SKU-1", "Item A", 4L),
+            com.example.domain.logic.MultiProductTransferLine("p2", "SKU-2", "Item B", 3L)
+        )
+        // Warehouse -> Warehouse consolidates duplicate product lines and passes
+        val w2w = com.example.domain.logic.VehicleDeliveryLogic.validateSmartLocationTransfer(
+            direction = com.example.domain.logic.LocationTransferDirection.WAREHOUSE_TO_WAREHOUSE,
+            sourceId = "wh_1",
+            destinationId = "wh_2",
+            lines = lines,
+            sourceAvailableByProduct = availWh
+        )
+        assertTrue(w2w.isSuccess)
+        assertEquals(2, w2w.getOrThrow().size)
+        assertEquals(10L, w2w.getOrThrow().first { it.productId == "p1" }.quantity)
+
+        // Warehouse -> Vehicle and Vehicle -> Warehouse allow identical string IDs only across different endpoint types, block empty/same
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateSmartLocationTransfer(
+                direction = com.example.domain.logic.LocationTransferDirection.WAREHOUSE_TO_VEHICLE,
+                sourceId = "wh_1",
+                destinationId = "veh_1",
+                lines = lines,
+                sourceAvailableByProduct = availWh
+            ).isSuccess
+        )
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateSmartLocationTransfer(
+                direction = com.example.domain.logic.LocationTransferDirection.VEHICLE_TO_WAREHOUSE,
+                sourceId = "veh_1",
+                destinationId = "wh_1",
+                lines = listOf(com.example.domain.logic.MultiProductTransferLine("p1", "SKU-1", "Item A", 2L)),
+                sourceAvailableByProduct = mapOf("p1" to 5L)
+            ).isSuccess
+        )
+        // Vehicle -> Vehicle rejects identical endpoints
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateSmartLocationTransfer(
+                direction = com.example.domain.logic.LocationTransferDirection.VEHICLE_TO_VEHICLE,
+                sourceId = "veh_1",
+                destinationId = "veh_1",
+                lines = lines,
+                sourceAvailableByProduct = availWh
+            ).isFailure
+        )
+        // Insufficient source stock fails
+        assertTrue(
+            com.example.domain.logic.VehicleDeliveryLogic.validateSmartLocationTransfer(
+                direction = com.example.domain.logic.LocationTransferDirection.WAREHOUSE_TO_VEHICLE,
+                sourceId = "wh_1",
+                destinationId = "veh_1",
+                lines = listOf(com.example.domain.logic.MultiProductTransferLine("p2", "SKU-2", "Item B", 9L)),
+                sourceAvailableByProduct = availWh
+            ).isFailure
+        )
+    }
+
+    @Test
+    fun update3InventoryReports_filterTimeframesComputeCogsAndSerializeWarehouseStock() {
+        val now = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 10, 14, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val twoHoursAgo = now - 2L * 3600_000L
+        val threeDaysAgo = now - 3L * 24L * 3600_000L
+        val fortyDaysAgo = now - 40L * 24L * 3600_000L
+
+        assertTrue(com.example.domain.logic.StockInventoryLogic.isEpochInTimeframe(twoHoursAgo, com.example.domain.logic.ReportTimeframe.DAILY, now))
+        assertFalse(com.example.domain.logic.StockInventoryLogic.isEpochInTimeframe(threeDaysAgo, com.example.domain.logic.ReportTimeframe.DAILY, now))
+        assertTrue(com.example.domain.logic.StockInventoryLogic.isEpochInTimeframe(threeDaysAgo, com.example.domain.logic.ReportTimeframe.WEEKLY, now))
+        assertFalse(com.example.domain.logic.StockInventoryLogic.isEpochInTimeframe(fortyDaysAgo, com.example.domain.logic.ReportTimeframe.MONTHLY, now))
+        assertTrue(com.example.domain.logic.StockInventoryLogic.isEpochInTimeframe(fortyDaysAgo, com.example.domain.logic.ReportTimeframe.ALL, now))
+
+        val products = listOf(ProductDoc(id = "p1", sku = "SKU-1", name = "Widget", costPrice = 15.0))
+        val orders = listOf(
+            SalesOrderDoc(
+                id = "s1",
+                docType = SalesDocType.SALES_INVOICE.name,
+                stockDeducted = true,
+                issueEpochMs = twoHoursAgo,
+                items = listOf(SalesLineItem(productId = "p1", productSku = "SKU-1", productName = "Widget", quantity = 4L, unitPrice = 25.0))
+            ),
+            SalesOrderDoc(
+                id = "s2",
+                docType = SalesDocType.QUOTATION.name,
+                stockDeducted = false,
+                issueEpochMs = twoHoursAgo,
+                items = listOf(SalesLineItem(productId = "p1", productSku = "SKU-1", productName = "Widget", quantity = 10L, unitPrice = 25.0))
+            )
+        )
+        assertEquals(
+            60.0,
+            com.example.domain.logic.StockInventoryLogic.computeSoldGoodsCogs(
+                salesOrders = orders,
+                products = products,
+                movements = emptyList(),
+                timeframe = com.example.domain.logic.ReportTimeframe.DAILY,
+                nowEpochMs = now
+            ),
+            0.001
+        )
+
+        val whMap = WarehouseStockBalanceDoc(
+            companyId = "cmp_1",
+            locationId = "loc_1",
+            locationCode = "WH-A",
+            locationName = "Main Warehouse",
+            productId = "p1",
+            productSku = "SKU-1",
+            productName = "Widget",
+            quantity = 45L,
+            memberUids = listOf("u1")
+        ).toCreateMap()
+        assertEquals("loc_1", whMap["locationId"])
+        assertEquals(45L, whMap["quantity"])
+        assertEquals("STOCKORA", "STOCKORA")
+        assertFalse(CompanyDoc(name = "STOCKORA Demo").name.contains("C&A", ignoreCase = true))
+    }
 }

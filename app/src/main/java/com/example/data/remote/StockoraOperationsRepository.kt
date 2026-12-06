@@ -3,6 +3,7 @@ package com.example.data.remote
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.core.sync.DeviceIdentityHelper
 import com.example.data.local.OfflineAttendancePunchEntity
 import com.example.data.local.StockoraDao
 import com.example.domain.logic.*
@@ -331,6 +332,7 @@ class StockoraOperationsRepository(
             val supRef = compRef.collection("suppliers").document(po.supplierId)
             val isNew = po.id.isBlank()
 
+            val whId = po.warehouseId?.takeIf { it.isNotBlank() }
             db.runTransaction { tr ->
                 val prevPoSnap = if (!isNew) tr.get(poRef) else null
                 val prevPo = prevPoSnap?.toObject(PurchaseOrderDoc::class.java)
@@ -339,9 +341,17 @@ class StockoraOperationsRepository(
                 val supplier = supSnap.toObject(SupplierDoc::class.java)
                     ?: throw IllegalStateException("Selected supplier no longer exists.")
 
+                val whLocSnap = whId?.let { tr.get(compRef.collection("locations").document(it)) }
+                val whLoc = whLocSnap?.toObject(LocationDoc::class.java)
+
                 val productSnaps = computedItems.associate { line ->
                     line.productId to tr.get(compRef.collection("products").document(line.productId))
                 }
+                val whBalSnaps = if (whId != null) {
+                    computedItems.associate { line ->
+                        line.productId to tr.get(compRef.collection("warehouseStock").document("${whId}_${line.productId}"))
+                    }
+                } else emptyMap()
 
                 // 1. Inventory adjustments ONLY when receiving or returning (never Draft / Purchase Order)
                 if (targetStatus.increasesStock) {
@@ -367,6 +377,24 @@ class StockoraOperationsRepository(
                             line.expiryDateEpochMs?.takeIf { it > 0L }?.let { prodUpdates["expiryDateEpochMs"] = it }
                             tr.update(prodRef, prodUpdates)
 
+                            if (whId != null) {
+                                val existingWh = whBalSnaps[line.productId]?.toObject(WarehouseStockBalanceDoc::class.java)
+                                val whQty = (existingWh?.quantity ?: 0L) + delta
+                                val whDoc = WarehouseStockBalanceDoc(
+                                    id = "${whId}_${line.productId}",
+                                    companyId = company.id,
+                                    locationId = whId,
+                                    locationCode = whLoc?.code?.ifBlank { whId.take(12) } ?: whId.take(12),
+                                    locationName = whLoc?.name?.ifBlank { po.warehouseName ?: whId } ?: (po.warehouseName ?: whId),
+                                    productId = prod.id,
+                                    productSku = prod.sku,
+                                    productName = prod.name,
+                                    quantity = whQty,
+                                    memberUids = memberUids
+                                )
+                                tr.set(compRef.collection("warehouseStock").document("${whId}_${line.productId}"), whDoc.toCreateMap())
+                            }
+
                             val movId = "mov_${poId}_${line.productId}_${prevRecv}_${line.receivedQty}".take(120)
                             val movement = StockMovementDoc(
                                 companyId = company.id,
@@ -379,7 +407,7 @@ class StockoraOperationsRepository(
                                 previousStock = prod.stockQuantity,
                                 newStock = newStock,
                                 unitCost = line.unitCost,
-                                toLocationId = po.warehouseId,
+                                toLocationId = whId,
                                 referenceType = "PurchaseOrder",
                                 referenceId = poId,
                                 referenceNo = po.poNumber,
@@ -424,6 +452,18 @@ class StockoraOperationsRepository(
                             )
                             val nextStock = nextStockRes.getOrElse { throw it }
                             tr.update(prodRef, mapOf("stockQuantity" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
+
+                            if (whId != null) {
+                                val existingWh = whBalSnaps[line.productId]?.toObject(WarehouseStockBalanceDoc::class.java)
+                                if (existingWh != null) {
+                                    val whQty = (existingWh.quantity - retQty).coerceAtLeast(0L)
+                                    tr.set(
+                                        compRef.collection("warehouseStock").document("${whId}_${line.productId}"),
+                                        existingWh.copy(quantity = whQty, memberUids = memberUids).toCreateMap()
+                                    )
+                                }
+                            }
+
                             val movId = "mov_ret_${poId}_${line.productId}".take(120)
                             val movement = StockMovementDoc(
                                 companyId = company.id,
@@ -436,7 +476,7 @@ class StockoraOperationsRepository(
                                 previousStock = prod.stockQuantity,
                                 newStock = nextStock,
                                 unitCost = line.unitCost,
-                                fromLocationId = po.warehouseId,
+                                fromLocationId = whId,
                                 referenceType = "PurchaseReturn",
                                 referenceId = poId,
                                 referenceNo = po.poNumber,
@@ -486,6 +526,18 @@ class StockoraOperationsRepository(
                 }
             }.await()
 
+            if (targetStatus.increasesStock) {
+                emitNotification(
+                    companyId = company.id,
+                    memberUids = memberUids,
+                    title = "Purchase Received: ${po.poNumber}",
+                    message = "$actorName received ${po.poNumber} from ${po.supplierName} (${formatMoney(totals.grandTotal, company.currencyCode)}).",
+                    severity = "INFO",
+                    targetRoles = listOf("COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"),
+                    category = "PURCHASE"
+                )
+            }
+
             appendAudit(
                 company.id,
                 memberUids,
@@ -493,7 +545,8 @@ class StockoraOperationsRepository(
                 "PURCHASE_${targetStatus.name}",
                 "PurchaseOrder",
                 poId,
-                "PO ${po.poNumber} (${targetStatus.label}) • ${formatMoney(totals.grandTotal, company.currencyCode)}"
+                "PO ${po.poNumber} (${targetStatus.label}) • ${formatMoney(totals.grandTotal, company.currencyCode)}",
+                transactionRef = po.poNumber
             )
             Result.success(poId)
         } catch (e: CancellationException) {
@@ -677,11 +730,22 @@ class StockoraOperationsRepository(
             val compRef = db.collection("companies").document(company.id)
             val movRef = compRef.collection("stockMovements").document(movId)
             val prodRef = compRef.collection("products").document(product.id)
+            val targetWhId = if (qtyDelta > 0L) {
+                toLocationId?.takeIf { it.isNotBlank() } ?: fromLocationId?.takeIf { it.isNotBlank() }
+            } else {
+                fromLocationId?.takeIf { it.isNotBlank() } ?: toLocationId?.takeIf { it.isNotBlank() }
+            }
+            val whLocRef = targetWhId?.let { compRef.collection("locations").document(it) }
+            val whBalRef = targetWhId?.let { compRef.collection("warehouseStock").document("${it}_${product.id}") }
+            var lowStockAlertProd: Pair<ProductDoc, Long>? = null
 
             db.runTransaction { tr ->
                 if (tr.get(movRef).exists()) return@runTransaction
                 val latestProd = tr.get(prodRef).toObject(ProductDoc::class.java)
                     ?: throw IllegalStateException("Product ${product.name} not found.")
+                val whLoc = whLocRef?.let { tr.get(it).toObject(LocationDoc::class.java) }
+                val whBal = whBalRef?.let { tr.get(it).toObject(WarehouseStockBalanceDoc::class.java) }
+
                 val nextStock = StockInventoryLogic.validateStockDelta(
                     currentStock = latestProd.stockQuantity,
                     delta = qtyDelta,
@@ -690,6 +754,31 @@ class StockoraOperationsRepository(
                 ).getOrElse { throw it }
 
                 tr.update(prodRef, mapOf("stockQuantity" to nextStock, "updatedAt" to FieldValue.serverTimestamp()))
+
+                if (targetWhId != null && whLoc != null && whBalRef != null) {
+                    val baseWh = whBal?.quantity ?: if (qtyDelta < 0L) latestProd.stockQuantity else 0L
+                    val nextWhQty = (baseWh + qtyDelta).coerceAtLeast(0L)
+                    tr.set(
+                        whBalRef,
+                        WarehouseStockBalanceDoc(
+                            id = "${targetWhId}_${latestProd.id}",
+                            companyId = company.id,
+                            locationId = targetWhId,
+                            locationCode = whLoc.code.ifBlank { targetWhId.take(12) },
+                            locationName = whLoc.name.ifBlank { targetWhId },
+                            productId = latestProd.id,
+                            productSku = latestProd.sku,
+                            productName = latestProd.name,
+                            quantity = nextWhQty,
+                            memberUids = memberUids
+                        ).toCreateMap()
+                    )
+                }
+
+                if (qtyDelta < 0L && nextStock <= latestProd.reorderLevel) {
+                    lowStockAlertProd = latestProd to nextStock
+                }
+
                 val movement = StockMovementDoc(
                     companyId = company.id,
                     movementType = movementType.name,
@@ -717,6 +806,18 @@ class StockoraOperationsRepository(
                 tr.set(movRef, movement.toCreateMap())
             }.await()
 
+            lowStockAlertProd?.let { (prod, nextQty) ->
+                emitNotification(
+                    companyId = company.id,
+                    memberUids = memberUids,
+                    title = "Low Stock Alert: ${prod.name}",
+                    message = "SKU ${prod.sku} is at $nextQty ${prod.unitOfMeasure} (reorder: ${prod.reorderLevel}).",
+                    severity = if (nextQty == 0L) "CRITICAL" else "WARNING",
+                    targetRoles = listOf("COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"),
+                    category = "LOW_STOCK"
+                )
+            }
+
             appendAudit(company.id, memberUids, actorName, "STOCK_${movementType.name}", "Product", product.id, "Adjusted ${product.sku} by $qtyDelta")
             Result.success(movId)
         } catch (e: CancellationException) {
@@ -741,6 +842,7 @@ class StockoraOperationsRepository(
         val path = "companies/${company.id}/stockVerifications/$verId"
         return try {
             val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val variance = StockInventoryLogic.cycleCountVariance(product.stockQuantity, countedStock.coerceAtLeast(0L))
             val doc = StockVerificationDoc(
                 id = verId,
                 companyId = company.id,
@@ -752,7 +854,7 @@ class StockoraOperationsRepository(
                 productName = product.name,
                 systemStock = product.stockQuantity,
                 countedStock = countedStock.coerceAtLeast(0L),
-                variance = StockInventoryLogic.cycleCountVariance(product.stockQuantity, countedStock.coerceAtLeast(0L)),
+                variance = variance,
                 status = TransactionStatus.PENDING_APPROVAL.name,
                 reason = reason,
                 countedByUid = uid,
@@ -761,7 +863,16 @@ class StockoraOperationsRepository(
             )
             db.collection("companies").document(company.id).collection("stockVerifications").document(verId)
                 .set(doc.toCreateMap()).await()
-            appendAudit(company.id, memberUids, actorName, "CYCLE_COUNT_SUBMITTED", "StockVerification", verId, "Counted ${product.sku}: ${countedStock} vs ${product.stockQuantity}")
+            emitNotification(
+                companyId = company.id,
+                memberUids = memberUids,
+                title = "Cycle Count Review: ${product.sku}",
+                message = "$actorName counted $countedStock (system: ${product.stockQuantity}, variance: $variance).",
+                severity = if (variance != 0L) "WARNING" else "INFO",
+                targetRoles = listOf("COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"),
+                category = "AUDIT"
+            )
+            appendAudit(company.id, memberUids, actorName, "CYCLE_COUNT_SUBMITTED", "StockVerification", verId, "Counted ${product.sku}: $countedStock vs ${product.stockQuantity}")
             Result.success(verId)
         } catch (e: CancellationException) {
             throw e
@@ -784,10 +895,16 @@ class StockoraOperationsRepository(
             val compRef = db.collection("companies").document(company.id)
             val verRef = compRef.collection("stockVerifications").document(verification.id)
             val prodRef = compRef.collection("products").document(verification.productId)
+            val locId = verification.locationId?.takeIf { it.isNotBlank() }
+            val whLocRef = locId?.let { compRef.collection("locations").document(it) }
+            val whBalRef = locId?.let { compRef.collection("warehouseStock").document("${it}_${verification.productId}") }
 
             db.runTransaction { tr ->
                 val prod = tr.get(prodRef).toObject(ProductDoc::class.java)
                     ?: throw IllegalStateException("Product not found for cycle count.")
+                val whLoc = whLocRef?.let { tr.get(it).toObject(LocationDoc::class.java) }
+                val whBal = whBalRef?.let { tr.get(it).toObject(WarehouseStockBalanceDoc::class.java) }
+
                 val nextStatus = if (approve) TransactionStatus.COMPLETED else TransactionStatus.CANCELLED
                 tr.update(
                     verRef,
@@ -800,6 +917,24 @@ class StockoraOperationsRepository(
                 if (approve) {
                     val delta = verification.countedStock - prod.stockQuantity
                     tr.update(prodRef, mapOf("stockQuantity" to verification.countedStock, "updatedAt" to FieldValue.serverTimestamp()))
+                    if (locId != null && whLoc != null && whBalRef != null) {
+                        val nextWh = ((whBal?.quantity ?: prod.stockQuantity) + delta).coerceAtLeast(0L)
+                        tr.set(
+                            whBalRef,
+                            WarehouseStockBalanceDoc(
+                                id = "${locId}_${prod.id}",
+                                companyId = company.id,
+                                locationId = locId,
+                                locationCode = whLoc.code.ifBlank { locId.take(12) },
+                                locationName = whLoc.name.ifBlank { verification.locationName ?: locId },
+                                productId = prod.id,
+                                productSku = prod.sku,
+                                productName = prod.name,
+                                quantity = nextWh,
+                                memberUids = memberUids
+                            ).toCreateMap()
+                        )
+                    }
                     val movId = "mov_ver_${verification.id}".take(120)
                     val movement = StockMovementDoc(
                         companyId = company.id,
@@ -826,7 +961,18 @@ class StockoraOperationsRepository(
                 }
             }.await()
 
-            appendAudit(company.id, memberUids, actorName, if (approve) "CYCLE_COUNT_APPROVED" else "CYCLE_COUNT_REJECTED", "StockVerification", verification.id, "Cycle count ${verification.referenceNo}")
+            appendAudit(
+                company.id,
+                memberUids,
+                actorName,
+                if (approve) "CYCLE_COUNT_APPROVED" else "CYCLE_COUNT_REJECTED",
+                "StockVerification",
+                verification.id,
+                "Cycle count ${verification.referenceNo}",
+                previousValue = verification.systemStock.toString(),
+                newValue = verification.countedStock.toString(),
+                transactionRef = verification.referenceNo
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -919,6 +1065,14 @@ class StockoraOperationsRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val punchId = punch.clientOfflineId?.takeIf { it.isNotBlank() }
             ?: "pch_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
+        val offlineDup = dao.getPendingOfflineAttendance(company.id).any {
+            it.staffUid == uid && it.punchType == punch.punchType &&
+                kotlin.math.abs(punch.deviceCapturedEpochMs - it.deviceCapturedEpochMs) < 60_000L
+        }
+        if (offlineDup) {
+            return Result.failure(IllegalStateException("Duplicate ${punch.punchType} punch within 60 seconds blocked."))
+        }
         if (!isNetworkConnected()) {
             dao.upsertOfflineAttendance(
                 OfflineAttendancePunchEntity(
@@ -946,12 +1100,39 @@ class StockoraOperationsRepository(
             com.example.data.sync.StockoraSyncScheduler.enqueueImmediateSync(appContext)
             return Result.success("QUEUED_OFFLINE:$punchId")
         }
-        return uploadPunchToFirestore(company, punch.copy(id = punchId, clientOfflineId = punchId, staffUid = uid, verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name))
+        // Online duplicate punch guard (60-second cooldown on identical punchType)
+        val recentDup = runCatching {
+            db.collection("companies").document(company.id).collection("attendancePunches")
+                .whereEqualTo("staffUid", uid)
+                .whereArrayContains("memberUids", uid)
+                .get()
+                .await()
+                .toObjects(AttendancePunchDoc::class.java)
+                .any { existing ->
+                    existing.punchType == punch.punchType &&
+                        kotlin.math.abs(punch.deviceCapturedEpochMs - existing.deviceCapturedEpochMs) < 60_000L
+                }
+        }.getOrDefault(false)
+        if (recentDup) {
+            return Result.failure(IllegalStateException("Duplicate ${punch.punchType} punch within 60 seconds blocked."))
+        }
+        return uploadPunchToFirestore(
+            company,
+            punch.copy(
+                id = punchId,
+                clientOfflineId = punchId,
+                staffUid = uid,
+                verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name,
+                deviceId = deviceMeta.deviceId,
+                deviceModel = deviceMeta.deviceName
+            )
+        )
     }
 
     suspend fun syncOfflineAttendancePunches(company: CompanyDoc): Result<Int> {
         if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
         val pending = dao.getPendingOfflineAttendance(company.id)
+        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
         var count = 0
         for (item in pending) {
             val punch = AttendancePunchDoc(
@@ -976,6 +1157,8 @@ class StockoraOperationsRepository(
                 verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name,
                 offlineCaptured = true,
                 clientOfflineId = item.clientOfflineId,
+                deviceId = deviceMeta.deviceId,
+                deviceModel = deviceMeta.deviceName,
                 memberUids = company.memberUids
             )
             val res = uploadPunchToFirestore(company, punch)
@@ -999,6 +1182,19 @@ class StockoraOperationsRepository(
             if (ref.get().await().exists()) return Result.success(punchId)
             val payload = punch.copy(id = punchId, companyId = company.id, memberUids = memberUids)
             ref.set(payload.toCreateMap()).await()
+            if (payload.gpsStatus != GpsVerificationStatus.VERIFIED.name ||
+                payload.punchType in setOf(PunchType.DUTY_IN.name, PunchType.DUTY_OUT.name)
+            ) {
+                emitNotification(
+                    companyId = company.id,
+                    memberUids = memberUids,
+                    title = "Attendance: ${payload.staffName} (${PunchType.fromRaw(payload.punchType).label})",
+                    message = "Status: ${payload.gpsStatus}${payload.deviceModel?.let { " • $it" }.orEmpty()}",
+                    severity = if (payload.gpsStatus == GpsVerificationStatus.OUTSIDE_GEOFENCE.name) "WARNING" else "INFO",
+                    targetRoles = listOf("COMPANY_OWNER", "COMPANY_ADMIN", "SUPERVISOR"),
+                    category = "ATTENDANCE"
+                )
+            }
             appendAudit(company.id, memberUids, payload.staffName, "ATTENDANCE_${payload.punchType}", "AttendancePunch", punchId, "${payload.staffName} ${payload.punchType} (${payload.gpsStatus})")
             Result.success(punchId)
         } catch (e: CancellationException) {
@@ -1036,13 +1232,49 @@ class StockoraOperationsRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-            appendAudit(company.id, company.memberUids.ifEmpty { listOf(uid) }, actorName, "ATTENDANCE_CORRECTED", "AttendancePunch", punch.id, "Corrected ${punch.staffName} punch: $reason")
+            appendAudit(
+                company.id,
+                company.memberUids.ifEmpty { listOf(uid) },
+                actorName,
+                "ATTENDANCE_CORRECTED",
+                "AttendancePunch",
+                punch.id,
+                "Corrected ${punch.staffName} punch: $reason",
+                previousValue = "${punch.punchType} @ ${punch.deviceCapturedEpochMs}",
+                newValue = "${newPunchType.name} @ $newEpochMs"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun emitNotification(
+        companyId: String,
+        memberUids: List<String>,
+        title: String,
+        message: String,
+        severity: String,
+        targetRoles: List<String> = emptyList(),
+        category: String = "SYSTEM"
+    ) {
+        val notifId = "ntf_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val notif = NotificationDoc(
+            companyId = companyId,
+            title = title,
+            message = message,
+            severity = severity,
+            markedRead = false,
+            targetRoles = targetRoles,
+            category = category,
+            memberUids = memberUids
+        )
+        runCatching {
+            db.collection("companies").document(companyId).collection("notifications").document(notifId)
+                .set(notif.toCreateMap()).await()
         }
     }
 
@@ -1053,9 +1285,13 @@ class StockoraOperationsRepository(
         action: String,
         entityType: String,
         entityId: String,
-        summary: String
+        summary: String,
+        previousValue: String? = null,
+        newValue: String? = null,
+        transactionRef: String? = null
     ) {
         val uid = auth.currentUser?.uid ?: return
+        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
         val logId = "aud_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val log = AuditLogDoc(
             companyId = companyId,
@@ -1065,6 +1301,11 @@ class StockoraOperationsRepository(
             entityType = entityType,
             entityId = entityId,
             summary = summary,
+            previousValue = previousValue,
+            newValue = newValue,
+            deviceId = deviceMeta.deviceId,
+            deviceModel = deviceMeta.deviceName,
+            transactionRef = transactionRef,
             memberUids = memberUids
         )
         try {

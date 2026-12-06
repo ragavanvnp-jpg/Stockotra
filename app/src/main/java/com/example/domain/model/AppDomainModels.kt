@@ -388,6 +388,8 @@ data class AttendancePunchDoc(
     val dutyMinutes: Int = 0,
     val overtimeMinutes: Int = 0,
     val clientOfflineId: String? = null,
+    val deviceId: String? = null,
+    val deviceModel: String? = null,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -423,6 +425,8 @@ data class AttendancePunchDoc(
             "dutyMinutes" to dutyMinutes.coerceAtLeast(0),
             "overtimeMinutes" to overtimeMinutes.coerceAtLeast(0),
             "clientOfflineId" to clientOfflineId?.takeIf { it.isNotBlank() }?.take(128),
+            "deviceId" to deviceId?.takeIf { it.isNotBlank() }?.take(128),
+            "deviceModel" to deviceModel?.takeIf { it.isNotBlank() }?.take(100),
             "memberUids" to memberUids.distinct().take(50),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()

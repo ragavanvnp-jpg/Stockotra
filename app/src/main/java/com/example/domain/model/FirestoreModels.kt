@@ -60,6 +60,10 @@ data class CompanyDoc(
     val driveBackupSchedule: String? = null,
     val lastSyncEpochMs: Long? = null,
     val activeSupportGrantId: String? = null,
+    val companyAddress: String? = null,
+    val companyPhone: String? = null,
+    val invoiceHeaderNote: String? = null,
+    val invoiceFooterNote: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -85,6 +89,10 @@ data class CompanyDoc(
             "driveBackupSchedule" to driveBackupSchedule?.takeIf { it.isNotBlank() }?.take(16),
             "lastSyncEpochMs" to lastSyncEpochMs?.takeIf { it > 0L },
             "activeSupportGrantId" to activeSupportGrantId?.takeIf { it.isNotBlank() }?.take(128),
+            "companyAddress" to companyAddress?.takeIf { it.isNotBlank() }?.take(240),
+            "companyPhone" to companyPhone?.takeIf { it.isNotBlank() }?.take(40),
+            "invoiceHeaderNote" to invoiceHeaderNote?.takeIf { it.isNotBlank() }?.take(200),
+            "invoiceFooterNote" to invoiceFooterNote?.takeIf { it.isNotBlank() }?.take(200),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null } as Map<String, Any>
@@ -403,6 +411,11 @@ data class AuditLogDoc(
     val entityType: String = "",
     val entityId: String = "",
     val summary: String = "",
+    val previousValue: String? = null,
+    val newValue: String? = null,
+    val deviceId: String? = null,
+    val deviceModel: String? = null,
+    val transactionRef: String? = null,
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
@@ -415,6 +428,11 @@ data class AuditLogDoc(
             "entityType" to entityType.take(64),
             "entityId" to entityId.take(128),
             "summary" to summary.take(240),
+            "previousValue" to previousValue?.takeIf { it.isNotBlank() }?.take(200),
+            "newValue" to newValue?.takeIf { it.isNotBlank() }?.take(200),
+            "deviceId" to deviceId?.takeIf { it.isNotBlank() }?.take(128),
+            "deviceModel" to deviceModel?.takeIf { it.isNotBlank() }?.take(100),
+            "transactionRef" to transactionRef?.takeIf { it.isNotBlank() }?.take(64),
             "memberUids" to memberUids.distinct().take(50),
             "createdAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null } as Map<String, Any>
@@ -430,6 +448,8 @@ data class NotificationDoc(
     val message: String = "",
     val severity: String = "INFO",
     val markedRead: Boolean = false,
+    val targetRoles: List<String> = emptyList(),
+    val category: String = "SYSTEM",
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -441,6 +461,8 @@ data class NotificationDoc(
             "message" to message.take(300),
             "severity" to severity.take(20),
             "markedRead" to markedRead,
+            "targetRoles" to targetRoles.takeIf { it.isNotEmpty() }?.distinct()?.take(10),
+            "category" to category.takeIf { it.isNotBlank() }?.take(32),
             "memberUids" to memberUids.distinct().take(50),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()

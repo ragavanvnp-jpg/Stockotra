@@ -250,16 +250,16 @@ fun DeliveriesScreen(
                                 StatusPill(
                                     text = st.label,
                                     containerColor = when (st) {
-                                        DeliveryStatus.DELIVERED -> EmeraldSoft
-                                        DeliveryStatus.PARTIALLY_DELIVERED -> AmberSoft
-                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> CrimsonSoft
-                                        else -> ElectricLavenderSoft
+                                        DeliveryStatus.DELIVERED -> stockoraSuccessBg()
+                                        DeliveryStatus.PARTIALLY_DELIVERED -> stockoraWarningBg()
+                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> stockoraDangerBg()
+                                        else -> stockoraLavenderChipBg()
                                     },
                                     contentColor = when (st) {
-                                        DeliveryStatus.DELIVERED -> EmeraldOnSoft
-                                        DeliveryStatus.PARTIALLY_DELIVERED -> AmberOnSoft
-                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> CrimsonOnSoft
-                                        else -> ElectricLavenderLight
+                                        DeliveryStatus.DELIVERED -> stockoraSuccessColor()
+                                        DeliveryStatus.PARTIALLY_DELIVERED -> stockoraWarningColor()
+                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> stockoraDangerColor()
+                                        else -> stockoraLavenderTextColor()
                                     }
                                 )
                             }
@@ -272,12 +272,12 @@ fun DeliveriesScreen(
                             }
 
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (del.qrValidated) StatusPill("QR Verified", EmeraldSoft, EmeraldOnSoft)
-                                if (del.podConsentRecorded) StatusPill("PoD Recorded", EmeraldSoft, EmeraldOnSoft)
-                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", ElectricLavenderSoft, ElectricLavenderLight)
-                                Text(DateFormat.format("yyyy-MM-dd HH:mm", Date(del.scheduledEpochMs)).toString(), style = MaterialTheme.typography.labelSmall, color = TextMutedGrey)
+                                if (del.qrValidated) StatusPill("QR Verified", stockoraSuccessBg(), stockoraSuccessColor())
+                                if (del.podConsentRecorded) StatusPill("PoD Recorded", stockoraSuccessBg(), stockoraSuccessColor())
+                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                Text(DateFormat.format("yyyy-MM-dd HH:mm", Date(del.scheduledEpochMs)).toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            del.failedReason?.let { Text("Failure Reason: $it", style = MaterialTheme.typography.bodySmall, color = CrimsonDanger) }
+                            del.failedReason?.let { Text("Failure Reason: $it", style = MaterialTheme.typography.bodySmall, color = stockoraDangerColor()) }
 
                             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = {
@@ -313,11 +313,11 @@ fun DeliveriesScreen(
                                     }
                                     Button(onClick = { podTarget = del to DeliveryStatus.DELIVERED }) { Text("Deliver (PoD)") }
                                     OutlinedButton(onClick = { podTarget = del to DeliveryStatus.PARTIALLY_DELIVERED }) { Text("Partial") }
-                                    TextButton(onClick = { failedTarget = del }) { Text("Failed", color = CrimsonDanger) }
+                                    TextButton(onClick = { failedTarget = del }) { Text("Failed", color = stockoraDangerColor()) }
                                     if (snapshot.isCompanyAdmin) {
                                         TextButton(onClick = {
                                             onUpdateProgressAndPod(del, DeliveryStatus.CANCELLED, del.items, del.qrValidated, null, null, null, null, null, false, null)
-                                        }) { Text("Cancel", color = CrimsonDanger) }
+                                        }) { Text("Cancel", color = stockoraDangerColor()) }
                                     }
                                 }
 
@@ -515,7 +515,7 @@ private fun CreateDeliveryDialog(
                     label = { Text("Delivery Address *") },
                     modifier = Modifier.fillMaxWidth().testTag("delivery_address_input")
                 )
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -636,7 +636,7 @@ private fun ProofOfDeliveryDialog(
                         .fillMaxWidth()
                         .height(120.dp)
                         .background(Color.White)
-                        .border(1.dp, CharcoalBorder)
+                        .border(1.dp, MaterialTheme.colorScheme.outline)
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { start -> currentStroke = listOf(start) },

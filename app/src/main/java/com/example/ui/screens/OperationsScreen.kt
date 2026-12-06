@@ -47,19 +47,24 @@ fun OperationsScreen(
     onOpenDeliveries: () -> Unit = {},
     onOpenVehicles: () -> Unit = {},
     onOpenAccountsExpenses: () -> Unit = {},
-    onOpenStaffMaster: () -> Unit = {}
+    onOpenStaffMaster: () -> Unit = {},
+    onOpenSmartTransfer: () -> Unit = {}
 ) {
     val strings = LocalStockoraStrings.current
     val context = LocalContext.current
     val company = snapshot.activeCompany ?: return
 
     var subTab by remember { mutableStateOf(0) } // 0: All Ledger, 1: Approvals, 2: Customers & Suppliers
-    var creatingTxType by remember { mutableStateOf<TransactionType?>(initialTransactionType) }
+    var creatingTxType by remember { mutableStateOf<TransactionType?>(if (initialTransactionType == TransactionType.TRANSFER) null else initialTransactionType) }
     var editingParty by remember { mutableStateOf<PartyDoc?>(null) }
 
     LaunchedEffect(initialTransactionType) {
         if (initialTransactionType != null) {
-            creatingTxType = initialTransactionType
+            if (initialTransactionType == TransactionType.TRANSFER) {
+                onOpenSmartTransfer()
+            } else {
+                creatingTxType = initialTransactionType
+            }
             onClearInitialType()
         }
     }
@@ -146,7 +151,10 @@ fun OperationsScreen(
                                 }
                                 availableTypes.forEach { (type, _) ->
                                     Button(
-                                        onClick = { creatingTxType = type },
+                                        onClick = {
+                                            if (type == TransactionType.TRANSFER) onOpenSmartTransfer()
+                                            else creatingTxType = type
+                                        },
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .testTag("new_tx_${type.name.lowercase()}_button")
@@ -379,16 +387,16 @@ private fun TransactionCard(
                 StatusPill(
                     text = status.label,
                     containerColor = when (status) {
-                        TransactionStatus.COMPLETED -> EmeraldSoft
-                        TransactionStatus.PENDING_APPROVAL -> AmberSoft
-                        TransactionStatus.CANCELLED -> CrimsonSoft
-                        TransactionStatus.DRAFT -> ElectricLavenderSoft
+                        TransactionStatus.COMPLETED -> stockoraSuccessBg()
+                        TransactionStatus.PENDING_APPROVAL -> stockoraWarningBg()
+                        TransactionStatus.CANCELLED -> stockoraDangerBg()
+                        TransactionStatus.DRAFT -> stockoraLavenderChipBg()
                     },
                     contentColor = when (status) {
-                        TransactionStatus.COMPLETED -> EmeraldOnSoft
-                        TransactionStatus.PENDING_APPROVAL -> AmberOnSoft
-                        TransactionStatus.CANCELLED -> CrimsonOnSoft
-                        TransactionStatus.DRAFT -> ElectricLavenderLight
+                        TransactionStatus.COMPLETED -> stockoraSuccessColor()
+                        TransactionStatus.PENDING_APPROVAL -> stockoraWarningColor()
+                        TransactionStatus.CANCELLED -> stockoraDangerColor()
+                        TransactionStatus.DRAFT -> stockoraLavenderTextColor()
                     }
                 )
             }
@@ -534,7 +542,7 @@ private fun NewTransactionDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = ElectricLavenderSoft,
+                    color = stockoraLavenderChipBg(),
                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
                 ) {
                     Column(Modifier.padding(10.dp)) {
@@ -543,7 +551,7 @@ private fun NewTransactionDialog(
                             "Grand Total: ${formatMoney(totalAmount, company.currencyCode)}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = LemonYellow
+                            color = stockoraHighlightTextColor()
                         )
                     }
                 }

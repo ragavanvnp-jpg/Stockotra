@@ -116,14 +116,14 @@ fun PurchaseCompaniesScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = ElectricLavenderSoft,
+                        color = stockoraLavenderChipBg(),
                         border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             "Owner Monitoring Mode: View supplier balances & export statements (Company Admin manages creation/payments).",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ElectricLavenderLight,
+                            color = stockoraLavenderTextColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -146,7 +146,7 @@ fun PurchaseCompaniesScreen(
                         value = formatMoney(totalOutstanding, company.currencyCode),
                         subtitle = "Purchased: ${formatMoney(totalPurchased, company.currencyCode)}",
                         icon = Icons.Default.AccountBalanceWallet,
-                        accentColor = if (totalOutstanding > 0) AmberWarning else EmeraldSuccess,
+                        accentColor = if (totalOutstanding > 0) stockoraWarningColor() else stockoraSuccessColor(),
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -217,7 +217,7 @@ fun PurchaseCompaniesScreen(
                             } else {
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = ElectricLavenderSoft,
+                                    color = stockoraLavenderChipBg(),
                                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                                     modifier = Modifier.size(46.dp)
                                 ) {
@@ -225,7 +225,7 @@ fun PurchaseCompaniesScreen(
                                         Text(
                                             supplier.companyName.take(2).uppercase(),
                                             fontWeight = FontWeight.Bold,
-                                            color = ElectricLavenderLight
+                                            color = stockoraLavenderTextColor()
                                         )
                                     }
                                 }
@@ -249,12 +249,12 @@ fun PurchaseCompaniesScreen(
                                 Text(
                                     formatMoney(supplier.currentBalance, company.currencyCode),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (supplier.currentBalance > 0) AmberWarning else EmeraldSuccess
+                                    color = if (supplier.currentBalance > 0) stockoraWarningColor() else stockoraSuccessColor()
                                 )
                                 StatusPill(
                                     text = if (supplier.active) "Active" else "Inactive",
-                                    containerColor = if (supplier.active) EmeraldSoft else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (supplier.active) EmeraldOnSoft else MaterialTheme.colorScheme.onSurfaceVariant
+                                    containerColor = if (supplier.active) stockoraSuccessBg() else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (supplier.active) stockoraSuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -376,8 +376,8 @@ private fun SupplierProfileDialog(
                 Text("VAT/TRN: ${supplier.vatTrnNumber ?: "-"} | Terms: ${supplier.paymentTermsDays} days")
                 HorizontalDivider()
                 Text("Total Purchased: ${formatMoney(supplier.totalPurchased, company.currencyCode)}", fontWeight = FontWeight.SemiBold)
-                Text("Total Paid: ${formatMoney(supplier.totalPaid, company.currencyCode)}", color = EmeraldSuccess)
-                Text("Outstanding Balance: ${formatMoney(supplier.currentBalance, company.currencyCode)}", fontWeight = FontWeight.Bold, color = if (supplier.currentBalance > 0) AmberWarning else EmeraldSuccess)
+                Text("Total Paid: ${formatMoney(supplier.totalPaid, company.currencyCode)}", color = stockoraSuccessColor())
+                Text("Outstanding Balance: ${formatMoney(supplier.currentBalance, company.currencyCode)}", fontWeight = FontWeight.Bold, color = if (supplier.currentBalance > 0) stockoraWarningColor() else stockoraSuccessColor())
                 Text("Credit Limit: ${formatMoney(supplier.creditLimit, company.currencyCode)}", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text("Purchase History (${purchases.size})", fontWeight = FontWeight.Bold)
@@ -463,10 +463,10 @@ private fun SupplierEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isDup) {
-                    Surface(shape = MaterialTheme.shapes.small, color = CrimsonSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraDangerBg()) {
                         Text(
                             "Duplicate supplier company name or code detected.",
-                            color = CrimsonOnSoft,
+                            color = stockoraDangerColor(),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(8.dp)
                         )

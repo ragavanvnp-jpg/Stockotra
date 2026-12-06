@@ -34,7 +34,11 @@ data class OfflineQueueEntity(
     val payloadVersion: Int = 1,
     val dependencyId: String? = null,
     val checksumSha256: String? = null,
-    val serverAckEpochMs: Long? = null
+    val serverAckEpochMs: Long? = null,
+    // v5 encrypted payload + multi-line transfer support
+    val encryptedPayload: String? = null,
+    val payloadIv: String? = null,
+    val linesJson: String? = null
 )
 
 @Entity(tableName = "cached_products")
@@ -125,4 +129,17 @@ data class SyncCursorEntity(
     val lastPushCount: Int = 0,
     val lastHealthStatus: String = "IDLE",
     val lastHealthMessage: String? = null
+)
+
+@Entity(tableName = "cached_warehouse_stock")
+data class CachedWarehouseStockEntity(
+    @PrimaryKey val balanceId: String,
+    val companyId: String,
+    val locationId: String,
+    val locationCode: String,
+    val productId: String,
+    val productSku: String,
+    val productName: String,
+    val quantity: Long,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
 )

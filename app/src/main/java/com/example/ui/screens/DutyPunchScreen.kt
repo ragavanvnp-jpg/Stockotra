@@ -164,7 +164,7 @@ fun DutyPunchScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Dubai Date: $todayYmd • ${AttendanceCalculator.formatDubaiTimeHm(nowMs)}", fontWeight = FontWeight.Bold)
                             if (isHolidayOrOff) {
-                                StatusPill("Weekly Off / Holiday", AmberSoft, AmberWarning)
+                                StatusPill("Weekly Off / Holiday", stockoraWarningBg(), stockoraWarningColor())
                             }
                         }
                         Text(
@@ -178,10 +178,10 @@ fun DutyPunchScreen(
 
             if (snapshot.isViewOnlyOwner) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Company Owner accounts operate in Monitoring Mode and do not submit staff duty punches.",
-                            color = ElectricLavenderLight,
+                            color = stockoraLavenderTextColor(),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -197,7 +197,7 @@ fun DutyPunchScreen(
                                 Text(
                                     "Your Attendance PIN has not been set yet. Ask your Company Admin to configure your PIN in Workspace Security.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = CrimsonDanger
+                                    color = stockoraDangerColor()
                                 )
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +212,7 @@ fun DutyPunchScreen(
                                     )
                                     Button(
                                         onClick = {
-                                            val ok = PinSecurity.verifyPin(pinInput, myMember?.pinHash, myMember?.pinSalt)
+                                            val ok = PinSecurity.verifyPin(pinInput, myMember.pinHash, myMember.pinSalt)
                                             pinVerified = ok
                                             if (!ok) onShowMessage("Incorrect Attendance PIN.")
                                         },
@@ -257,12 +257,12 @@ fun DutyPunchScreen(
                                 }
                             }
                             gpsError?.let {
-                                Text("GPS Note: $it", style = MaterialTheme.typography.bodySmall, color = CrimsonDanger)
+                                Text("GPS Note: $it", style = MaterialTheme.typography.bodySmall, color = stockoraDangerColor())
                             }
                             StatusPill(
                                 text = "${geofenceEval.status.label}${geofenceEval.distanceMeters?.let { " (${it.toInt()}m)" } ?: ""}",
-                                containerColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) EmeraldSoft else AmberSoft,
-                                contentColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) EmeraldOnSoft else AmberOnSoft
+                                containerColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) stockoraSuccessBg() else stockoraWarningBg(),
+                                contentColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) stockoraSuccessColor() else stockoraWarningColor()
                             )
                             if (geofenceEval.status != GpsVerificationStatus.VERIFIED) {
                                 OutlinedTextField(
@@ -293,7 +293,7 @@ fun DutyPunchScreen(
                                 Text(
                                     "Private Selfie Stored ✓ (${selfie.relativeRef}, SHA-256 ${selfie.sha256Hex.take(10)}...)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccess
+                                    color = stockoraSuccessColor()
                                 )
                             }
                         }
@@ -375,10 +375,10 @@ fun DutyPunchScreen(
 
             if (snapshot.offlineAttendancePunches.isNotEmpty()) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = AmberSoft, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraWarningBg(), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "${snapshot.offlineAttendancePunches.size} offline punch(es) queued as PENDING_VERIFICATION.",
-                            color = AmberWarning,
+                            color = stockoraWarningColor(),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -393,7 +393,7 @@ fun DutyPunchScreen(
                 ListItem(
                     headlineContent = { Text("${PunchType.fromRaw(p.punchType).label} • ${p.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(p.deviceCapturedEpochMs)}") },
                     supportingContent = { Text("GPS: ${p.gpsStatus} • Status: ${p.verificationStatus}${p.overtimeMinutes.takeIf { it > 0 }?.let { " • OT ${it}m" } ?: ""}") },
-                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = ElectricLavender) }
+                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = stockoraLavenderTextColor()) }
                 )
             }
         }

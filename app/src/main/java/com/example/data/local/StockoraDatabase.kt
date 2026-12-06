@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflineAttendancePunchEntity::class,
         CachedCustomerEntity::class,
         OfflineDeliveryUpdateEntity::class,
-        SyncCursorEntity::class
+        SyncCursorEntity::class,
+        CachedWarehouseStockEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class StockoraDatabase : RoomDatabase() {
@@ -126,6 +127,29 @@ abstract class StockoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `encryptedPayload` TEXT")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `payloadIv` TEXT")
+                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `linesJson` TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_warehouse_stock` (
+                        `balanceId` TEXT NOT NULL PRIMARY KEY,
+                        `companyId` TEXT NOT NULL,
+                        `locationId` TEXT NOT NULL,
+                        `locationCode` TEXT NOT NULL,
+                        `productId` TEXT NOT NULL,
+                        `productSku` TEXT NOT NULL,
+                        `productName` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StockoraDatabase? = null
 
@@ -135,7 +159,7 @@ abstract class StockoraDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockoraDatabase::class.java,
                     "stockora_offline.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }

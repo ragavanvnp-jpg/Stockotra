@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -111,14 +112,14 @@ fun CustomersScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = ElectricLavenderSoft,
+                        color = stockoraLavenderChipBg(),
                         border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             "Owner Monitoring Mode: View customer TRNs, credit limits, aging buckets & export statements.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ElectricLavenderLight,
+                            color = stockoraLavenderTextColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -131,7 +132,7 @@ fun CustomersScreen(
                         title = "Total Invoiced",
                         value = formatMoney(totalInvoiced, company.currencyCode),
                         subtitle = "${snapshot.customers.size} customer accounts",
-                        icon = Icons.Default.ReceiptLong,
+                        icon = Icons.AutoMirrored.Filled.ReceiptLong,
                         accentColor = ElectricLavender,
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
@@ -141,7 +142,7 @@ fun CustomersScreen(
                         value = formatMoney(totalReceivable, company.currencyCode),
                         subtitle = "${snapshot.countOverdueInvoices()} overdue invoice(s)",
                         icon = Icons.Default.AccountBalanceWallet,
-                        accentColor = if (totalReceivable > 0.0) AmberWarning else EmeraldSuccess,
+                        accentColor = if (totalReceivable > 0.0) stockoraWarningColor() else stockoraSuccessColor(),
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -204,8 +205,8 @@ fun CustomersScreen(
                                 }
                                 StatusPill(
                                     text = if (!cust.active) "Inactive" else if (creditExceeded) "Over Limit" else cust.customerType,
-                                    containerColor = if (!cust.active || creditExceeded) CrimsonSoft else EmeraldSoft,
-                                    contentColor = if (!cust.active || creditExceeded) CrimsonOnSoft else EmeraldOnSoft
+                                    containerColor = if (!cust.active || creditExceeded) stockoraDangerBg() else stockoraSuccessBg(),
+                                    contentColor = if (!cust.active || creditExceeded) stockoraDangerColor() else stockoraSuccessColor()
                                 )
                             }
                             Row(
@@ -216,7 +217,7 @@ fun CustomersScreen(
                                 Text(
                                     "Balance: ${formatMoney(cust.currentBalance, company.currencyCode)}",
                                     fontWeight = FontWeight.Bold,
-                                    color = if (cust.currentBalance > 0.01) AmberWarning else EmeraldSuccess
+                                    color = if (cust.currentBalance > 0.01) stockoraWarningColor() else stockoraSuccessColor()
                                 )
                                 Text(
                                     "Terms: Net ${cust.paymentTermsDays}d • Limit ${formatMoney(cust.creditLimit, company.currencyCode)}",
@@ -407,7 +408,7 @@ private fun CustomerEditDialog(
                     Text("Active Customer Account")
                 }
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -468,8 +469,8 @@ private fun CustomerProfileDialog(
                 Text("AR Aging Summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = CharcoalElevated,
-                    border = BorderStroke(1.dp, CharcoalBorder)
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AgingRow("Current (Not Overdue)", formatMoney(aging.currentAmount, company.currencyCode))

@@ -13,12 +13,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -230,7 +230,7 @@ private fun ExecutiveInsightsTabContent(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
-                            Icons.Default.TrendingUp,
+                            Icons.AutoMirrored.Filled.TrendingUp,
                             contentDescription = null,
                             tint = ElectricLavender,
                             modifier = Modifier.size(36.dp)
@@ -273,8 +273,8 @@ private fun ExecutiveInsightsTabContent(
             is AiInsightsUiState.Error -> {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = CrimsonDanger.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f)),
+                    color = stockoraDangerBg(),
+                    border = BorderStroke(1.dp, stockoraDangerColor().copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_advisor_insights_error")
@@ -287,12 +287,12 @@ private fun ExecutiveInsightsTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = CrimsonDanger)
+                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = stockoraDangerColor())
                             Text(
                                 text = "AI Analysis Failed",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = CrimsonDanger
+                                color = stockoraDangerColor()
                             )
                         }
                         Text(
@@ -314,9 +314,9 @@ private fun ExecutiveInsightsTabContent(
             is AiInsightsUiState.Success -> {
                 val report = insightsState.data
                 val (riskBg, riskFg) = when (report.riskLevel.uppercase()) {
-                    "HIGH" -> CrimsonSoft to CrimsonOnSoft
-                    "LOW" -> EmeraldSoft to EmeraldOnSoft
-                    else -> AmberSoft to AmberOnSoft
+                    "HIGH" -> stockoraDangerBg() to stockoraDangerColor()
+                    "LOW" -> stockoraSuccessBg() to stockoraSuccessColor()
+                    else -> stockoraWarningBg() to stockoraWarningColor()
                 }
 
                 LazyColumn(
@@ -390,7 +390,7 @@ private fun ExecutiveInsightsTabContent(
                                     Icon(
                                         Icons.Default.Inventory2,
                                         contentDescription = null,
-                                        tint = LemonYellow,
+                                        tint = stockoraHighlightTextColor(),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column(
@@ -411,14 +411,14 @@ private fun ExecutiveInsightsTabContent(
                                             StatusPill(
                                                 text = rec.urgency,
                                                 containerColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
-                                                    CrimsonSoft
+                                                    stockoraDangerBg()
                                                 } else {
-                                                    ElectricLavenderSoft
+                                                    stockoraLavenderChipBg()
                                                 },
                                                 contentColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
-                                                    CrimsonOnSoft
+                                                    stockoraDangerColor()
                                                 } else {
-                                                    ElectricLavenderLight
+                                                    stockoraLavenderTextColor()
                                                 }
                                             )
                                         }
@@ -525,8 +525,8 @@ private fun AdvisorChatTabContent(
         if (chatState is AiChatUiState.Error) {
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = CrimsonDanger.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.4f)),
+                color = stockoraDangerBg(),
+                border = BorderStroke(1.dp, stockoraDangerColor().copy(alpha = 0.4f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ai_advisor_chat_error")
@@ -534,7 +534,7 @@ private fun AdvisorChatTabContent(
                 Text(
                     text = chatState.message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = CrimsonDanger,
+                    color = stockoraDangerColor(),
                     modifier = Modifier.padding(10.dp)
                 )
             }

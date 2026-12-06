@@ -23,6 +23,7 @@ import com.example.core.i18n.LocalStockoraStrings
 import com.example.domain.logic.AttendanceCalculator
 import com.example.domain.logic.ExpiryAlertState
 import com.example.domain.logic.FinanceAccountingLogic
+import com.example.domain.logic.ReportTimeframe
 import com.example.domain.logic.SalesBillingCalculator
 import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
@@ -33,8 +34,10 @@ import com.example.ui.viewmodel.WorkspaceSnapshot
 enum class ReportKind(val label: String) {
     STOCK_SUMMARY("Stock Summary"),
     INVENTORY_VALUATION("FIFO / Avg Valuation"),
+    LOW_STOCK_REPORT("Low Stock & Reorder"),
     EXPIRY_ALERTS("Expiry Alerts"),
     STOCK_MOVEMENT("Stock Movement"),
+    TRANSFER_REPORT("Transfer History"),
     VEHICLE_STOCK_REPORT("Vehicle Stock & Fleet"),
     SALES_REPORT("Sales Report"),
     TAX_VAT_REPORT("UAE VAT Report"),
@@ -65,9 +68,10 @@ fun ReportsScreen(
 
     var selectedKind by remember { mutableStateOf(ReportKind.STOCK_SUMMARY) }
     var selectedCostingMethod by remember { mutableStateOf(CostingMethod.WEIGHTED_AVG) }
+    var selectedTimeframe by remember { mutableStateOf(ReportTimeframe.ALL) }
 
-    val reportTable = remember(selectedKind, selectedCostingMethod, snapshot, company) {
-        buildReportTable(selectedKind, selectedCostingMethod, company, snapshot)
+    val reportTable = remember(selectedKind, selectedCostingMethod, selectedTimeframe, snapshot, company) {
+        buildReportTable(selectedKind, selectedCostingMethod, selectedTimeframe, company, snapshot)
     }
 
     LazyColumn(
@@ -121,6 +125,26 @@ fun ReportsScreen(
             }
         }
 
+        if (selectedKind in setOf(ReportKind.SALES_REPORT, ReportKind.PURCHASE_REPORT, ReportKind.EXPENSE_REPORT, ReportKind.PROFIT_AND_LOSS)) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReportTimeframe.entries.forEach { tf ->
+                        FilterChip(
+                            selected = selectedTimeframe == tf,
+                            onClick = { selectedTimeframe = tf },
+                            label = { Text(tf.label) },
+                            modifier = Modifier.testTag("report_timeframe_${tf.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
         if (canExport) {
             item {
                 Row(
@@ -150,7 +174,7 @@ fun ReportsScreen(
                                 .onFailure { onShowMessage(it.localizedMessage ?: "CSV export failed") }
                         },
                         border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_csv_button")
                     ) {
                         Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -166,7 +190,7 @@ fun ReportsScreen(
                                 .onFailure { onShowMessage(it.localizedMessage ?: "Excel export failed") }
                         },
                         border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_excel_button")
                     ) {
                         Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -189,13 +213,13 @@ fun ReportsScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(reportTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = LemonYellow)
+                        Text(reportTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                         Text(reportTable.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        HorizontalDivider(color = CharcoalBorder)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         reportTable.summaryItems.forEach { (k, v) ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(k, style = MaterialTheme.typography.bodyMedium, color = TextLightGrey)
-                                Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = LemonYellow)
+                                Text(k, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                             }
                         }
                     }
@@ -215,7 +239,7 @@ fun ReportsScreen(
                         text = h,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = ElectricLavenderLight,
+                        color = stockoraLavenderTextColor(),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -250,6 +274,7 @@ fun ReportsScreen(
 private fun buildReportTable(
     kind: ReportKind,
     costingMethod: CostingMethod,
+    timeframe: ReportTimeframe,
     company: CompanyDoc,
     snapshot: WorkspaceSnapshot
 ): ReportTable {
@@ -290,6 +315,22 @@ private fun buildReportTable(
             )
         )
 
+        ReportKind.LOW_STOCK_REPORT -> {
+            val lowProducts = snapshot.products.filter { it.active && it.stockQuantity <= (it.minStock ?: it.reorderLevel) }
+            ReportTable(
+                title = "Low Stock & Reorder Alerts",
+                subtitle = "${lowProducts.size} SKU(s) at or below minimum reorder threshold",
+                headers = listOf("SKU", "Product", "On Hand", "Reorder At"),
+                rows = lowProducts.map { p ->
+                    listOf(p.sku, p.name, "${p.stockQuantity} ${p.unitOfMeasure}", "${p.minStock ?: p.reorderLevel}")
+                },
+                summaryItems = listOf(
+                    "Low Stock SKUs" to "${lowProducts.size}",
+                    "Out of Stock SKUs" to "${lowProducts.count { it.stockQuantity == 0L }}"
+                )
+            )
+        }
+
         ReportKind.EXPIRY_ALERTS -> {
             val trackedExpiry = snapshot.products.filter { it.expiryDateEpochMs != null && it.expiryDateEpochMs > 0L }
             ReportTable(
@@ -327,6 +368,33 @@ private fun buildReportTable(
                 headers = listOf("Ref", "Type", "Item", "Qty"),
                 rows = txRows,
                 summaryItems = listOf("Movements" to "${txRows.size}")
+            )
+        }
+
+        ReportKind.TRANSFER_REPORT -> {
+            val locNames = snapshot.locations.associate { it.id to "${it.code} (${it.name})" } +
+                snapshot.vehicles.associate { it.id to it.registrationNumber }
+            val transferMoves = snapshot.stockMovements.filter {
+                it.movementType == StockMovementType.TRANSFER_OUT.name || it.movementType == StockMovementType.TRANSFER_IN.name
+            }
+            val transferTxs = snapshot.transactions.filter { it.txType == TransactionType.TRANSFER.name }
+            val rows = if (transferMoves.isNotEmpty()) {
+                transferMoves.map { m ->
+                    val route = "${m.fromLocationId?.let { locNames[it] ?: it } ?: "-"} -> ${m.toLocationId?.let { locNames[it] ?: it } ?: "-"}"
+                    listOf(m.referenceNo, m.productName, route, if (m.qtyIn > 0L) "+${m.qtyIn}" else "-${m.qtyOut}")
+                }
+            } else {
+                transferTxs.map { t ->
+                    val route = "${t.sourceLocationId?.let { locNames[it] ?: it } ?: "-"} -> ${t.targetLocationId?.let { locNames[it] ?: it } ?: "-"}"
+                    listOf(t.referenceNo, t.productName ?: "-", route, "${t.quantity}")
+                }
+            }
+            ReportTable(
+                title = "Smart Location & Fleet Transfer History",
+                subtitle = "${rows.size} atomic transfer records",
+                headers = listOf("Ref", "Product", "Route", "Qty"),
+                rows = rows,
+                summaryItems = listOf("Transfer Entries" to "${rows.size}")
             )
         }
 
@@ -375,14 +443,20 @@ private fun buildReportTable(
         )
 
         ReportKind.PURCHASE_REPORT -> {
-            val purchases = snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }
+            val purchases = snapshot.transactions.filter {
+                it.txType == TransactionType.PURCHASE.name &&
+                    StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }
+            val pos = snapshot.purchaseOrders.filter {
+                StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }
             ReportTable(
-                title = "Purchase Report",
-                subtitle = "${purchases.size} purchase transactions + ${snapshot.purchaseOrders.size} POs",
+                title = "Purchase Report (${timeframe.label})",
+                subtitle = "${purchases.size} purchase transactions + ${pos.size} POs",
                 headers = listOf("Ref", "Supplier", "Qty", "Total"),
                 rows = purchases.map { listOf(it.referenceNo, it.partyName ?: "-", "${it.quantity}", formatMoney(it.totalAmount, cur)) } +
-                    snapshot.purchaseOrders.map { listOf(it.poNumber, it.supplierName, "${it.items.sumOf { i -> i.receivedQty }}", formatMoney(it.grandTotal, cur)) },
-                summaryItems = listOf("Total Purchases" to formatMoney(purchases.sumOf { it.totalAmount } + snapshot.purchaseOrders.filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }.sumOf { it.grandTotal }, cur))
+                    pos.map { listOf(it.poNumber, it.supplierName, "${it.items.sumOf { i -> i.receivedQty }}", formatMoney(it.grandTotal, cur)) },
+                summaryItems = listOf("Total Purchases" to formatMoney(purchases.sumOf { it.totalAmount } + pos.filter { it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name }.sumOf { it.grandTotal }, cur))
             )
         }
 
@@ -407,9 +481,13 @@ private fun buildReportTable(
         )
 
         ReportKind.SALES_REPORT -> {
-            val legacySales = snapshot.transactions.filter { it.txType == TransactionType.SALE.name }
+            val legacySales = snapshot.transactions.filter {
+                it.txType == TransactionType.SALE.name &&
+                    StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }
             val v3Sales = snapshot.salesOrders.filter {
-                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)
+                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER) &&
+                    StockInventoryLogic.isEpochInTimeframe(it.issueEpochMs, timeframe)
             }
             val rows = v3Sales.map { o ->
                 listOf(o.docNumber, o.customerName, formatMoney(o.vatAmount, cur), formatMoney(o.grandTotal, cur))
@@ -417,7 +495,7 @@ private fun buildReportTable(
                 listOf(t.referenceNo, t.partyName ?: "Walk-in", formatMoney(t.taxAmount, cur), formatMoney(t.totalAmount, cur))
             }
             ReportTable(
-                title = "Sales & Billing Report",
+                title = "Sales & Billing Report (${timeframe.label})",
                 subtitle = "${rows.size} sales documents",
                 headers = listOf("Ref", "Customer", "VAT", "Total"),
                 rows = rows,
@@ -457,11 +535,15 @@ private fun buildReportTable(
             val entries = snapshot.financialEntries.filter {
                 it.entryType == FinanceEntryType.EXPENSE.name &&
                     it.approvalStatus != FinanceApprovalStatus.REJECTED.name &&
-                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name
+                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name &&
+                    StockInventoryLogic.isEpochInTimeframe(it.entryEpochMs, timeframe)
             }
-            val legacyExp = snapshot.transactions.filter { it.txType == TransactionType.EXPENSE.name }
+            val legacyExp = snapshot.transactions.filter {
+                it.txType == TransactionType.EXPENSE.name &&
+                    StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }
             ReportTable(
-                title = "Expense Breakdown Report",
+                title = "Expense Breakdown Report (${timeframe.label})",
                 subtitle = "${entries.size + legacyExp.size} posted expenses",
                 headers = listOf("Voucher", "Category", "Vehicle / Staff", "Amount"),
                 rows = entries.map { e ->
@@ -477,28 +559,44 @@ private fun buildReportTable(
 
         ReportKind.PROFIT_AND_LOSS -> {
             val revenue = snapshot.salesOrders.filter {
-                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)
-            }.sumOf { it.grandTotal } + snapshot.transactions.filter { it.txType == TransactionType.SALE.name }.sumOf { it.totalAmount }
-            val cogs = snapshot.purchaseOrders.filter {
-                it.status == PurchaseStatus.RECEIVED.name || it.status == PurchaseStatus.PARTIALLY_RECEIVED.name
-            }.sumOf { it.grandTotal } + snapshot.transactions.filter { it.txType == TransactionType.PURCHASE.name }.sumOf { it.totalAmount }
+                SalesDocType.fromRaw(it.docType) in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER) &&
+                    StockInventoryLogic.isEpochInTimeframe(it.issueEpochMs, timeframe)
+            }.sumOf { it.grandTotal } + snapshot.transactions.filter {
+                it.txType == TransactionType.SALE.name &&
+                    StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }.sumOf { it.totalAmount }
+            val cogs = StockInventoryLogic.computeSoldGoodsCogs(
+                salesOrders = snapshot.salesOrders,
+                products = snapshot.products,
+                movements = snapshot.stockMovements,
+                timeframe = timeframe
+            )
+            val grossProfit = revenue - cogs
             val expenses = snapshot.financialEntries.filter {
                 it.entryType == FinanceEntryType.EXPENSE.name &&
                     it.approvalStatus != FinanceApprovalStatus.REJECTED.name &&
-                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name
-            }.sumOf { it.amount } + snapshot.transactions.filter { it.txType == TransactionType.EXPENSE.name }.sumOf { it.totalAmount }
-            val net = revenue - cogs - expenses
+                    it.approvalStatus != FinanceApprovalStatus.REVERSED.name &&
+                    StockInventoryLogic.isEpochInTimeframe(it.entryEpochMs, timeframe)
+            }.sumOf { it.amount } + snapshot.transactions.filter {
+                it.txType == TransactionType.EXPENSE.name &&
+                    StockInventoryLogic.isEpochInTimeframe((it.createdAt?.seconds ?: 0L) * 1000L, timeframe)
+            }.sumOf { it.totalAmount }
+            val net = grossProfit - expenses
             ReportTable(
-                title = "Profit & Loss Statement",
-                subtitle = "${company.name} • Operational P&L",
+                title = "Profit & Loss Statement (${timeframe.label})",
+                subtitle = "${company.name} • Operational P&L (Sold-Goods COGS)",
                 headers = listOf("Category", "Amount"),
                 rows = listOf(
                     listOf("Sales Revenue", formatMoney(revenue, cur)),
-                    listOf("Purchases / COGS", formatMoney(cogs, cur)),
+                    listOf("Cost of Goods Sold (COGS)", formatMoney(cogs, cur)),
+                    listOf("Gross Profit", formatMoney(grossProfit, cur)),
                     listOf("Operating Expenses", formatMoney(expenses, cur)),
                     listOf("Net Operating Profit", formatMoney(net, cur))
                 ),
-                summaryItems = listOf("Net Profit" to formatMoney(net, cur))
+                summaryItems = listOf(
+                    "Gross Margin" to formatMoney(grossProfit, cur),
+                    "Net Profit" to formatMoney(net, cur)
+                )
             )
         }
 
@@ -563,11 +661,18 @@ private fun buildReportTable(
         }
 
         ReportKind.WAREHOUSE_REPORT -> ReportTable(
-            title = "Branches & Warehouses",
-            subtitle = "${snapshot.locations.size} sites",
-            headers = listOf("Code", "Name", "Type", "Status"),
-            rows = snapshot.locations.map { listOf(it.code, it.name, it.locationType, if (it.active) "Active" else "Inactive") },
-            summaryItems = listOf("Active Locations" to "${snapshot.locations.count { it.active }}")
+            title = "Warehouse-Wise Stock & Sites",
+            subtitle = "${snapshot.locations.size} sites • ${snapshot.warehouseStock.sumOf { it.quantity }} tracked location units",
+            headers = listOf("Code", "Name", "SKUs", "Units"),
+            rows = snapshot.locations.map { loc ->
+                val locBalances = snapshot.warehouseStock.filter { it.locationId == loc.id }
+                val totalUnits = locBalances.sumOf { it.quantity }
+                listOf(loc.code, loc.name, "${locBalances.size} SKUs", "$totalUnits")
+            },
+            summaryItems = listOf(
+                "Active Locations" to "${snapshot.locations.count { it.active }}",
+                "Tracked Warehouse Units" to "${snapshot.warehouseStock.sumOf { it.quantity }}"
+            )
         )
 
         ReportKind.STAFF_ACTIVITY -> ReportTable(

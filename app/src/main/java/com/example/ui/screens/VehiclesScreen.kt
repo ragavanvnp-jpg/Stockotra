@@ -58,7 +58,8 @@ fun VehiclesScreen(
         maintenance: VehicleMaintenanceDoc,
         alsoCreateExpense: Boolean,
         account: FinanceAccountDoc?
-    ) -> Unit
+    ) -> Unit,
+    onOpenSmartTransfer: (() -> Unit)? = null
 ) {
     BackHandler { onBack() }
     val company = snapshot.activeCompany ?: return
@@ -106,7 +107,7 @@ fun VehiclesScreen(
                 actions = {
                     if (canOperateStock && snapshot.vehicles.isNotEmpty() && snapshot.products.isNotEmpty()) {
                         IconButton(
-                            onClick = { showTransferDialog = true },
+                            onClick = { onOpenSmartTransfer?.invoke() ?: run { showTransferDialog = true } },
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("vehicle_transfer_button")
                         ) {
                             Icon(Icons.Default.SwapHoriz, contentDescription = "Transfer vehicle stock")
@@ -142,11 +143,11 @@ fun VehiclesScreen(
                     ) {
                         if (snapshot.isViewOnlyOwner) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                                Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         "Owner Monitoring Mode: View fleet availability, expiry alerts, driver assignments & vehicle stock.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = ElectricLavenderLight,
+                                        color = stockoraLavenderTextColor(),
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -155,18 +156,18 @@ fun VehiclesScreen(
 
                         if (expiringCount > 0) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.medium, color = AmberSoft, border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f))) {
+                                Surface(shape = MaterialTheme.shapes.medium, color = stockoraWarningBg(), border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f))) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Warning, contentDescription = null, tint = AmberWarning)
+                                        Icon(Icons.Default.Warning, contentDescription = null, tint = stockoraWarningColor())
                                         Text(
                                             "$expiringCount vehicle(s) have insurance or registration expiring within 30 days.",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = AmberOnSoft
+                                            color = stockoraWarningColor()
                                         )
                                     }
                                 }
@@ -255,14 +256,14 @@ fun VehiclesScreen(
                                             StatusPill(
                                                 text = if (!v.active) "Inactive" else st.label,
                                                 containerColor = when {
-                                                    !v.active || st == VehicleStatus.INACTIVE -> CrimsonSoft
-                                                    st == VehicleStatus.UNDER_MAINTENANCE -> AmberSoft
-                                                    else -> EmeraldSoft
+                                                    !v.active || st == VehicleStatus.INACTIVE -> stockoraDangerBg()
+                                                    st == VehicleStatus.UNDER_MAINTENANCE -> stockoraWarningBg()
+                                                    else -> stockoraSuccessBg()
                                                 },
                                                 contentColor = when {
-                                                    !v.active || st == VehicleStatus.INACTIVE -> CrimsonDanger
-                                                    st == VehicleStatus.UNDER_MAINTENANCE -> AmberWarning
-                                                    else -> EmeraldSuccess
+                                                    !v.active || st == VehicleStatus.INACTIVE -> stockoraDangerColor()
+                                                    st == VehicleStatus.UNDER_MAINTENANCE -> stockoraWarningColor()
+                                                    else -> stockoraSuccessColor()
                                                 }
                                             )
                                         }
@@ -346,8 +347,8 @@ fun VehiclesScreen(
                                         }
                                         StatusPill(
                                             text = if (a.active) "Active" else "History",
-                                            containerColor = if (a.active) EmeraldSoft else CharcoalElevated,
-                                            contentColor = if (a.active) EmeraldOnSoft else TextMutedGrey
+                                            containerColor = if (a.active) stockoraSuccessBg() else MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = if (a.active) stockoraSuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -365,12 +366,12 @@ fun VehiclesScreen(
                         if (canOperateStock && snapshot.vehicles.isNotEmpty() && snapshot.products.isNotEmpty()) {
                             item {
                                 Button(
-                                    onClick = { showTransferDialog = true },
+                                    onClick = { onOpenSmartTransfer?.invoke() ?: run { showTransferDialog = true } },
                                     modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.Default.SwapHoriz, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Store <-> Vehicle / Van-to-Van Transfer")
+                                    Text("Smart Transfer (Store / Warehouse / Van)")
                                 }
                             }
                         }
@@ -398,14 +399,14 @@ fun VehiclesScreen(
                                             Text("SKU: ${bal.productSku}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            StatusPill("Loaded: ${bal.loadedQty}", EmeraldSoft, EmeraldOnSoft)
+                                            StatusPill("Loaded: ${bal.loadedQty}", stockoraSuccessBg(), stockoraSuccessColor())
                                             if (bal.emptyReturnQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
-                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", ElectricLavenderSoft, ElectricLavenderLight)
+                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", stockoraLavenderChipBg(), stockoraLavenderTextColor())
                                             }
                                             if (bal.damagedQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
-                                                StatusPill("Damaged: ${bal.damagedQty}", CrimsonSoft, CrimsonOnSoft)
+                                                StatusPill("Damaged: ${bal.damagedQty}", stockoraDangerBg(), stockoraDangerColor())
                                             }
                                         }
                                     }
@@ -453,7 +454,7 @@ fun VehiclesScreen(
                                         Text(
                                             formatMoney(m.costAmount, company.currencyCode),
                                             fontWeight = FontWeight.Bold,
-                                            color = LemonYellow
+                                            color = stockoraHighlightTextColor()
                                         )
                                     }
                                 }

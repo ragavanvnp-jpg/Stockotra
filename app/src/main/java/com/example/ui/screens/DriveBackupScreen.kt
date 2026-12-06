@@ -161,7 +161,7 @@ fun DriveBackupScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = ElectricLavenderSoft.copy(alpha = 0.65f),
+                    color = stockoraLavenderChipBg(),
                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
                     shadowElevation = 2.dp
                 ) {
@@ -307,7 +307,7 @@ fun DriveBackupScreen(
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(rec.backupLabel, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                StatusPill(text = rec.status, containerColor = EmeraldSoft, contentColor = EmeraldOnSoft)
+                                StatusPill(text = rec.status, containerColor = stockoraSuccessBg(), contentColor = stockoraSuccessColor())
                             }
                             Text(
                                 "${rec.destination} • ${rec.totalRecords} records • ${rec.encryptionAlg} • SHA256: ${rec.sha256Checksum.take(16)}...",

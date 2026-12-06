@@ -119,21 +119,21 @@ fun AccountsExpensesScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = ElectricLavenderSoft,
+                                color = stockoraLavenderChipBg(),
                                 border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     "Operational Cash, Bank & Expense Tracking (Not certified statutory tax or accounting software).",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = ElectricLavenderLight,
+                                    color = stockoraLavenderTextColor(),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
                         }
                         item {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                KpiMetricCard("Cash Drawer", formatMoney(cashBalance, company.currencyCode), "Bank: ${formatMoney(bankBalance, company.currencyCode)}", Icons.Default.Payments, EmeraldSuccess, Modifier.weight(1f), highlightValue = true)
+                                KpiMetricCard("Cash Drawer", formatMoney(cashBalance, company.currencyCode), "Bank: ${formatMoney(bankBalance, company.currencyCode)}", Icons.Default.Payments, stockoraSuccessColor(), Modifier.weight(1f), highlightValue = true)
                                 KpiMetricCard("AR / AP", formatMoney(totalAr, company.currencyCode), "Payable: ${formatMoney(totalAp, company.currencyCode)}", Icons.Default.AccountBalanceWallet, ElectricLavender, Modifier.weight(1f), highlightValue = true)
                             }
                         }
@@ -168,7 +168,7 @@ fun AccountsExpensesScreen(
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text(formatMoney(acc.currentBalance, company.currencyCode), fontWeight = FontWeight.Bold, color = LemonYellow)
+                                            Text(formatMoney(acc.currentBalance, company.currencyCode), fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                                             if (snapshot.isCompanyAdmin) {
                                                 TextButton(onClick = { editingAccount = acc }) { Text("Edit") }
                                             }
@@ -230,31 +230,31 @@ fun AccountsExpensesScreen(
                                             StatusPill(
                                                 text = st.label,
                                                 containerColor = when (st) {
-                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> EmeraldSoft
-                                                    FinanceApprovalStatus.PENDING -> AmberSoft
-                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> CrimsonSoft
+                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> stockoraSuccessBg()
+                                                    FinanceApprovalStatus.PENDING -> stockoraWarningBg()
+                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> stockoraDangerBg()
                                                 },
                                                 contentColor = when (st) {
-                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> EmeraldOnSoft
-                                                    FinanceApprovalStatus.PENDING -> AmberOnSoft
-                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> CrimsonOnSoft
+                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> stockoraSuccessColor()
+                                                    FinanceApprovalStatus.PENDING -> stockoraWarningColor()
+                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> stockoraDangerColor()
                                                 }
                                             )
                                         }
                                         Text(
                                             formatMoney(entry.signedDelta, company.currencyCode),
                                             fontWeight = FontWeight.Bold,
-                                            color = if (entry.signedDelta >= 0.0) EmeraldSuccess else CrimsonDanger
+                                            color = if (entry.signedDelta >= 0.0) stockoraSuccessColor() else stockoraDangerColor()
                                         )
                                         entry.notes?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                        entry.reversalReason?.let { Text("Reversal Reason: $it", style = MaterialTheme.typography.labelSmall, color = CrimsonDanger) }
+                                        entry.reversalReason?.let { Text("Reversal Reason: $it", style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor()) }
                                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (canApprove && st == FinanceApprovalStatus.PENDING) {
                                                 Button(onClick = { onApproveOrRejectEntry(entry, true) }) { Text("Approve") }
                                                 OutlinedButton(onClick = { onApproveOrRejectEntry(entry, false) }) { Text("Reject") }
                                             }
                                             if (canApprove && st in setOf(FinanceApprovalStatus.POSTED, FinanceApprovalStatus.APPROVED) && entry.entryType != FinanceEntryType.REVERSAL.name) {
-                                                TextButton(onClick = { reverseTarget = entry }) { Text("Reverse Entry", color = CrimsonDanger) }
+                                                TextButton(onClick = { reverseTarget = entry }) { Text("Reverse Entry", color = stockoraDangerColor()) }
                                             }
                                         }
                                     }
@@ -282,8 +282,8 @@ fun AccountsExpensesScreen(
                     ) {
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = CharcoalElevated,
-                            border = BorderStroke(1.dp, CharcoalBorder),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

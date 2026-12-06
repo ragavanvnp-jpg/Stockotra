@@ -42,6 +42,10 @@
         "driveBackupSchedule": { "type": "string" },
         "lastSyncEpochMs": { "type": "integer" },
         "activeSupportGrantId": { "type": "string" },
+        "companyAddress": { "type": "string" },
+        "companyPhone": { "type": "string" },
+        "invoiceHeaderNote": { "type": "string" },
+        "invoiceFooterNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -223,6 +227,11 @@
         "entityType": { "type": "string" },
         "entityId": { "type": "string" },
         "summary": { "type": "string" },
+        "previousValue": { "type": "string" },
+        "newValue": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "transactionRef": { "type": "string" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -238,6 +247,8 @@
         "message": { "type": "string" },
         "severity": { "type": "string" },
         "markedRead": { "type": "boolean" },
+        "targetRoles": { "type": "array" },
+        "category": { "type": "string" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -399,6 +410,22 @@
         "productId": { "type": "string" }
       },
       "required": ["companyId", "vehicleId", "registrationNumber", "productId", "productSku", "productName", "loadedQty", "emptyReturnQty", "damagedQty", "memberUids", "updatedAt"]
+    },
+    "WarehouseStockBalance": {
+      "title": "WarehouseStockBalance",
+      "description": "Per-warehouse/branch stock balance tracker.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "locationId": { "type": "string" },
+        "locationCode": { "type": "string" },
+        "locationName": { "type": "string" },
+        "productId": { "type": "string" },
+        "productSku": { "type": "string" },
+        "productName": { "type": "string" },
+        "quantity": { "type": "integer" }
+      },
+      "required": ["companyId", "locationId", "locationCode", "locationName", "productId", "productSku", "productName", "quantity", "memberUids", "updatedAt"]
     },
     "Customer": {
       "title": "Customer",
@@ -641,6 +668,10 @@
     "/companies/{companyId}/vehicleStock/{balanceId}": {
       "schema": { "$ref": "#/entities/VehicleStockBalance" },
       "description": "Per-vehicle loaded, empty return, and damaged stock."
+    },
+    "/companies/{companyId}/warehouseStock/{balanceId}": {
+      "schema": { "$ref": "#/entities/WarehouseStockBalance" },
+      "description": "Per-warehouse and branch stock balances."
     },
     "/companies/{companyId}/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },

@@ -106,14 +106,14 @@ fun SmartPurchaseScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = ElectricLavenderSoft,
+                    color = stockoraLavenderChipBg(),
                     border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         "Stock Invariant: Draft & Purchase Order documents never modify stock. Inventory updates only on Partial/Full Receiving or Purchase Return.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = ElectricLavenderLight,
+                        color = stockoraLavenderTextColor(),
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -170,23 +170,23 @@ fun SmartPurchaseScreen(
                                 StatusPill(
                                     text = st.label,
                                     containerColor = when (st) {
-                                        PurchaseStatus.RECEIVED -> EmeraldSoft
-                                        PurchaseStatus.PARTIALLY_RECEIVED -> AmberSoft
-                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> CrimsonSoft
-                                        else -> ElectricLavenderSoft
+                                        PurchaseStatus.RECEIVED -> stockoraSuccessBg()
+                                        PurchaseStatus.PARTIALLY_RECEIVED -> stockoraWarningBg()
+                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> stockoraDangerBg()
+                                        else -> stockoraLavenderChipBg()
                                     },
                                     contentColor = when (st) {
-                                        PurchaseStatus.RECEIVED -> EmeraldOnSoft
-                                        PurchaseStatus.PARTIALLY_RECEIVED -> AmberOnSoft
-                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> CrimsonOnSoft
-                                        else -> ElectricLavenderLight
+                                        PurchaseStatus.RECEIVED -> stockoraSuccessColor()
+                                        PurchaseStatus.PARTIALLY_RECEIVED -> stockoraWarningColor()
+                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> stockoraDangerColor()
+                                        else -> stockoraLavenderTextColor()
                                     }
                                 )
                             }
                             Text("${po.supplierName}${po.supplierInvoiceNo?.let { " • Inv #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${po.items.size} items • ${po.paymentStatus}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatMoney(po.grandTotal, company.currencyCode), fontWeight = FontWeight.Bold, color = LemonYellow)
+                                Text(formatMoney(po.grandTotal, company.currencyCode), fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
                             }
                         }
                     }
@@ -435,9 +435,9 @@ private fun PurchaseOrderEditorDialog(
 
                 OutlinedTextField(value = invoiceNo, onValueChange = { invoiceNo = it }, label = { Text("Supplier Invoice No.") }, singleLine = true)
                 if (isDupInvoice) {
-                    Surface(shape = MaterialTheme.shapes.small, color = CrimsonSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraDangerBg()) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Duplicate supplier invoice detected!", color = CrimsonOnSoft, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Text("Duplicate supplier invoice detected!", color = stockoraDangerColor(), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             if (isAdmin) {
                                 OutlinedTextField(value = dupOverrideReason, onValueChange = { dupOverrideReason = it }, label = { Text("Admin Override Reason *") })
                             }
@@ -525,7 +525,7 @@ private fun PurchaseOrderEditorDialog(
                 ) {
                     Text(if (attachmentUri.isBlank()) "Attach Invoice Image (Photo Picker)" else "Invoice Image Attached ✓")
                 }
-                Text("Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)} (${totals.paymentStatus})", fontWeight = FontWeight.Bold, color = LemonYellow)
+                Text("Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)} (${totals.paymentStatus})", fontWeight = FontWeight.Bold, color = stockoraHighlightTextColor())
             }
         },
         confirmButton = {

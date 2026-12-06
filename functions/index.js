@@ -82,7 +82,7 @@ async function requireCompanyMembership(db, companyId, uid) {
 exports.healthStatus = onRequest({ cors: true }, async (_req, res) => {
   return res.status(200).json({
     service: "stockora-saas-api",
-    version: "4.0.0",
+    version: "5.0.0",
     databaseId: FIRESTORE_DB_ID,
     status: "OK",
     timestampEpochMs: Date.now(),
@@ -240,9 +240,11 @@ exports.deltaSyncBatch = onRequest({ cors: true }, async (req, res) => {
     }
 
     const sinceDate = admin.firestore.Timestamp.fromMillis(Math.max(0, Number(sinceEpochMs) || 0));
-    const [productsSnap, categoriesSnap] = await Promise.all([
+    const [productsSnap, categoriesSnap, warehouseStockSnap, stockMovementsSnap] = await Promise.all([
       companyRef.collection("products").where("updatedAt", ">=", sinceDate).limit(200).get(),
       companyRef.collection("categories").where("updatedAt", ">=", sinceDate).limit(100).get(),
+      companyRef.collection("warehouseStock").where("updatedAt", ">=", sinceDate).limit(200).get(),
+      companyRef.collection("stockMovements").where("createdAt", ">=", sinceDate).limit(150).get(),
     ]);
 
     return res.status(200).json({
@@ -252,6 +254,8 @@ exports.deltaSyncBatch = onRequest({ cors: true }, async (req, res) => {
       deltas: {
         products: productsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
         categories: categoriesSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        warehouseStock: warehouseStockSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+        stockMovements: stockMovementsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       },
     });
   } catch (err) {

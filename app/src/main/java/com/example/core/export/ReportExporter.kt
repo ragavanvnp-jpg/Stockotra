@@ -52,11 +52,15 @@ object ReportExporter {
             } else {
                 val sb = StringBuilder()
                 sb.append("# ${company.name} | ${report.title}\n")
+                val contact = listOfNotNull(company.companyAddress?.takeIf { it.isNotBlank() }, company.companyPhone?.takeIf { it.isNotBlank() }).joinToString(" | ")
+                if (contact.isNotBlank()) sb.append("# $contact\n")
+                company.invoiceHeaderNote?.takeIf { it.isNotBlank() }?.let { sb.append("# $it\n") }
                 sb.append("# ${report.subtitle}\n")
                 sb.append(report.headers.joinToString(",") { csvCell(it) }).append("\n")
                 report.rows.forEach { row ->
                     sb.append(row.joinToString(",") { csvCell(it) }).append("\n")
                 }
+                company.invoiceFooterNote?.takeIf { it.isNotBlank() }?.let { sb.append("# $it\n") }
                 file.writeText(sb.toString(), Charsets.UTF_8)
             }
             Result.success(file)
@@ -97,12 +101,17 @@ object ReportExporter {
             var canvas = page.canvas
 
             val headerPaint = Paint().apply {
-                color = Color.parseColor("#0F2D6B")
+                color = Color.parseColor("#171717")
                 style = Paint.Style.FILL
             }
             val accentPaint = Paint().apply {
-                color = Color.parseColor("#FF6B2C")
+                color = Color.parseColor("#FFF21A")
                 style = Paint.Style.FILL
+            }
+            val lavenderPaint = Paint().apply {
+                color = Color.parseColor("#7D3BF2")
+                textSize = 10f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val titlePaint = Paint().apply {
                 color = Color.WHITE
@@ -110,43 +119,55 @@ object ReportExporter {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val subTitlePaint = Paint().apply {
-                color = Color.parseColor("#CBD5E1")
-                textSize = 10f
+                color = Color.parseColor("#D4D4D8")
+                textSize = 9.5f
             }
             val bodyBold = Paint().apply {
-                color = Color.parseColor("#1E293B")
+                color = Color.parseColor("#171717")
                 textSize = 10.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val bodyRegular = Paint().apply {
-                color = Color.parseColor("#334155")
+                color = Color.parseColor("#3F3F46")
                 textSize = 9.5f
             }
             val linePaint = Paint().apply {
-                color = Color.parseColor("#E2E8F0")
+                color = Color.parseColor("#E4E4E7")
                 strokeWidth = 1f
             }
 
             fun drawHeader() {
-                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 86f, headerPaint)
-                canvas.drawRect(0f, 82f, pageWidth.toFloat(), 86f, accentPaint)
-                canvas.drawText(company.name.uppercase(), 28f, 34f, titlePaint)
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, headerPaint)
+                canvas.drawRect(0f, 92f, pageWidth.toFloat(), 96f, accentPaint)
+                canvas.drawText(company.name.uppercase(), 28f, 32f, titlePaint)
                 val meta = buildString {
-                    append("STOCKORA SaaS")
-                    company.vatNumber?.takeIf { it.isNotBlank() }?.let { append("  •  VAT: $it") }
+                    append("STOCKORA")
+                    company.vatNumber?.takeIf { it.isNotBlank() }?.let { append("  •  VAT/TRN: $it") }
                     append("  •  ${company.currencyCode}")
                 }
-                canvas.drawText(meta, 28f, 52f, subTitlePaint)
+                canvas.drawText(meta, 28f, 49f, subTitlePaint)
+                val contact = listOfNotNull(
+                    company.companyAddress?.takeIf { it.isNotBlank() },
+                    company.companyPhone?.takeIf { it.isNotBlank() }
+                ).joinToString("  •  ")
+                if (contact.isNotBlank()) {
+                    canvas.drawText(contact.take(86), 28f, 64f, subTitlePaint)
+                }
                 val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-                canvas.drawText("Generated: $dateStr", 28f, 68f, subTitlePaint)
+                canvas.drawText("Generated: $dateStr", 28f, 80f, subTitlePaint)
             }
 
             drawHeader()
-            var y = 112f
+            var y = 120f
             canvas.drawText(report.title, 28f, y, bodyBold.apply { textSize = 14f })
             y += 16f
             canvas.drawText(report.subtitle, 28f, y, bodyRegular)
-            y += 20f
+            y += 16f
+            company.invoiceHeaderNote?.takeIf { it.isNotBlank() }?.let { headerNote ->
+                canvas.drawText(headerNote.take(92), 28f, y, lavenderPaint)
+                y += 16f
+            }
+            y += 4f
 
             if (report.summaryItems.isNotEmpty()) {
                 report.summaryItems.chunked(3).forEach { chunk ->
@@ -170,18 +191,24 @@ object ReportExporter {
             y += 16f
 
             report.rows.forEach { row ->
-                if (y > pageHeight - 48) {
+                if (y > pageHeight - 60) {
                     pdf.finishPage(page)
                     pageNumber++
                     page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
                     canvas = page.canvas
                     drawHeader()
-                    y = 112f
+                    y = 120f
                 }
                 row.forEachIndexed { i, cell ->
                     canvas.drawText(cell.take(18), 28f + i * colWidth, y, bodyRegular)
                 }
                 y += 16f
+            }
+
+            company.invoiceFooterNote?.takeIf { it.isNotBlank() }?.let { footerNote ->
+                val footerY = (y + 18f).coerceAtMost(pageHeight - 28f)
+                canvas.drawLine(28f, footerY - 12f, pageWidth - 28f, footerY - 12f, linePaint)
+                canvas.drawText(footerNote.take(96), 28f, footerY, bodyRegular)
             }
 
             pdf.finishPage(page)
@@ -198,10 +225,17 @@ object ReportExporter {
             .replace(")", "\\)")
         val lines = buildList {
             add("${company.name.uppercase()} - ${report.title}")
+            val contact = listOfNotNull(
+                company.companyAddress?.takeIf { it.isNotBlank() },
+                company.companyPhone?.takeIf { it.isNotBlank() }
+            ).joinToString(" | ")
+            if (contact.isNotBlank()) add(contact)
+            company.invoiceHeaderNote?.takeIf { it.isNotBlank() }?.let { add(it) }
             add(report.subtitle)
             report.summaryItems.forEach { (k, v) -> add("$k: $v") }
             add(report.headers.joinToString(" | "))
             report.rows.forEach { row -> add(row.joinToString(" | ")) }
+            company.invoiceFooterNote?.takeIf { it.isNotBlank() }?.let { add(it) }
         }
         val streamBody = buildString {
             append("BT\n/F1 11 Tf\n36 780 Td\n")
@@ -342,24 +376,24 @@ object ReportExporter {
             val margin = 24f
             val cardW = (pageWidth - margin * 3) / 2f
             val cardH = 165f
-            val darkPaint = Paint().apply { color = Color.parseColor("#0F172A"); style = Paint.Style.FILL }
+            val darkPaint = Paint().apply { color = Color.parseColor("#171717"); style = Paint.Style.FILL }
             val borderPaint = Paint().apply {
-                color = Color.parseColor("#CBD5E1")
+                color = Color.parseColor("#D4D4D8")
                 style = Paint.Style.STROKE
                 strokeWidth = 1.2f
             }
             val brandPaint = Paint().apply {
-                color = Color.parseColor("#0F2D6B")
+                color = Color.parseColor("#7D3BF2")
                 textSize = 9.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val titlePaint = Paint().apply {
-                color = Color.parseColor("#0F172A")
+                color = Color.parseColor("#171717")
                 textSize = 11f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val subPaint = Paint().apply {
-                color = Color.parseColor("#475569")
+                color = Color.parseColor("#52525B")
                 textSize = 8.5f
             }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>STOCKORA — Enterprise Multi-Tenant SaaS Portal</title>
+  <title>STOCKORA — Smart Inventory & Business Intelligence Portal</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -18,6 +18,7 @@
       </div>
 
       <div class="topbar-controls">
+        <button id="themeToggleBtn" type="button" class="btn btn-outline">Charcoal Dark</button>
         <select id="languageSelect" aria-label="Language Selector" class="select"></select>
         <div id="tenantSwitcherWrap" class="hidden">
           <select id="companySelect" aria-label="Active Company" class="select"></select>
@@ -28,16 +29,15 @@
     </header>
 
     <div id="readonlyBanner" class="banner banner-warning hidden">
-      <strong id="readonlyBannerTitle">Subscription Read-Only Mode:</strong>
-      <span id="readonlyBannerMsg">Your workspace data is safely preserved. Renew your subscription to resume writes.</span>
+      <strong id="readonlyBannerTitle">Workspace Read-Only Mode:</strong>
+      <span id="readonlyBannerMsg">Your workspace records are safely preserved. Contact your workspace administrator to restore operational writes.</span>
     </div>
 
     <main class="main-grid">
-      <!-- Firebase Web Config Card (shown until configured or toggleable) -->
       <section id="configSection" class="card">
         <div class="card-header">
           <h2>Firebase Cloud Connection</h2>
-          <span class="pill pill-blue">gen-lang-client-0012111168</span>
+          <span class="pill pill-lavender">gen-lang-client-0012111168</span>
         </div>
         <p class="muted">
           Connects directly to STOCKORA's named Firestore Enterprise database
@@ -65,18 +65,16 @@
         <div id="authStatus" class="status-line muted">Not connected yet.</div>
       </section>
 
-      <!-- Workspace Navigation Tabs -->
       <nav id="portalNav" class="tabs hidden">
         <button class="tab active" data-tab="overview" data-i18n="nav_overview">Overview</button>
-        <button class="tab" data-tab="inventory" data-i18n="nav_inventory">Inventory</button>
-        <button class="tab" data-tab="operations" data-i18n="nav_operations">Purchases & Sales</button>
+        <button class="tab" data-tab="inventory" data-i18n="nav_inventory">Inventory & Warehouses</button>
+        <button class="tab" data-tab="operations" data-i18n="nav_operations">Purchases, Sales & Transfers</button>
         <button class="tab" data-tab="devices" data-i18n="nav_devices">Devices & Sync</button>
         <button class="tab" data-tab="security" data-i18n="nav_security">Support & Domains</button>
         <button class="tab" data-tab="backup" data-i18n="nav_backup">Backup Decrypt</button>
         <button class="tab hidden" id="superAdminTabBtn" data-tab="superadmin">Super Admin</button>
       </nav>
 
-      <!-- Overview Panel -->
       <section id="tab-overview" class="tab-panel card hidden">
         <div class="card-header">
           <div>
@@ -84,13 +82,15 @@
             <div id="companyMeta" class="muted">Select a workspace</div>
           </div>
           <div class="badge-row">
-            <span id="roleBadge" class="pill pill-orange">ROLE</span>
-            <span id="planBadge" class="pill pill-blue">PLAN</span>
+            <span id="roleBadge" class="pill pill-lemon">ROLE</span>
+            <span id="statusBadge" class="pill pill-lavender">ACTIVE</span>
           </div>
         </div>
         <div class="kpi-grid">
           <div class="kpi-card"><div class="kpi-label">Products</div><div id="kpiProducts" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Low Stock Alerts</div><div id="kpiLowStock" class="kpi-val warn">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Stock Valuation</div><div id="kpiValuation" class="kpi-val highlight">0.00</div></div>
+          <div class="kpi-card"><div class="kpi-label">Low Stock Alerts</div><div id="kpiLowStock" class="kpi-val highlight">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Warehouse Balances</div><div id="kpiWarehouseBalances" class="kpi-val">0</div></div>
           <div class="kpi-card"><div class="kpi-label">Sales Documents</div><div id="kpiSales" class="kpi-val">0</div></div>
           <div class="kpi-card"><div class="kpi-label">Purchase Orders</div><div id="kpiPurchases" class="kpi-val">0</div></div>
           <div class="kpi-card"><div class="kpi-label">Customers</div><div id="kpiCustomers" class="kpi-val">0</div></div>
@@ -98,7 +98,7 @@
         </div>
         <div class="subgrid">
           <div class="subcard">
-            <h3>Enabled SaaS Modules</h3>
+            <h3>Enabled Workspace Modules</h3>
             <div id="modulesList" class="chip-wrap"></div>
           </div>
           <div class="subcard">
@@ -108,17 +108,16 @@
         </div>
       </section>
 
-      <!-- Inventory Panel -->
       <section id="tab-inventory" class="tab-panel card hidden">
         <div class="card-header">
-          <h2>Products & Stock Levels</h2>
-          <input id="productSearch" type="search" class="input-sm" placeholder="Search SKU or name..." />
+          <h2>Products & Category Master</h2>
+          <input id="productSearch" type="search" class="input-sm" placeholder="Search SKU, name, barcode..." />
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>SKU</th>
+                <th>SKU / Barcode</th>
                 <th>Name</th>
                 <th>Category</th>
                 <th>Stock</th>
@@ -130,9 +129,24 @@
             <tbody id="productsTbody"></tbody>
           </table>
         </div>
+        <div style="margin-top: 20px;">
+          <h3>Warehouse-Wise Stock Balances</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Warehouse</th>
+                  <th>SKU</th>
+                  <th>Product</th>
+                  <th>Available Qty</th>
+                </tr>
+              </thead>
+              <tbody id="warehouseStockTbody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
-      <!-- Operations Panel -->
       <section id="tab-operations" class="tab-panel card hidden">
         <div class="subgrid">
           <div>
@@ -154,9 +168,25 @@
             </div>
           </div>
         </div>
+        <div style="margin-top: 20px;">
+          <h3>Smart Transfer & Stock Movement Ledger</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ref #</th>
+                  <th>Type</th>
+                  <th>Product</th>
+                  <th>Qty In / Out</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="movementsTbody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
-      <!-- Devices & Sync Panel -->
       <section id="tab-devices" class="tab-panel card hidden">
         <div class="card-header">
           <h2>Registered Company Devices & Sync Telemetry</h2>
@@ -178,7 +208,6 @@
         </div>
       </section>
 
-      <!-- Support Grants & Custom Domains Panel -->
       <section id="tab-security" class="tab-panel card hidden">
         <div class="subgrid">
           <div class="subcard">
@@ -194,11 +223,10 @@
         </div>
       </section>
 
-      <!-- Offline / Encrypted .stkbkp Backup Inspector (works even before Firebase login!) -->
       <section id="tab-backup" class="tab-panel card">
         <div class="card-header">
           <h2>Encrypted Backup Inspector (<code>.stkbkp</code> AES-256-GCM)</h2>
-          <span class="pill pill-blue">Client-Side WebCrypto</span>
+          <span class="pill pill-lavender">Client-Side WebCrypto</span>
         </div>
         <p class="muted">
           Decrypt and verify SHA-256 integrity of any STOCKORA <code>.stkbkp</code> archive directly in your browser.
@@ -214,22 +242,21 @@
             <input id="backupPassphrase" type="password" placeholder="Enter backup passphrase" />
           </label>
           <div class="form-actions">
-            <button id="decryptBackupBtn" type="button" class="btn btn-orange">Decrypt & Verify SHA-256</button>
+            <button id="decryptBackupBtn" type="button" class="btn btn-lavender">Decrypt & Verify SHA-256</button>
           </div>
         </div>
         <pre id="backupPreview" class="code-box hidden"></pre>
       </section>
 
-      <!-- Super Admin Registry Panel (only visible when token/admins doc grants Super Admin) -->
       <section id="tab-superadmin" class="tab-panel card hidden">
         <div class="card-header">
           <h2>STOCKORA Platform Super Admin Registry</h2>
-          <span class="pill pill-orange">Metadata Only (Privacy Protected)</span>
+          <span class="pill pill-lemon">Metadata Only (Privacy Protected)</span>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Company ID</th><th>Name</th><th>Industry</th><th>Plan</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Company ID</th><th>Name</th><th>Industry</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody id="superAdminCompaniesTbody"></tbody>
           </table>
