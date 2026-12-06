@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,8 +80,9 @@ fun WorkspaceSettingsScreen(
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.45f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                shadowElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -127,8 +129,9 @@ fun WorkspaceSettingsScreen(
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                shadowElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -168,8 +171,9 @@ fun WorkspaceSettingsScreen(
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                shadowElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -212,8 +216,9 @@ fun WorkspaceSettingsScreen(
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                shadowElevation = 2.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -248,7 +253,7 @@ fun WorkspaceSettingsScreen(
                             StatusPill(
                                 text = if (member.active) "ACTIVE" else "DISABLED",
                                 containerColor = if (member.active) EmeraldSoft else CrimsonSoft,
-                                contentColor = if (member.active) Color(0xFF065F46) else CrimsonDanger
+                                contentColor = if (member.active) EmeraldOnSoft else CrimsonOnSoft
                             )
                         }
                     }
@@ -287,7 +292,7 @@ fun WorkspaceSettingsScreen(
                 if (isSuperAdmin) {
                     Button(
                         onClick = { showSuperAdminModal = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = PremiumOrange),
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricLavender, contentColor = TextWhite),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -395,7 +400,8 @@ fun WorkspaceSettingsScreen(
                         val pl = SubscriptionPlan.fromRaw(tenant.subscriptionPlan)
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            color = CharcoalElevated,
+                            border = BorderStroke(1.dp, CharcoalBorder)
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
@@ -435,10 +441,10 @@ private fun CompanyCustomizationDialog(
     var vatNumber by remember { mutableStateOf(company.vatNumber.orEmpty()) }
     var dateFormat by remember { mutableStateOf(company.dateFormat ?: "yyyy-MM-dd") }
     var industry by remember { mutableStateOf(IndustryType.fromRaw(company.industryType)) }
-    var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#2563EB") }
+    var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#FFF21A") }
     val enabledModules = remember { mutableStateListOf<String>().apply { addAll(company.enabledModules) } }
 
-    val colorChoices = listOf("#2563EB", "#0F2D6B", "#FF6B2C", "#059669", "#7C3AED")
+    val colorChoices = listOf("#FFF21A", "#A66BFF", "#34D399", "#38BDF8", "#F472B6")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -472,15 +478,23 @@ private fun CompanyCustomizationDialog(
                 Text("Workspace Brand Color", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     colorChoices.forEach { hex ->
+                        val swatchColor = parseBrandAccentOrDefault(hex)
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(parseBrandAccentOrDefault(hex))
+                                .background(swatchColor)
                                 .clickable { accentHex = hex },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (accentHex == hex) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            if (accentHex == hex) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = if (swatchColor.luminance() > 0.55f) CharcoalBlack else TextWhite,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }

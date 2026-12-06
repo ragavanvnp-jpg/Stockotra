@@ -2,10 +2,15 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -40,7 +45,13 @@ import com.example.ui.auth.signOut
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.StockoraBrandBadge
 import com.example.ui.screens.*
+import com.example.ui.theme.CharcoalBlack
+import com.example.ui.theme.CharcoalBorder
+import com.example.ui.theme.CharcoalSurface
+import com.example.ui.theme.ElectricLavender
+import com.example.ui.theme.LemonYellow
 import com.example.ui.theme.StockoraTheme
+import com.example.ui.theme.TextMutedGrey
 import com.example.ui.viewmodel.StockoraAiViewModel
 import com.example.ui.viewmodel.StockoraSaasViewModel
 import com.example.ui.viewmodel.StockoraViewModel
@@ -81,7 +92,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
+        val charcoalColor = android.graphics.Color.parseColor("#171717")
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(charcoalColor),
+            navigationBarStyle = SystemBarStyle.dark(charcoalColor)
+        )
         setContent {
             StockoraRootApp()
         }
@@ -111,7 +126,7 @@ fun StockoraRootApp() {
     }
 
     if (showSplash) {
-        StockoraTheme(darkTheme = false) {
+        StockoraTheme(darkTheme = true) {
             StockoraSplashScreen(onFinished = { showSplash = false })
         }
         return
@@ -124,7 +139,7 @@ fun StockoraRootApp() {
             LocalLayoutDirection provides dir,
             LocalStockoraStrings provides StockoraLocalization.stringsFor(preAuthLanguage)
         ) {
-            StockoraTheme(darkTheme = false) {
+            StockoraTheme(darkTheme = true) {
                 AuthScreen(
                     selectedLanguage = preAuthLanguage,
                     onLanguageSelected = { preAuthLanguage = it },
@@ -243,11 +258,7 @@ private fun AuthenticatedWorkspaceShell(
         profile?.languageCode ?: activeCompany?.languageCode ?: fallbackLanguage.code
     )
     val themeMode = ThemeMode.fromRaw(profile?.themeMode)
-    val useDarkTheme = when (themeMode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-    }
+    val useDarkTheme = true
 
     val layoutDir = if (activeLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val localizedStrings = remember(activeLanguage) { StockoraLocalization.stringsFor(activeLanguage) }
@@ -428,7 +439,15 @@ private fun AuthenticatedWorkspaceShell(
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 Box(modifier = Modifier.widthIn(max = 1100.dp).fillMaxSize()) {
-                                    when (activeSubRoute) {
+                                    AnimatedContent(
+                                        targetState = activeSubRoute to activeTab,
+                                        transitionSpec = {
+                                            fadeIn(animationSpec = tween(190)) togetherWith
+                                                fadeOut(animationSpec = tween(140))
+                                        },
+                                        label = "stockora_route_transition"
+                                    ) { (subRoute, currentTab) ->
+                                        when (subRoute) {
                                         StockoraSubRoute.PURCHASE_COMPANIES -> PurchaseCompaniesScreen(
                                             snapshot = data,
                                             onBack = { activeSubRoute = null },
@@ -721,7 +740,7 @@ private fun AuthenticatedWorkspaceShell(
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
 
-                                        null -> when (activeTab) {
+                                        null -> when (currentTab) {
                                             StockoraTab.DASHBOARD -> DashboardScreen(
                                                 snapshot = data,
                                                 isNetworkOnline = viewModel.isNetworkOnline(),
@@ -838,6 +857,7 @@ private fun AuthenticatedWorkspaceShell(
                                             )
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
@@ -917,6 +937,7 @@ private fun AdaptiveSaasScaffold(
 
         if (useRail) {
             Scaffold(
+                containerColor = CharcoalBlack,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing
             ) { padding ->
@@ -926,6 +947,7 @@ private fun AdaptiveSaasScaffold(
                         .padding(padding)
                 ) {
                     NavigationRail(
+                        containerColor = CharcoalSurface,
                         header = {
                             StockoraBrandBadge(compact = true, modifier = Modifier.padding(vertical = 8.dp))
                         }
@@ -934,11 +956,21 @@ private fun AdaptiveSaasScaffold(
                             NavigationRailItem(
                                 selected = activeTab == tab,
                                 onClick = { onTabSelected(tab) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = CharcoalBlack,
+                                    selectedTextColor = LemonYellow,
+                                    indicatorColor = LemonYellow,
+                                    unselectedIconColor = TextMutedGrey,
+                                    unselectedTextColor = TextMutedGrey
+                                ),
                                 icon = {
                                     BadgedBox(
                                         badge = {
                                             if (tab == StockoraTab.DASHBOARD && unreadAlerts > 0) {
-                                                Badge { Text("$unreadAlerts") }
+                                                Badge(
+                                                    containerColor = ElectricLavender,
+                                                    contentColor = CharcoalBlack
+                                                ) { Text("$unreadAlerts") }
                                             }
                                         }
                                     ) {
@@ -950,7 +982,7 @@ private fun AdaptiveSaasScaffold(
                             )
                         }
                     }
-                    VerticalDivider()
+                    VerticalDivider(color = CharcoalBorder)
                     Box(modifier = Modifier.weight(1f)) {
                         content(PaddingValues(0.dp))
                     }
@@ -958,28 +990,45 @@ private fun AdaptiveSaasScaffold(
             }
         } else {
             Scaffold(
+                containerColor = CharcoalBlack,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
-                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
-                        navItems.forEach { (tab, label, icon) ->
-                            NavigationBarItem(
-                                selected = activeTab == tab,
-                                onClick = { onTabSelected(tab) },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (tab == StockoraTab.DASHBOARD && unreadAlerts > 0) {
-                                                Badge { Text("$unreadAlerts") }
+                    Column {
+                        HorizontalDivider(color = CharcoalBorder, thickness = 0.8.dp)
+                        NavigationBar(
+                            containerColor = CharcoalSurface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            navItems.forEach { (tab, label, icon) ->
+                                NavigationBarItem(
+                                    selected = activeTab == tab,
+                                    onClick = { onTabSelected(tab) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = CharcoalBlack,
+                                        selectedTextColor = LemonYellow,
+                                        indicatorColor = LemonYellow,
+                                        unselectedIconColor = TextMutedGrey,
+                                        unselectedTextColor = TextMutedGrey
+                                    ),
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (tab == StockoraTab.DASHBOARD && unreadAlerts > 0) {
+                                                    Badge(
+                                                        containerColor = ElectricLavender,
+                                                        contentColor = CharcoalBlack
+                                                    ) { Text("$unreadAlerts") }
+                                                }
                                             }
+                                        ) {
+                                            Icon(icon, contentDescription = label)
                                         }
-                                    ) {
-                                        Icon(icon, contentDescription = label)
-                                    }
-                                },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_bar_${tab.name.lowercase()}")
-                            )
+                                    },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_bar_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 },

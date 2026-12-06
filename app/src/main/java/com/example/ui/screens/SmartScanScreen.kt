@@ -114,7 +114,7 @@ fun SmartScanScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("STOCKORA SMART SCAN") },
+                title = { Text("STOCKORA SMART SCAN", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -291,7 +291,7 @@ fun SmartScanScreen(
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text("${item.itemId} • ${item.productName}", fontWeight = FontWeight.Bold)
-                                            StatusPill(item.status, ElectricBlueSoft, RoyalBlue)
+                                            StatusPill(item.status, ElectricLavenderSoft, ElectricLavenderLight)
                                         }
                                         Text("Active QR: ${item.activeQrCode}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                         Text(
@@ -341,7 +341,7 @@ fun SmartScanScreen(
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${ver.referenceNo} • ${ver.productName}", fontWeight = FontWeight.Bold)
-                                        StatusPill(st.label, ElectricBlueSoft, RoyalBlue)
+                                        StatusPill(st.label, ElectricLavenderSoft, ElectricLavenderLight)
                                     }
                                     Text("System: ${ver.systemStock} | Counted: ${ver.countedStock} | Variance: ${ver.variance}", style = MaterialTheme.typography.bodySmall)
                                     ver.reason?.let { Text("Reason: $it", style = MaterialTheme.typography.bodySmall) }
@@ -474,13 +474,13 @@ private fun ScannedResolutionActionCard(
             val prod = snapshot.products.firstOrNull { it.id == resolution.product.id } ?: resolution.product
             var qtyStr by remember { mutableStateOf("1") }
             var overrideReason by remember { mutableStateOf("") }
-            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, ElectricBlue)) {
+            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, LemonYellow)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Scanned Product: ${prod.name}", fontWeight = FontWeight.Bold)
                     Text("SKU: ${prod.sku} • On Hand: ${prod.stockQuantity} ${prod.unitOfMeasure}", style = MaterialTheme.typography.bodySmall)
                     val expiry = StockInventoryLogic.classifyExpiry(prod.expiryDateEpochMs)
                     if (expiry != com.example.domain.logic.ExpiryAlertState.NONE) {
-                        StatusPill(expiry.label, if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) CrimsonSoft else AmberSoft, CrimsonDanger)
+                        StatusPill(expiry.label, if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) CrimsonSoft else AmberSoft, if (expiry == com.example.domain.logic.ExpiryAlertState.EXPIRED) CrimsonOnSoft else AmberOnSoft)
                     }
                     if (!snapshot.isViewOnlyOwner) {
                         OutlinedTextField(

@@ -102,8 +102,9 @@ fun DeviceSubscriptionAdminScreen(
                                 val isThis = dev.deviceId == currentDevice.deviceId
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, if (isThis) ElectricBlue else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, if (isThis) LemonYellow else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    shadowElevation = 2.dp
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(
@@ -126,7 +127,7 @@ fun DeviceSubscriptionAdminScreen(
                                             StatusPill(
                                                 text = status.label,
                                                 containerColor = if (status == DeviceApprovalStatus.ACTIVE) EmeraldSoft else CrimsonSoft,
-                                                contentColor = if (status == DeviceApprovalStatus.ACTIVE) Color(0xFF065F46) else CrimsonDanger
+                                                contentColor = if (status == DeviceApprovalStatus.ACTIVE) EmeraldOnSoft else CrimsonOnSoft
                                             )
                                         }
                                         Text(
@@ -176,7 +177,7 @@ fun DeviceSubscriptionAdminScreen(
                                         modifier = Modifier.padding(14.dp),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF92400E)
+                                        color = AmberOnSoft
                                     )
                                 }
                             }
@@ -185,8 +186,9 @@ fun DeviceSubscriptionAdminScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.4f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -194,11 +196,11 @@ fun DeviceSubscriptionAdminScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("${plan.label} Plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = RoyalBlue)
+                                        Text("${plan.label} Plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = LemonYellow)
                                         StatusPill(
                                             text = tenantStatus.label,
                                             containerColor = if (tenantStatus.isWriteRestricted()) CrimsonSoft else EmeraldSoft,
-                                            contentColor = if (tenantStatus.isWriteRestricted()) CrimsonDanger else Color(0xFF065F46)
+                                            contentColor = if (tenantStatus.isWriteRestricted()) CrimsonOnSoft else EmeraldOnSoft
                                         )
                                     }
                                     Text(
@@ -220,8 +222,9 @@ fun DeviceSubscriptionAdminScreen(
                             item {
                                 Surface(
                                     shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    shadowElevation = 2.dp
                                 ) {
                                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         SectionHeader(title = "Change Subscription Tier", subtitle = "No business data is ever deleted on downgrade or expiry")
@@ -271,8 +274,9 @@ fun DeviceSubscriptionAdminScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeader(
@@ -288,7 +292,8 @@ fun DeviceSubscriptionAdminScreen(
                                             val active = grant.isCurrentlyActive()
                                             Surface(
                                                 shape = MaterialTheme.shapes.small,
-                                                border = BorderStroke(1.dp, if (active) AmberWarning else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                                                color = CharcoalElevated,
+                                                border = BorderStroke(1.dp, if (active) AmberWarning else CharcoalBorder)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -311,7 +316,7 @@ fun DeviceSubscriptionAdminScreen(
                                                         StatusPill(
                                                             text = if (active) "ACTIVE" else grant.status,
                                                             containerColor = if (active) AmberSoft else MaterialTheme.colorScheme.surfaceVariant,
-                                                            contentColor = if (active) Color(0xFF92400E) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            contentColor = if (active) AmberOnSoft else MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
                                                 }
@@ -326,8 +331,9 @@ fun DeviceSubscriptionAdminScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeader(
@@ -355,7 +361,7 @@ fun DeviceSubscriptionAdminScreen(
                                         Text(
                                             "${dom.hostname} • ${dom.verificationStatus} • TXT: ${dom.verificationToken}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = RoyalBlue
+                                            color = ElectricLavenderLight
                                         )
                                     }
                                 }
@@ -366,8 +372,9 @@ fun DeviceSubscriptionAdminScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 2.dp
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeader(
@@ -379,7 +386,8 @@ fun DeviceSubscriptionAdminScreen(
                                     saasSnapshot.announcements.take(4).forEach { ann ->
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            color = ElectricBlueSoft.copy(alpha = 0.4f)
+                                            color = ElectricLavenderSoft,
+                                            border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.35f))
                                         ) {
                                             Column(Modifier.fillMaxWidth().padding(10.dp)) {
                                                 Text("${ann.title} (${ann.priority})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
@@ -400,7 +408,7 @@ fun DeviceSubscriptionAdminScreen(
                                         Text(
                                             "Installed: v${rel.currentVersionName} (${rel.currentVersionCode}) • Latest: v${rel.latestVersionName} (${rel.latestVersionCode})\n${rel.releaseNotes}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (rel.latestVersionCode > rel.currentVersionCode) PremiumOrange else EmeraldSuccess
+                                            color = if (rel.latestVersionCode > rel.currentVersionCode) AmberWarning else EmeraldSuccess
                                         )
                                     }
                                 }

@@ -1,13 +1,12 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 
 val StockoraShapes = Shapes(
@@ -18,10 +17,14 @@ val StockoraShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-fun parseBrandAccentOrDefault(hex: String?, fallback: Color = ElectricBlue): Color {
+private val LegacyAccentHexes = setOf("2563EB", "0F2D6B", "FF6B2C", "059669", "7C3AED")
+
+fun parseBrandAccentOrDefault(hex: String?, fallback: Color = LemonYellow): Color {
     if (hex.isNullOrBlank()) return fallback
+    val clean = hex.trim().removePrefix("#").uppercase()
+    // Automatically upgrade legacy palette hexes to the official Lemon Yellow identity
+    if (clean in LegacyAccentHexes) return fallback
     return try {
-        val clean = hex.trim().removePrefix("#")
         val value = when (clean.length) {
             6 -> ("FF$clean").toLong(16)
             8 -> clean.toLong(16)
@@ -35,59 +38,45 @@ fun parseBrandAccentOrDefault(hex: String?, fallback: Color = ElectricBlue): Col
 
 @Composable
 fun StockoraTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     companyAccentHex: String? = null,
     content: @Composable () -> Unit
 ) {
-    val dynamicPrimary = if (darkTheme) {
-        ElectricBlueDarkTheme
-    } else {
-        parseBrandAccentOrDefault(companyAccentHex, ElectricBlue)
-    }
+    val accent = parseBrandAccentOrDefault(companyAccentHex, LemonYellow)
+    val onAccent = if (accent.luminance() > 0.45f) CharcoalBlack else TextWhite
 
-    val colorScheme = if (darkTheme) {
-        darkColorScheme(
-            primary = dynamicPrimary,
-            onPrimary = Color.White,
-            primaryContainer = RoyalBlue,
-            onPrimaryContainer = ElectricBlueLight,
-            secondary = OrangeDarkTheme,
-            onSecondary = Color.White,
-            secondaryContainer = Color(0xFF431E0E),
-            onSecondaryContainer = OrangeSoft,
-            tertiary = EmeraldSuccess,
-            background = DarkBackground,
-            onBackground = DarkTextPrimary,
-            surface = DarkSurface,
-            onSurface = DarkTextPrimary,
-            surfaceVariant = DarkSurfaceElevated,
-            onSurfaceVariant = DarkTextMuted,
-            outline = DarkBorder,
-            error = CrimsonDanger,
-            onError = Color.White
-        )
-    } else {
-        lightColorScheme(
-            primary = dynamicPrimary,
-            onPrimary = Color.White,
-            primaryContainer = ElectricBlueLight,
-            onPrimaryContainer = RoyalBlue,
-            secondary = PremiumOrange,
-            onSecondary = Color.White,
-            secondaryContainer = OrangeSoft,
-            onSecondaryContainer = Color(0xFF7C2D12),
-            tertiary = EmeraldSuccess,
-            background = PlatinumWhite,
-            onBackground = GraphiteGrey,
-            surface = SurfaceWhite,
-            onSurface = GraphiteGrey,
-            surfaceVariant = SurfaceMuted,
-            onSurfaceVariant = SlateTextMuted,
-            outline = SlateBorder,
-            error = CrimsonDanger,
-            onError = Color.White
-        )
-    }
+    // Unified Charcoal Black (#171717), Lemon Yellow (#FFF21A), and Electric Lavender (#A66BFF) identity
+    val colorScheme = darkColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = LemonYellowSoft,
+        onPrimaryContainer = LemonYellow,
+        secondary = ElectricLavender,
+        onSecondary = CharcoalBlack,
+        secondaryContainer = ElectricLavenderSoft,
+        onSecondaryContainer = ElectricLavenderLight,
+        tertiary = EmeraldSuccess,
+        onTertiary = CharcoalBlack,
+        tertiaryContainer = EmeraldSoft,
+        onTertiaryContainer = EmeraldOnSoft,
+        background = CharcoalBlack,
+        onBackground = TextWhite,
+        surface = CharcoalSurface,
+        onSurface = TextWhite,
+        surfaceVariant = CharcoalElevated,
+        onSurfaceVariant = TextLightGrey,
+        surfaceContainerLowest = CharcoalBlack,
+        surfaceContainerLow = CharcoalSurface,
+        surfaceContainer = CharcoalCard,
+        surfaceContainerHigh = CharcoalElevated,
+        surfaceContainerHighest = Color(0xFF333333),
+        outline = CharcoalBorder,
+        outlineVariant = CharcoalBorderSubtle,
+        error = CrimsonDanger,
+        onError = CharcoalBlack,
+        errorContainer = CrimsonSoft,
+        onErrorContainer = CrimsonOnSoft
+    )
 
     MaterialTheme(
         colorScheme = colorScheme,

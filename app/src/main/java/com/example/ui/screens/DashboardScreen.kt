@@ -149,8 +149,9 @@ fun DashboardScreen(
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                shadowElevation = 4.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -172,7 +173,7 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Apartment, contentDescription = strings.switchWorkspace, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Apartment, contentDescription = strings.switchWorkspace, tint = LemonYellow)
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
                                         text = company.name,
@@ -188,7 +189,7 @@ fun DashboardScreen(
                                         maxLines = 1
                                     )
                                 }
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = LemonYellow)
                             }
                             DropdownMenu(
                                 expanded = showCompanyPicker,
@@ -207,14 +208,14 @@ fun DashboardScreen(
                                             onSwitchCompany(c.id)
                                         },
                                         trailingIcon = {
-                                            if (c.id == company.id) Icon(Icons.Default.Check, contentDescription = null)
+                                            if (c.id == company.id) Icon(Icons.Default.Check, contentDescription = null, tint = LemonYellow)
                                         }
                                     )
                                 }
                                 HorizontalDivider()
                                 DropdownMenuItem(
-                                    text = { Text(strings.createWorkspace, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) },
-                                    leadingIcon = { Icon(Icons.Default.AddBusiness, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                    text = { Text(strings.createWorkspace, color = LemonYellow, fontWeight = FontWeight.Bold) },
+                                    leadingIcon = { Icon(Icons.Default.AddBusiness, contentDescription = null, tint = LemonYellow) },
                                     onClick = {
                                         showCompanyPicker = false
                                         onOpenCreateCompany()
@@ -233,7 +234,7 @@ fun DashboardScreen(
                                 Icon(
                                     Icons.Default.AutoAwesome,
                                     contentDescription = "STOCKORA AI Advisor",
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = ElectricLavender
                                 )
                             }
                             IconButton(
@@ -245,11 +246,14 @@ fun DashboardScreen(
                                 BadgedBox(
                                     badge = {
                                         if (snapshot.unreadNotificationsCount > 0) {
-                                            Badge { Text("${snapshot.unreadNotificationsCount}") }
+                                            Badge(
+                                                containerColor = ElectricLavender,
+                                                contentColor = CharcoalBlack
+                                            ) { Text("${snapshot.unreadNotificationsCount}") }
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Default.Notifications, contentDescription = strings.notifications)
+                                    Icon(Icons.Default.Notifications, contentDescription = strings.notifications, tint = TextLightGrey)
                                 }
                             }
                             IconButton(
@@ -258,7 +262,7 @@ fun DashboardScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("customize_dashboard_button")
                             ) {
-                                Icon(Icons.Default.Tune, contentDescription = strings.customizeDashboard)
+                                Icon(Icons.Default.Tune, contentDescription = strings.customizeDashboard, tint = TextLightGrey)
                             }
                         }
                     }
@@ -275,13 +279,13 @@ fun DashboardScreen(
                                 "${strings.offlineQueued}: ${snapshot.pendingOfflineCount}"
                             },
                             containerColor = if (snapshot.pendingOfflineCount > 0) AmberSoft else EmeraldSoft,
-                            contentColor = if (snapshot.pendingOfflineCount > 0) Color(0xFF92400E) else Color(0xFF065F46),
+                            contentColor = if (snapshot.pendingOfflineCount > 0) AmberOnSoft else EmeraldOnSoft,
                             modifier = Modifier.clickable { showQueueDialog = true }
                         )
                         StatusPill(
                             text = TenantStatus.fromRaw(company.status).label,
-                            containerColor = ElectricBlueSoft,
-                            contentColor = RoyalBlue
+                            containerColor = ElectricLavenderSoft,
+                            contentColor = ElectricLavenderLight
                         )
                         if (snapshot.pendingOfflineCount > 0) {
                             TextButton(
@@ -304,7 +308,7 @@ fun DashboardScreen(
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     color = AmberSoft,
-                    border = BorderStroke(1.dp, AmberWarning),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenDevicesSubscriptions() }
@@ -315,10 +319,10 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.LockClock, contentDescription = null, tint = Color(0xFF92400E))
+                        Icon(Icons.Default.LockClock, contentDescription = null, tint = AmberWarning)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.readOnlySubscriptionBanner, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
-                            Text("Tap to review or renew subscription plan. Existing records are untouched.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F))
+                            Text(strings.readOnlySubscriptionBanner, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AmberOnSoft)
+                            Text("Tap to review or renew subscription plan. Existing records are untouched.", style = MaterialTheme.typography.bodySmall, color = TextLightGrey)
                         }
                     }
                 }
@@ -329,8 +333,8 @@ fun DashboardScreen(
             item {
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                    color = ElectricBlueSoft,
-                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.25f)),
+                    color = ElectricLavenderSoft,
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("owner_view_only_banner")
@@ -340,10 +344,10 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Visibility, contentDescription = null, tint = RoyalBlue)
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = ElectricLavender)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = RoyalBlue)
-                            Text("Read-only access enabled for business performance, balances, reports, and audit logs.", style = MaterialTheme.typography.bodySmall, color = SlateTextMuted)
+                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ElectricLavenderLight)
+                            Text("Read-only access enabled for business performance, balances, reports, and audit logs.", style = MaterialTheme.typography.bodySmall, color = TextLightGrey)
                         }
                     }
                 }
@@ -361,8 +365,8 @@ fun DashboardScreen(
             item {
                 Card(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("staff_scoped_card")
@@ -387,11 +391,15 @@ fun DashboardScreen(
                                         "$assignedDeliveryCount active stops"
                                     ).joinToString(" • "),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = SlateTextMuted
+                                    color = TextMutedGrey
                                 )
                             }
                             FilledTonalButton(
                                 onClick = onOpenStaffPinSwitcher,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = ElectricLavenderSoft,
+                                    contentColor = ElectricLavenderLight
+                                ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("dashboard_pin_switch_button")
@@ -411,19 +419,19 @@ fun DashboardScreen(
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     color = AmberSoft,
-                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.35f)),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Operational Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                        Text("Operational Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = LemonYellow)
                         if (overdueInvoicesCount > 0) {
-                            Text("• $overdueInvoicesCount overdue customer invoice(s) awaiting collection", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenSalesBilling() })
+                            Text("• $overdueInvoicesCount overdue customer invoice(s) awaiting collection", style = MaterialTheme.typography.bodySmall, color = AmberOnSoft, modifier = Modifier.clickable { onOpenSalesBilling() })
                         }
                         if (expiringVehiclesCount > 0) {
-                            Text("• $expiringVehiclesCount fleet vehicle(s) with expiring registration or insurance", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenVehicles() })
+                            Text("• $expiringVehiclesCount fleet vehicle(s) with expiring registration or insurance", style = MaterialTheme.typography.bodySmall, color = AmberOnSoft, modifier = Modifier.clickable { onOpenVehicles() })
                         }
                         if (snapshot.pendingExpenseApprovalsCount > 0) {
-                            Text("• ${snapshot.pendingExpenseApprovalsCount} pending expense approval(s)", style = MaterialTheme.typography.bodySmall, color = Color(0xFF78350F), modifier = Modifier.clickable { onOpenAccountsExpenses() })
+                            Text("• ${snapshot.pendingExpenseApprovalsCount} pending expense approval(s)", style = MaterialTheme.typography.bodySmall, color = AmberOnSoft, modifier = Modifier.clickable { onOpenAccountsExpenses() })
                         }
                     }
                 }
@@ -444,7 +452,7 @@ fun DashboardScreen(
                                 value = formatMoney(totalRevenue, currency),
                                 subtitle = "${snapshot.transactions.count { it.txType == TransactionType.SALE.name }} sales",
                                 icon = Icons.Default.TrendingUp,
-                                accentColor = EmeraldSuccess,
+                                accentColor = LemonYellow,
                                 modifier = Modifier.weight(1f),
                                 testTag = "kpi_revenue_card"
                             )
@@ -453,7 +461,7 @@ fun DashboardScreen(
                                 value = formatMoney(stockValuation, currency),
                                 subtitle = "${snapshot.products.size} ${strings.activeSkus}",
                                 icon = Icons.Default.Inventory2,
-                                accentColor = ElectricBlue,
+                                accentColor = ElectricLavender,
                                 modifier = Modifier.weight(1f),
                                 testTag = "kpi_stock_card"
                             )
@@ -467,7 +475,7 @@ fun DashboardScreen(
                                 value = formatMoney(totalExpenses, currency),
                                 subtitle = "${snapshot.locations.size} ${strings.branchesWarehouses}",
                                 icon = Icons.Default.AccountBalanceWallet,
-                                accentColor = PremiumOrange,
+                                accentColor = ElectricLavender,
                                 modifier = Modifier.weight(1f)
                             )
                             KpiMetricCard(
@@ -497,7 +505,7 @@ fun DashboardScreen(
                                 value = "$presentStaffCount / ${snapshot.members.count { it.active }}",
                                 subtitle = "Dubai: $todayDubaiYmd",
                                 icon = Icons.Default.Badge,
-                                accentColor = ElectricBlue,
+                                accentColor = LemonYellow,
                                 modifier = Modifier.weight(1f).clickable {
                                     if (snapshot.canViewAllStaffSelfies) onOpenAttendanceDashboard() else onOpenDutyPunch()
                                 },
@@ -513,7 +521,7 @@ fun DashboardScreen(
                                 value = formatMoney(customerReceivable, currency),
                                 subtitle = "$overdueInvoicesCount overdue • ${snapshot.customers.size} accts",
                                 icon = Icons.Default.ReceiptLong,
-                                accentColor = if (customerReceivable > 0.0) PremiumOrange else EmeraldSuccess,
+                                accentColor = if (customerReceivable > 0.0) LemonYellow else EmeraldSuccess,
                                 modifier = Modifier.weight(1f).clickable { onOpenCustomers() },
                                 testTag = "kpi_customers_card"
                             )
@@ -522,7 +530,7 @@ fun DashboardScreen(
                                 value = "${snapshot.activeDeliveriesCount}",
                                 subtitle = "${snapshot.vehicles.count { it.active }} active vehicles",
                                 icon = Icons.Default.DirectionsCar,
-                                accentColor = RoyalBlue,
+                                accentColor = ElectricLavender,
                                 modifier = Modifier.weight(1f).clickable { onOpenDeliveries() },
                                 testTag = "kpi_deliveries_card"
                             )
@@ -628,8 +636,9 @@ fun DashboardScreen(
                 DashboardWidgetType.REVENUE_CHART -> {
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        shadowElevation = 4.dp
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -654,8 +663,9 @@ fun DashboardScreen(
                     if (lowStockProducts.isNotEmpty()) {
                         Surface(
                             shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f))
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
+                            shadowElevation = 4.dp
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -679,7 +689,7 @@ fun DashboardScreen(
                                         StatusPill(
                                             text = "${prod.stockQuantity} / ${prod.reorderLevel} ${prod.unitOfMeasure}",
                                             containerColor = CrimsonSoft,
-                                            contentColor = CrimsonDanger
+                                            contentColor = CrimsonOnSoft
                                         )
                                     }
                                 }
@@ -691,8 +701,9 @@ fun DashboardScreen(
                 DashboardWidgetType.RECENT_TRANSACTIONS -> {
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        shadowElevation = 4.dp
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -724,7 +735,7 @@ fun DashboardScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Filled.ReceiptLong,
                                                 contentDescription = null,
-                                                tint = ElectricBlue,
+                                                tint = ElectricLavender,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Column {
@@ -823,7 +834,8 @@ fun DashboardScreen(
                         snapshot.notifications.forEach { n ->
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = if (n.markedRead) MaterialTheme.colorScheme.surfaceVariant else ElectricBlueSoft,
+                                color = if (n.markedRead) MaterialTheme.colorScheme.surfaceVariant else ElectricLavenderSoft,
+                                border = if (n.markedRead) null else BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onMarkNotificationRead(n.id) }
@@ -919,11 +931,16 @@ private fun QuickActionChip(
     ElevatedButton(
         onClick = onClick,
         modifier = Modifier.minimumInteractiveComponentSize(),
-        shape = MaterialTheme.shapes.medium
+        shape = MaterialTheme.shapes.medium,
+        colors = ButtonDefaults.elevatedButtonColors(
+            containerColor = CharcoalCard,
+            contentColor = TextWhite
+        ),
+        elevation = ButtonDefaults.elevatedButtonElevation(defaultElevation = 3.dp)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = LemonYellow, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label)
+        Text(label, fontWeight = FontWeight.SemiBold)
     }
 }
 

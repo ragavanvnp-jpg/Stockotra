@@ -189,7 +189,7 @@ fun SmartScannerOverlay(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("STOCKORA SMART SCAN") },
+                title = { Text("STOCKORA SMART SCAN", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.Default.Close, contentDescription = "Close scanner")
@@ -234,7 +234,7 @@ fun SmartScannerOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp),
-                    border = BorderStroke(2.dp, ElectricBlue)
+                    border = BorderStroke(2.dp, LemonYellow)
                 ) {
                     val executor = remember { Executors.newSingleThreadExecutor() }
                     DisposableEffect(Unit) {
@@ -314,7 +314,7 @@ fun SmartScannerOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = ElectricBlue)
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = LemonYellow)
                         Text("Allow camera permission for live ML Kit QR/Barcode scanning, or enter code manually below.")
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Enable Camera Scanner")
@@ -326,11 +326,11 @@ fun SmartScannerOverlay(
             lastResolution?.let { res ->
                 val (msg, container, fg) = when (res) {
                     is ScanResolution.MatchedProduct ->
-                        Triple("Product: ${res.product.name} (${res.product.sku}) • Stock: ${res.product.stockQuantity}", EmeraldSoft, Color(0xFF065F46))
+                        Triple("Product: ${res.product.name} (${res.product.sku}) • Stock: ${res.product.stockQuantity}", EmeraldSoft, EmeraldOnSoft)
                     is ScanResolution.MatchedTrackedItem ->
-                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", ElectricBlueSoft, RoyalBlue)
+                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", ElectricLavenderSoft, ElectricLavenderLight)
                     is ScanResolution.UnknownCode ->
-                        Triple(res.reason, CrimsonSoft, CrimsonDanger)
+                        Triple(res.reason, CrimsonSoft, CrimsonOnSoft)
                 }
                 Surface(shape = MaterialTheme.shapes.small, color = container, modifier = Modifier.fillMaxWidth()) {
                     Text(msg, color = fg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(10.dp))
@@ -373,7 +373,7 @@ fun SmartScannerOverlay(
                         }
                         ListItem(
                             headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
-                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElectricBlue) }
+                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = ElectricLavender) }
                         )
                     }
                 } else if (products.isNotEmpty()) {

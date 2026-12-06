@@ -165,6 +165,8 @@ fun InventoryScreen(
                         item {
                             OutlinedButton(
                                 onClick = onOpenSmartScan,
+                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
                                 modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("inventory_open_smart_scan_button")
                             ) {
                                 Icon(Icons.Default.QrCodeScanner, contentDescription = null)
@@ -213,8 +215,9 @@ fun InventoryScreen(
                             val isLow = prod.stockQuantity <= prod.reorderLevel
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 3.dp
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -236,7 +239,7 @@ fun InventoryScreen(
                                         StatusPill(
                                             text = "${prod.stockQuantity} ${prod.unitOfMeasure}",
                                             containerColor = if (isLow) CrimsonSoft else EmeraldSoft,
-                                            contentColor = if (isLow) CrimsonDanger else Color(0xFF065F46)
+                                            contentColor = if (isLow) CrimsonOnSoft else EmeraldOnSoft
                                         )
                                     }
 
@@ -249,10 +252,11 @@ fun InventoryScreen(
                                             Text(
                                                 "Sell: ${formatMoney(prod.sellingPrice, company.currencyCode)}  •  Cost: ${formatMoney(prod.costPrice, company.currencyCode)}",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.Medium
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = LemonYellow
                                             )
                                             if (!prod.brand.isNullOrBlank()) {
-                                                Text("Brand: ${prod.brand} • ${CostingMethod.fromRaw(prod.costingMethod).label}", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
+                                                Text("Brand: ${prod.brand} • ${CostingMethod.fromRaw(prod.costingMethod).label}", style = MaterialTheme.typography.labelSmall, color = ElectricLavenderLight)
                                             }
                                             val expState = StockInventoryLogic.classifyExpiry(prod.expiryDateEpochMs)
                                             if (expState == ExpiryAlertState.EXPIRED || expState == ExpiryAlertState.EXPIRING_SOON) {
@@ -264,7 +268,7 @@ fun InventoryScreen(
                                                 )
                                             }
                                             if (!prod.cylinderCapacity.isNullOrBlank()) {
-                                                Text("Cylinder: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = ElectricBlue)
+                                                Text("Cylinder: ${prod.cylinderCapacity}", style = MaterialTheme.typography.labelSmall, color = ElectricLavender)
                                             }
                                             val extraStockBits = listOfNotNull(
                                                 prod.minStock?.let { "Min: $it" },
@@ -333,8 +337,8 @@ fun InventoryScreen(
                         val catIdx = snapshot.categories.indexOfFirst { it.id == cat.id }
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
                         ) {
                             Row(
                                 modifier = Modifier
@@ -343,7 +347,7 @@ fun InventoryScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, tint = ElectricBlue)
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = LemonYellow)
                                 Column(Modifier.weight(1f)) {
                                     Text(cat.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     cat.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -391,8 +395,8 @@ fun InventoryScreen(
                     items(snapshot.locations, key = { it.id }) { loc ->
                         Surface(
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
                         ) {
                             Row(
                                 modifier = Modifier
@@ -409,7 +413,7 @@ fun InventoryScreen(
                                     Icon(
                                         if (loc.locationType == LocationType.WAREHOUSE.name) Icons.Default.Warehouse else Icons.Default.Storefront,
                                         contentDescription = null,
-                                        tint = RoyalBlue
+                                        tint = ElectricLavender
                                     )
                                     Column {
                                         Text(loc.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -419,8 +423,8 @@ fun InventoryScreen(
                                 }
                                 StatusPill(
                                     text = if (loc.active) "ACTIVE" else "INACTIVE",
-                                    containerColor = EmeraldSoft,
-                                    contentColor = Color(0xFF065F46)
+                                    containerColor = if (loc.active) EmeraldSoft else CrimsonSoft,
+                                    contentColor = if (loc.active) EmeraldOnSoft else CrimsonOnSoft
                                 )
                             }
                         }
@@ -531,7 +535,7 @@ fun InventoryScreen(
                         formatMoney(prod.sellingPrice, company.currencyCode),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = RoyalBlue
+                        color = LemonYellow
                     )
                 }
             },
@@ -730,7 +734,7 @@ private fun BarcodeScannerOverlay(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("QR & Barcode Lookup") },
+                title = { Text("QR & Barcode Lookup", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
                         Icon(Icons.Default.Close, contentDescription = "Close scanner")
@@ -752,7 +756,7 @@ private fun BarcodeScannerOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(240.dp),
-                    border = BorderStroke(2.dp, ElectricBlue)
+                    border = BorderStroke(2.dp, LemonYellow)
                 ) {
                     AndroidView(
                         factory = { ctx ->
@@ -790,7 +794,7 @@ private fun BarcodeScannerOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(36.dp), tint = ElectricBlue)
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(36.dp), tint = LemonYellow)
                         Text("Enable camera permission for live viewfinder scanning, or enter/scan via hardware barcode gun below.")
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Enable Camera Viewfinder")

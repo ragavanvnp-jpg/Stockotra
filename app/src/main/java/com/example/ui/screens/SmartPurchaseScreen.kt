@@ -63,7 +63,7 @@ fun SmartPurchaseScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Smart Purchase Orders") },
+                title = { Text("Smart Purchase Orders", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -104,11 +104,16 @@ fun SmartPurchaseScreen(
             contentPadding = PaddingValues(vertical = 12.dp)
         ) {
             item {
-                Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = ElectricLavenderSoft,
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
                         "Stock Invariant: Draft & Purchase Order documents never modify stock. Inventory updates only on Partial/Full Receiving or Purchase Return.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = RoyalBlue,
+                        color = ElectricLavenderLight,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -155,7 +160,9 @@ fun SmartPurchaseScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { detailPo = po },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -166,20 +173,20 @@ fun SmartPurchaseScreen(
                                         PurchaseStatus.RECEIVED -> EmeraldSoft
                                         PurchaseStatus.PARTIALLY_RECEIVED -> AmberSoft
                                         PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> CrimsonSoft
-                                        else -> ElectricBlueSoft
+                                        else -> ElectricLavenderSoft
                                     },
                                     contentColor = when (st) {
-                                        PurchaseStatus.RECEIVED -> EmeraldSuccess
-                                        PurchaseStatus.PARTIALLY_RECEIVED -> AmberWarning
-                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> CrimsonDanger
-                                        else -> RoyalBlue
+                                        PurchaseStatus.RECEIVED -> EmeraldOnSoft
+                                        PurchaseStatus.PARTIALLY_RECEIVED -> AmberOnSoft
+                                        PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> CrimsonOnSoft
+                                        else -> ElectricLavenderLight
                                     }
                                 )
                             }
                             Text("${po.supplierName}${po.supplierInvoiceNo?.let { " • Inv #$it" } ?: ""}", style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${po.items.size} items • ${po.paymentStatus}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(formatMoney(po.grandTotal, company.currencyCode), fontWeight = FontWeight.Bold)
+                                Text(formatMoney(po.grandTotal, company.currencyCode), fontWeight = FontWeight.Bold, color = LemonYellow)
                             }
                         }
                     }
@@ -194,7 +201,7 @@ fun SmartPurchaseScreen(
         var showReturnConfirm by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { detailPo = null },
-            title = { Text("${po.poNumber} • ${st.label}") },
+            title = { Text("${po.poNumber} • ${st.label}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Supplier: ${po.supplierName}")
@@ -312,7 +319,7 @@ private fun ReceivePurchaseDialog(
     var invoiceNo by remember { mutableStateOf(po.supplierInvoiceNo ?: "") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Receive ${po.poNumber}") },
+        title = { Text("Receive ${po.poNumber}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = invoiceNo, onValueChange = { invoiceNo = it }, label = { Text("Supplier Invoice Number") }, singleLine = true)
@@ -396,7 +403,7 @@ private fun PurchaseOrderEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Purchase Order Builder") },
+        title = { Text("Purchase Order Builder", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = poNumber, onValueChange = { poNumber = it }, label = { Text("PO Number") }, singleLine = true)
@@ -430,7 +437,7 @@ private fun PurchaseOrderEditorDialog(
                 if (isDupInvoice) {
                     Surface(shape = MaterialTheme.shapes.small, color = CrimsonSoft) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Duplicate supplier invoice detected!", color = CrimsonDanger, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Text("Duplicate supplier invoice detected!", color = CrimsonOnSoft, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
                             if (isAdmin) {
                                 OutlinedTextField(value = dupOverrideReason, onValueChange = { dupOverrideReason = it }, label = { Text("Admin Override Reason *") })
                             }
@@ -518,7 +525,7 @@ private fun PurchaseOrderEditorDialog(
                 ) {
                     Text(if (attachmentUri.isBlank()) "Attach Invoice Image (Photo Picker)" else "Invoice Image Attached ✓")
                 }
-                Text("Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)} (${totals.paymentStatus})", fontWeight = FontWeight.Bold)
+                Text("Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)} (${totals.paymentStatus})", fontWeight = FontWeight.Bold, color = LemonYellow)
             }
         },
         confirmButton = {

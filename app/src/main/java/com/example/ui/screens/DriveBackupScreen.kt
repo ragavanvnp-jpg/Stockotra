@@ -161,8 +161,9 @@ fun DriveBackupScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = ElectricBlueSoft.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, ElectricBlue.copy(alpha = 0.4f))
+                    color = ElectricLavenderSoft.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                    shadowElevation = 2.dp
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader(
@@ -241,8 +242,9 @@ fun DriveBackupScreen(
                 items(driveBackupFiles, key = { it.id }) { file ->
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -269,8 +271,9 @@ fun DriveBackupScreen(
                 items(localBackupFiles, key = { it.name }) { file ->
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -297,13 +300,14 @@ fun DriveBackupScreen(
                 items(saasSnapshot.backupRecords, key = { it.id }) { rec ->
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(rec.backupLabel, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                StatusPill(text = rec.status, containerColor = EmeraldSoft, contentColor = Color(0xFF065F46))
+                                StatusPill(text = rec.status, containerColor = EmeraldSoft, contentColor = EmeraldOnSoft)
                             }
                             Text(
                                 "${rec.destination} • ${rec.totalRecords} records • ${rec.encryptionAlg} • SHA256: ${rec.sha256Checksum.take(16)}...",

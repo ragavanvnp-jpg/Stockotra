@@ -146,7 +146,7 @@ fun DeliveriesScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Deliveries & Proof of Delivery") },
+                title = { Text("Deliveries & Proof of Delivery", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -180,7 +180,8 @@ fun DeliveriesScreen(
                         value = "${snapshot.activeDeliveriesCount}",
                         subtitle = "${snapshot.deliveries.size} total deliveries",
                         icon = Icons.Default.DirectionsCar,
-                        accentColor = RoyalBlue,
+                        accentColor = ElectricLavender,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                     KpiMetricCard(
@@ -189,6 +190,7 @@ fun DeliveriesScreen(
                         subtitle = "Delivered: ${snapshot.deliveries.count { it.status == DeliveryStatus.DELIVERED.name }}",
                         icon = Icons.Default.CloudSync,
                         accentColor = EmeraldSuccess,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -227,8 +229,9 @@ fun DeliveriesScreen(
                     val canOperateThis = !snapshot.isViewOnlyOwner && (snapshot.isCompanyAdmin || del.assignedStaffUid == currentUserId || snapshot.hasPermission(Permission.EDIT))
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -250,13 +253,13 @@ fun DeliveriesScreen(
                                         DeliveryStatus.DELIVERED -> EmeraldSoft
                                         DeliveryStatus.PARTIALLY_DELIVERED -> AmberSoft
                                         DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> CrimsonSoft
-                                        else -> ElectricBlueSoft
+                                        else -> ElectricLavenderSoft
                                     },
                                     contentColor = when (st) {
-                                        DeliveryStatus.DELIVERED -> EmeraldSuccess
-                                        DeliveryStatus.PARTIALLY_DELIVERED -> AmberWarning
-                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> CrimsonDanger
-                                        else -> RoyalBlue
+                                        DeliveryStatus.DELIVERED -> EmeraldOnSoft
+                                        DeliveryStatus.PARTIALLY_DELIVERED -> AmberOnSoft
+                                        DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> CrimsonOnSoft
+                                        else -> ElectricLavenderLight
                                     }
                                 )
                             }
@@ -269,10 +272,10 @@ fun DeliveriesScreen(
                             }
 
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (del.qrValidated) StatusPill("QR Verified", EmeraldSoft, EmeraldSuccess)
-                                if (del.podConsentRecorded) StatusPill("PoD Recorded", EmeraldSoft, EmeraldSuccess)
-                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", ElectricBlueSoft, RoyalBlue)
-                                Text(DateFormat.format("yyyy-MM-dd HH:mm", Date(del.scheduledEpochMs)).toString(), style = MaterialTheme.typography.labelSmall, color = SlateTextMuted)
+                                if (del.qrValidated) StatusPill("QR Verified", EmeraldSoft, EmeraldOnSoft)
+                                if (del.podConsentRecorded) StatusPill("PoD Recorded", EmeraldSoft, EmeraldOnSoft)
+                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", ElectricLavenderSoft, ElectricLavenderLight)
+                                Text(DateFormat.format("yyyy-MM-dd HH:mm", Date(del.scheduledEpochMs)).toString(), style = MaterialTheme.typography.labelSmall, color = TextMutedGrey)
                             }
                             del.failedReason?.let { Text("Failure Reason: $it", style = MaterialTheme.typography.bodySmall, color = CrimsonDanger) }
 
@@ -363,7 +366,7 @@ fun DeliveriesScreen(
         var markReturned by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { failedTarget = null },
-            title = { Text("Delivery Issue: ${del.deliveryNumber}") },
+            title = { Text("Delivery Issue: ${del.deliveryNumber}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Mandatory Reason *") }, modifier = Modifier.fillMaxWidth())
@@ -392,7 +395,7 @@ fun DeliveriesScreen(
         }
         AlertDialog(
             onDismissRequest = { emptyReturnTarget = null },
-            title = { Text("Record Empty Returns (${del.deliveryNumber})") },
+            title = { Text("Record Empty Returns (${del.deliveryNumber})", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Empty returns post a separate EMPTY_RETURN stock transaction to vehicle ${del.vehicleRegNo ?: del.vehicleId}.", style = MaterialTheme.typography.bodySmall)
@@ -442,7 +445,7 @@ private fun CreateDeliveryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Dispatch Delivery") },
+        title = { Text("Dispatch Delivery", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (salesOrders.isNotEmpty()) {
@@ -612,7 +615,7 @@ private fun ProofOfDeliveryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Proof of Delivery • ${delivery.deliveryNumber}") },
+        title = { Text("Proof of Delivery • ${delivery.deliveryNumber}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Confirm Delivered Quantities", style = MaterialTheme.typography.labelLarge)
@@ -633,7 +636,7 @@ private fun ProofOfDeliveryDialog(
                         .fillMaxWidth()
                         .height(120.dp)
                         .background(Color.White)
-                        .border(1.dp, SlateBorder)
+                        .border(1.dp, CharcoalBorder)
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { start -> currentStroke = listOf(start) },

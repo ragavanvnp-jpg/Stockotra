@@ -94,7 +94,7 @@ fun VehiclesScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Fleet & Vehicle Stock") },
+                title = { Text("Fleet & Vehicle Stock", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -142,11 +142,11 @@ fun VehiclesScreen(
                     ) {
                         if (snapshot.isViewOnlyOwner) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                                Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         "Owner Monitoring Mode: View fleet availability, expiry alerts, driver assignments & vehicle stock.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = RoyalBlue,
+                                        color = ElectricLavenderLight,
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -155,7 +155,7 @@ fun VehiclesScreen(
 
                         if (expiringCount > 0) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.medium, color = AmberSoft, border = BorderStroke(1.dp, AmberWarning)) {
+                                Surface(shape = MaterialTheme.shapes.medium, color = AmberSoft, border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f))) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -166,7 +166,7 @@ fun VehiclesScreen(
                                             "$expiringCount vehicle(s) have insurance or registration expiring within 30 days.",
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = GraphiteGrey
+                                            color = AmberOnSoft
                                         )
                                     }
                                 }
@@ -180,7 +180,7 @@ fun VehiclesScreen(
                                     value = "${snapshot.vehicles.count { it.active }}",
                                     subtitle = "${snapshot.vehicles.size} total registered",
                                     icon = Icons.Default.LocalShipping,
-                                    accentColor = RoyalBlue,
+                                    accentColor = LemonYellow,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiMetricCard(
@@ -188,7 +188,7 @@ fun VehiclesScreen(
                                     value = "${snapshot.vehicleStock.sumOf { it.loadedQty }}",
                                     subtitle = "Empty returns: ${snapshot.vehicleStock.sumOf { it.emptyReturnQty }}",
                                     icon = Icons.Default.Inventory,
-                                    accentColor = EmeraldSuccess,
+                                    accentColor = ElectricLavender,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -234,8 +234,9 @@ fun VehiclesScreen(
 
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    shadowElevation = 3.dp
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
@@ -345,8 +346,8 @@ fun VehiclesScreen(
                                         }
                                         StatusPill(
                                             text = if (a.active) "Active" else "History",
-                                            containerColor = if (a.active) EmeraldSoft else SurfaceMuted,
-                                            contentColor = if (a.active) EmeraldSuccess else SlateTextMuted
+                                            containerColor = if (a.active) EmeraldSoft else CharcoalElevated,
+                                            contentColor = if (a.active) EmeraldOnSoft else TextMutedGrey
                                         )
                                     }
                                 }
@@ -397,14 +398,14 @@ fun VehiclesScreen(
                                             Text("SKU: ${bal.productSku}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            StatusPill("Loaded: ${bal.loadedQty}", EmeraldSoft, EmeraldSuccess)
+                                            StatusPill("Loaded: ${bal.loadedQty}", EmeraldSoft, EmeraldOnSoft)
                                             if (bal.emptyReturnQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
-                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", ElectricBlueSoft, RoyalBlue)
+                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", ElectricLavenderSoft, ElectricLavenderLight)
                                             }
                                             if (bal.damagedQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
-                                                StatusPill("Damaged: ${bal.damagedQty}", CrimsonSoft, CrimsonDanger)
+                                                StatusPill("Damaged: ${bal.damagedQty}", CrimsonSoft, CrimsonOnSoft)
                                             }
                                         }
                                     }
@@ -452,7 +453,7 @@ fun VehiclesScreen(
                                         Text(
                                             formatMoney(m.costAmount, company.currencyCode),
                                             fontWeight = FontWeight.Bold,
-                                            color = PremiumOrange
+                                            color = LemonYellow
                                         )
                                     }
                                 }

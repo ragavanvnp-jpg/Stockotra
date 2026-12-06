@@ -72,7 +72,7 @@ fun AccountsExpensesScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Business Accounts & Expenses") },
+                title = { Text("Business Accounts & Expenses", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -117,19 +117,24 @@ fun AccountsExpensesScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         item {
-                            Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = ElectricLavenderSoft,
+                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
                                     "Operational Cash, Bank & Expense Tracking (Not certified statutory tax or accounting software).",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = RoyalBlue,
+                                    color = ElectricLavenderLight,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
                         }
                         item {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                KpiMetricCard("Cash Drawer", formatMoney(cashBalance, company.currencyCode), "Bank: ${formatMoney(bankBalance, company.currencyCode)}", Icons.Default.Payments, EmeraldSuccess, Modifier.weight(1f))
-                                KpiMetricCard("AR / AP", formatMoney(totalAr, company.currencyCode), "Payable: ${formatMoney(totalAp, company.currencyCode)}", Icons.Default.AccountBalanceWallet, RoyalBlue, Modifier.weight(1f))
+                                KpiMetricCard("Cash Drawer", formatMoney(cashBalance, company.currencyCode), "Bank: ${formatMoney(bankBalance, company.currencyCode)}", Icons.Default.Payments, EmeraldSuccess, Modifier.weight(1f), highlightValue = true)
+                                KpiMetricCard("AR / AP", formatMoney(totalAr, company.currencyCode), "Payable: ${formatMoney(totalAp, company.currencyCode)}", Icons.Default.AccountBalanceWallet, ElectricLavender, Modifier.weight(1f), highlightValue = true)
                             }
                         }
                         if (snapshot.financeAccounts.isEmpty()) {
@@ -145,8 +150,9 @@ fun AccountsExpensesScreen(
                             items(snapshot.financeAccounts, key = { it.id }) { acc ->
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    shadowElevation = 2.dp
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -162,7 +168,7 @@ fun AccountsExpensesScreen(
                                             )
                                         }
                                         Column(horizontalAlignment = Alignment.End) {
-                                            Text(formatMoney(acc.currentBalance, company.currencyCode), fontWeight = FontWeight.Bold, color = RoyalBlue)
+                                            Text(formatMoney(acc.currentBalance, company.currencyCode), fontWeight = FontWeight.Bold, color = LemonYellow)
                                             if (snapshot.isCompanyAdmin) {
                                                 TextButton(onClick = { editingAccount = acc }) { Text("Edit") }
                                             }
@@ -207,8 +213,9 @@ fun AccountsExpensesScreen(
                                 val st = FinanceApprovalStatus.fromRaw(entry.approvalStatus)
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    shadowElevation = 2.dp
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -228,9 +235,9 @@ fun AccountsExpensesScreen(
                                                     FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> CrimsonSoft
                                                 },
                                                 contentColor = when (st) {
-                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> EmeraldSuccess
-                                                    FinanceApprovalStatus.PENDING -> AmberWarning
-                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> CrimsonDanger
+                                                    FinanceApprovalStatus.APPROVED, FinanceApprovalStatus.POSTED -> EmeraldOnSoft
+                                                    FinanceApprovalStatus.PENDING -> AmberOnSoft
+                                                    FinanceApprovalStatus.REJECTED, FinanceApprovalStatus.REVERSED -> CrimsonOnSoft
                                                 }
                                             )
                                         }
@@ -273,7 +280,12 @@ fun AccountsExpensesScreen(
                         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Surface(shape = MaterialTheme.shapes.medium, color = SurfaceMuted, modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = CharcoalElevated,
+                            border = BorderStroke(1.dp, CharcoalBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Daily Cash Closing ($todayYmd UAE)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 AgingRow("Cash In / Receipts", formatMoney(closingSummary.cashInTotal, company.currencyCode))
@@ -339,7 +351,7 @@ fun AccountsExpensesScreen(
 
         AlertDialog(
             onDismissRequest = { editingAccount = null },
-            title = { Text(if (init.id.isBlank()) "Create Finance Account" else "Edit ${init.accountName}") },
+            title = { Text(if (init.id.isBlank()) "Create Finance Account" else "Edit ${init.accountName}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = accName, onValueChange = { accName = it }, label = { Text("Account Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("account_name_input"))
@@ -398,7 +410,7 @@ fun AccountsExpensesScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { reverseTarget = null },
-            title = { Text("Reverse ${orig.voucherNo}?") },
+            title = { Text("Reverse ${orig.voucherNo}?", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Ledger entries are immutable. This posts an offsetting REVERSAL voucher and restores account balance.", style = MaterialTheme.typography.bodySmall)
@@ -450,7 +462,7 @@ private fun NewFinancialEntryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Record Financial Entry") },
+        title = { Text("Record Financial Entry", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Entry Type", style = MaterialTheme.typography.labelLarge)

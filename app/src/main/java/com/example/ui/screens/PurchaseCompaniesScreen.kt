@@ -82,7 +82,7 @@ fun PurchaseCompaniesScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Purchase Companies") },
+                title = { Text("Purchase Companies", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -114,11 +114,16 @@ fun PurchaseCompaniesScreen(
         ) {
             if (snapshot.isViewOnlyOwner) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = ElectricLavenderSoft,
+                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
                             "Owner Monitoring Mode: View supplier balances & export statements (Company Admin manages creation/payments).",
                             style = MaterialTheme.typography.bodySmall,
-                            color = RoyalBlue,
+                            color = ElectricLavenderLight,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -132,7 +137,8 @@ fun PurchaseCompaniesScreen(
                         value = "${snapshot.suppliers.size}",
                         subtitle = "${snapshot.suppliers.count { it.active }} active",
                         icon = Icons.Default.Business,
-                        accentColor = ElectricBlue,
+                        accentColor = ElectricLavender,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                     KpiMetricCard(
@@ -141,6 +147,7 @@ fun PurchaseCompaniesScreen(
                         subtitle = "Purchased: ${formatMoney(totalPurchased, company.currencyCode)}",
                         icon = Icons.Default.AccountBalanceWallet,
                         accentColor = if (totalOutstanding > 0) AmberWarning else EmeraldSuccess,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -191,7 +198,9 @@ fun PurchaseCompaniesScreen(
                             .fillMaxWidth()
                             .clickable { selectedProfile = supplier }
                             .testTag("supplier_card_${supplier.supplierCode}"),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -208,14 +217,15 @@ fun PurchaseCompaniesScreen(
                             } else {
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = ElectricBlueSoft,
+                                    color = ElectricLavenderSoft,
+                                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
                                     modifier = Modifier.size(46.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             supplier.companyName.take(2).uppercase(),
                                             fontWeight = FontWeight.Bold,
-                                            color = RoyalBlue
+                                            color = ElectricLavenderLight
                                         )
                                     }
                                 }
@@ -239,12 +249,12 @@ fun PurchaseCompaniesScreen(
                                 Text(
                                     formatMoney(supplier.currentBalance, company.currencyCode),
                                     fontWeight = FontWeight.Bold,
-                                    color = if (supplier.currentBalance > 0) PremiumOrange else EmeraldSuccess
+                                    color = if (supplier.currentBalance > 0) AmberWarning else EmeraldSuccess
                                 )
                                 StatusPill(
                                     text = if (supplier.active) "Active" else "Inactive",
                                     containerColor = if (supplier.active) EmeraldSoft else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (supplier.active) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                    contentColor = if (supplier.active) EmeraldOnSoft else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -354,7 +364,7 @@ private fun SupplierProfileDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(supplier.companyName) },
+        title = { Text(supplier.companyName, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -367,7 +377,7 @@ private fun SupplierProfileDialog(
                 HorizontalDivider()
                 Text("Total Purchased: ${formatMoney(supplier.totalPurchased, company.currencyCode)}", fontWeight = FontWeight.SemiBold)
                 Text("Total Paid: ${formatMoney(supplier.totalPaid, company.currencyCode)}", color = EmeraldSuccess)
-                Text("Outstanding Balance: ${formatMoney(supplier.currentBalance, company.currencyCode)}", fontWeight = FontWeight.Bold, color = PremiumOrange)
+                Text("Outstanding Balance: ${formatMoney(supplier.currentBalance, company.currencyCode)}", fontWeight = FontWeight.Bold, color = if (supplier.currentBalance > 0) AmberWarning else EmeraldSuccess)
                 Text("Credit Limit: ${formatMoney(supplier.creditLimit, company.currencyCode)}", style = MaterialTheme.typography.bodySmall)
                 HorizontalDivider()
                 Text("Purchase History (${purchases.size})", fontWeight = FontWeight.Bold)
@@ -446,7 +456,7 @@ private fun SupplierEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "New Purchase Company" else "Edit Supplier") },
+        title = { Text(if (initial.id.isBlank()) "New Purchase Company" else "Edit Supplier", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -456,7 +466,7 @@ private fun SupplierEditorDialog(
                     Surface(shape = MaterialTheme.shapes.small, color = CrimsonSoft) {
                         Text(
                             "Duplicate supplier company name or code detected.",
-                            color = CrimsonDanger,
+                            color = CrimsonOnSoft,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(8.dp)
                         )
@@ -553,7 +563,7 @@ private fun SupplierPaymentDialog(
     var notes by remember { mutableStateOf("Supplier settlement") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pay ${supplier.companyName}") },
+        title = { Text("Pay ${supplier.companyName}", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Current Payable: ${formatMoney(supplier.currentBalance, company.currencyCode)}", fontWeight = FontWeight.Bold)

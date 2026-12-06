@@ -80,7 +80,7 @@ fun SalesBillingScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Sales, Billing & UAE VAT") },
+                title = { Text("Sales, Billing & UAE VAT", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -116,11 +116,16 @@ fun SalesBillingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = ElectricLavenderSoft,
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(
                         "Operational Invoicing & UAE ${company.taxRatePercent}% VAT Tracker (confirm statutory UAE FTA tax compliance independently). Quotations & Orders reserve 0 stock; Invoices/Delivery Orders deduct stock once.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = RoyalBlue,
+                        color = ElectricLavenderLight,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -133,7 +138,8 @@ fun SalesBillingScreen(
                         value = formatMoney(totalInvoiced, company.currencyCode),
                         subtitle = "VAT: ${formatMoney(totalVat, company.currencyCode)}",
                         icon = Icons.Default.PointOfSale,
-                        accentColor = RoyalBlue,
+                        accentColor = ElectricLavender,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                     KpiMetricCard(
@@ -141,7 +147,8 @@ fun SalesBillingScreen(
                         value = "${snapshot.countOverdueInvoices()}",
                         subtitle = "${snapshot.payments.size} payment receipts",
                         icon = Icons.Default.Receipt,
-                        accentColor = PremiumOrange,
+                        accentColor = AmberWarning,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -222,8 +229,9 @@ fun SalesBillingScreen(
 
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -245,13 +253,13 @@ fun SalesBillingScreen(
                                         docEnum == SalesDocType.CANCELLED -> CrimsonSoft
                                         order.paymentStatus == "PAID" -> EmeraldSoft
                                         order.paymentStatus == "PARTIAL" -> AmberSoft
-                                        else -> ElectricBlueSoft
+                                        else -> ElectricLavenderSoft
                                     },
                                     contentColor = when {
-                                        docEnum == SalesDocType.CANCELLED -> CrimsonDanger
-                                        order.paymentStatus == "PAID" -> EmeraldSuccess
-                                        order.paymentStatus == "PARTIAL" -> AmberWarning
-                                        else -> RoyalBlue
+                                        docEnum == SalesDocType.CANCELLED -> CrimsonOnSoft
+                                        order.paymentStatus == "PAID" -> EmeraldOnSoft
+                                        order.paymentStatus == "PARTIAL" -> AmberOnSoft
+                                        else -> ElectricLavenderLight
                                     }
                                 )
                             }
@@ -259,19 +267,20 @@ fun SalesBillingScreen(
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
                                     "Total: ${formatMoney(order.grandTotal, company.currencyCode)} (VAT ${formatMoney(order.vatAmount, company.currencyCode)})",
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = LemonYellow
                                 )
                                 Text(
                                     if (order.stockDeducted) "Stock Deducted" else "0 Stock Impact",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (order.stockDeducted) EmeraldSuccess else SlateTextMuted
+                                    color = if (order.stockDeducted) EmeraldSuccess else TextMutedGrey
                                 )
                             }
                             if (balance > 0.01 && docEnum in setOf(SalesDocType.SALES_INVOICE, SalesDocType.DELIVERY_ORDER)) {
                                 Text(
                                     "Balance Due: ${formatMoney(balance, company.currencyCode)} (Paid: ${formatMoney(order.paidAmount, company.currencyCode)})",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = PremiumOrange
+                                    color = AmberWarning
                                 )
                             }
                             order.cancellationReason?.let {
@@ -360,7 +369,7 @@ fun SalesBillingScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { cancelTarget = null },
-            title = { Text("Cancel ${ord.docNumber}?") },
+            title = { Text("Cancel ${ord.docNumber}?", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Provide an audit reason for cancelling this sales document.")
@@ -425,7 +434,7 @@ private fun SalesDocBuilderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create ${selectedType.label}") },
+        title = { Text("Create ${selectedType.label}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Document Type", style = MaterialTheme.typography.labelLarge)
@@ -463,7 +472,11 @@ private fun SalesDocBuilderDialog(
                     }
                 }
 
-                Surface(shape = MaterialTheme.shapes.small, color = SurfaceMuted) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = CharcoalElevated,
+                    border = BorderStroke(1.dp, CharcoalBorder)
+                ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Add Line Item", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -531,13 +544,17 @@ private fun SalesDocBuilderDialog(
                     OutlinedTextField(value = paidNowText, onValueChange = { paidNowText = it }, label = { Text("Paid Now") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
                 }
 
-                Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = ElectricLavenderSoft,
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
+                ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
                         Text(
                             "Subtotal: ${formatMoney(totals.subtotal, company.currencyCode)} • VAT: ${formatMoney(totals.vatAmount, company.currencyCode)} • Grand Total: ${formatMoney(totals.grandTotal, company.currencyCode)}",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.bodySmall,
-                            color = RoyalBlue
+                            color = LemonYellow
                         )
                     }
                 }
@@ -608,10 +625,10 @@ private fun RecordCustomerPaymentDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Payment for ${order.docNumber}") },
+        title = { Text("Payment for ${order.docNumber}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Open Due: ${formatMoney(openDue, company.currencyCode)}", fontWeight = FontWeight.Bold, color = RoyalBlue)
+                Text("Open Due: ${formatMoney(openDue, company.currencyCode)}", fontWeight = FontWeight.Bold, color = LemonYellow)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PaymentEntryKind.entries.forEach { k ->
                         FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })

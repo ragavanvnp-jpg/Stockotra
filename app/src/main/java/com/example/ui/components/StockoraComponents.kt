@@ -1,14 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +44,14 @@ fun StockoraBrandBadge(
         Box(
             modifier = Modifier
                 .size(if (compact) 34.dp else 44.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(
-                    Brush.linearGradient(listOf(RoyalBlue, ElectricBlue))
+                    Brush.linearGradient(listOf(CharcoalElevated, CharcoalBlack))
+                )
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.linearGradient(listOf(LemonYellow, ElectricLavender)),
+                    shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -59,21 +68,21 @@ fun StockoraBrandBadge(
                     text = "STOCKORA",
                     style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = TextWhite
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(5.dp))
                 Box(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(PremiumOrange)
+                        .background(LemonYellow)
                 )
             }
             if (!compact) {
                 Text(
-                    text = "Global Multi-Tenant SaaS",
+                    text = "Enterprise Multi-Tenant SaaS",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = TextMutedGrey
                 )
             }
         }
@@ -88,14 +97,15 @@ fun KpiMetricCard(
     icon: ImageVector,
     accentColor: Color,
     modifier: Modifier = Modifier,
-    testTag: String = ""
+    testTag: String = "",
+    highlightValue: Boolean = true
 ) {
     Surface(
         modifier = modifier.then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-        tonalElevation = 1.dp
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        shadowElevation = 4.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -118,7 +128,7 @@ fun KpiMetricCard(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(accentColor.copy(alpha = 0.14f)),
+                        .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -133,14 +143,14 @@ fun KpiMetricCard(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (highlightValue) LemonYellow else TextWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TextMutedGrey,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -158,11 +168,13 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = containerColor
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.28f))
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
             color = contentColor,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             maxLines = 1
@@ -201,9 +213,10 @@ fun SectionHeader(
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             TextButton(
                 onClick = onAction,
-                modifier = Modifier.minimumInteractiveComponentSize()
+                modifier = Modifier.minimumInteractiveComponentSize(),
+                colors = ButtonDefaults.textButtonColors(contentColor = LemonYellow)
             ) {
-                Text(actionLabel)
+                Text(actionLabel, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -220,8 +233,9 @@ fun EmptyStateView(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        shadowElevation = 4.dp
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -240,7 +254,8 @@ fun EmptyStateView(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = TextWhite
             )
             Text(
                 text = hint,
@@ -252,7 +267,7 @@ fun EmptyStateView(
                     onClick = onAction,
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Text(actionLabel)
+                    Text(actionLabel, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -268,20 +283,27 @@ fun RevenueExpenseBarChart(
 ) {
     val maxVal = maxOf(salesTotal, purchaseTotal, expenseTotal, 1.0)
     val bars = listOf(
-        Triple("Sales", salesTotal, ElectricBlue),
-        Triple("Purchases", purchaseTotal, RoyalBlue),
-        Triple("Expenses", expenseTotal, PremiumOrange)
+        Triple("Sales", salesTotal, LemonYellow),
+        Triple("Purchases", purchaseTotal, ElectricLavender),
+        Triple("Expenses", expenseTotal, ElectricLavenderLight.copy(alpha = 0.78f))
     )
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+    var animated by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { animated = true }
+    val progress by animateFloatAsState(
+        targetValue = if (animated) 1f else 0f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "bar_chart_growth"
+    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                .height(136.dp)
         ) {
             val w = size.width
             val h = size.height
@@ -299,14 +321,14 @@ fun RevenueExpenseBarChart(
             }
 
             bars.forEachIndexed { idx, (_, value, color) ->
-                val ratio = (value / maxVal).toFloat().coerceIn(0.06f, 1f)
+                val ratio = (value / maxVal).toFloat().coerceIn(0.06f, 1f) * progress
                 val barH = (h - 12f) * ratio
                 val left = idx * slotW + (slotW - barW) / 2f
                 drawRoundRect(
                     color = color,
                     topLeft = Offset(left, h - barH),
                     size = Size(barW, barH),
-                    cornerRadius = CornerRadius(12f, 12f)
+                    cornerRadius = CornerRadius(14f, 14f)
                 )
             }
         }

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.LemonYellow
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
@@ -71,7 +71,7 @@ fun SelfieCaptureOverlay(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Duty Selfie Verification") },
+                title = { Text("Duty Selfie Verification", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onCancel, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.Default.Close, contentDescription = "Cancel selfie capture")
@@ -109,7 +109,7 @@ fun SelfieCaptureOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(40.dp), tint = ElectricBlue)
+                        Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(40.dp), tint = LemonYellow)
                         Text("Camera permission is required to capture a live Duty verification selfie.", fontWeight = FontWeight.Medium)
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Grant Camera Permission")
@@ -125,7 +125,7 @@ fun SelfieCaptureOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp),
-                    border = BorderStroke(2.dp, ElectricBlue)
+                    border = BorderStroke(2.dp, LemonYellow)
                 ) {
                     if (previewBmp != null) {
                         Image(
@@ -163,7 +163,7 @@ fun SelfieCaptureOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp),
-                    border = BorderStroke(2.dp, ElectricBlue)
+                    border = BorderStroke(2.dp, LemonYellow)
                 ) {
                     AndroidView(
                         factory = { ctx ->

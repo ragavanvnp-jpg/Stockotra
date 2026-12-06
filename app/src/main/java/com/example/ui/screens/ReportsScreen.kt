@@ -27,6 +27,7 @@ import com.example.domain.logic.SalesBillingCalculator
 import com.example.domain.logic.StockInventoryLogic
 import com.example.domain.model.*
 import com.example.ui.components.SectionHeader
+import com.example.ui.theme.*
 import com.example.ui.viewmodel.WorkspaceSnapshot
 
 enum class ReportKind(val label: String) {
@@ -148,6 +149,8 @@ fun ReportsScreen(
                                 }
                                 .onFailure { onShowMessage(it.localizedMessage ?: "CSV export failed") }
                         },
+                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_csv_button")
                     ) {
                         Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -162,6 +165,8 @@ fun ReportsScreen(
                                 }
                                 .onFailure { onShowMessage(it.localizedMessage ?: "Excel export failed") }
                         },
+                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ElectricLavenderLight),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_excel_button")
                     ) {
                         Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -176,20 +181,21 @@ fun ReportsScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    shadowElevation = 4.dp
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(reportTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(reportTable.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = LemonYellow)
                         Text(reportTable.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        HorizontalDivider()
+                        HorizontalDivider(color = CharcoalBorder)
                         reportTable.summaryItems.forEach { (k, v) ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(k, style = MaterialTheme.typography.bodyMedium)
-                                Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                Text(k, style = MaterialTheme.typography.bodyMedium, color = TextLightGrey)
+                                Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = LemonYellow)
                             }
                         }
                     }
@@ -209,6 +215,7 @@ fun ReportsScreen(
                         text = h,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
+                        color = ElectricLavenderLight,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -218,8 +225,8 @@ fun ReportsScreen(
         items(reportTable.rows) { row ->
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             ) {
                 Row(
                     modifier = Modifier

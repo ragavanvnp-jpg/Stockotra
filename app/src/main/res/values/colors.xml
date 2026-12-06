@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="royal_blue">#FF0F2D6B</color>
-    <color name="electric_blue">#FF2563EB</color>
-    <color name="platinum_white">#FFF8FAFC</color>
-    <color name="graphite_grey">#FF1E293B</color>
-    <color name="accent_orange">#FFFF6B2C</color>
+    <color name="lemon_yellow">#FFFFF21A</color>
+    <color name="charcoal_black">#FF171717</color>
+    <color name="charcoal_surface">#FF1F1F1F</color>
+    <color name="electric_lavender">#FFA66BFF</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

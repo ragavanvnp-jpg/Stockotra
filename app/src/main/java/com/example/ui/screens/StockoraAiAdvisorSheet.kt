@@ -80,8 +80,8 @@ fun StockoraAiAdvisorSheet(
             // Branded Header
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f))
             ) {
                 Row(
                     modifier = Modifier
@@ -89,8 +89,8 @@ fun StockoraAiAdvisorSheet(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    RoyalBlue.copy(alpha = 0.12f),
-                                    ElectricBlue.copy(alpha = 0.06f)
+                                    ElectricLavender.copy(alpha = 0.22f),
+                                    LemonYellow.copy(alpha = 0.08f)
                                 )
                             )
                         )
@@ -107,13 +107,13 @@ fun StockoraAiAdvisorSheet(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(RoyalBlue),
+                                .background(ElectricLavender),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.AutoAwesome,
                                 contentDescription = "STOCKORA AI Advisor",
-                                tint = Color.White,
+                                tint = CharcoalBlack,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -232,7 +232,7 @@ private fun ExecutiveInsightsTabContent(
                         Icon(
                             Icons.Default.TrendingUp,
                             contentDescription = null,
-                            tint = RoyalBlue,
+                            tint = ElectricLavender,
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
@@ -314,9 +314,9 @@ private fun ExecutiveInsightsTabContent(
             is AiInsightsUiState.Success -> {
                 val report = insightsState.data
                 val (riskBg, riskFg) = when (report.riskLevel.uppercase()) {
-                    "HIGH" -> CrimsonDanger.copy(alpha = 0.14f) to CrimsonDanger
-                    "LOW" -> EmeraldSoft to Color(0xFF065F46)
-                    else -> AmberSoft to Color(0xFF92400E)
+                    "HIGH" -> CrimsonSoft to CrimsonOnSoft
+                    "LOW" -> EmeraldSoft to EmeraldOnSoft
+                    else -> AmberSoft to AmberOnSoft
                 }
 
                 LazyColumn(
@@ -390,7 +390,7 @@ private fun ExecutiveInsightsTabContent(
                                     Icon(
                                         Icons.Default.Inventory2,
                                         contentDescription = null,
-                                        tint = RoyalBlue,
+                                        tint = LemonYellow,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column(
@@ -411,14 +411,14 @@ private fun ExecutiveInsightsTabContent(
                                             StatusPill(
                                                 text = rec.urgency,
                                                 containerColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
-                                                    CrimsonDanger.copy(alpha = 0.14f)
+                                                    CrimsonSoft
                                                 } else {
-                                                    ElectricBlueSoft
+                                                    ElectricLavenderSoft
                                                 },
                                                 contentColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
-                                                    CrimsonDanger
+                                                    CrimsonOnSoft
                                                 } else {
-                                                    RoyalBlue
+                                                    ElectricLavenderLight
                                                 }
                                             )
                                         }
@@ -571,14 +571,14 @@ private fun AdvisorChatTabContent(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (msg.isUser) RoyalBlue else MaterialTheme.colorScheme.surface,
-                            border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            color = if (msg.isUser) ElectricLavender else MaterialTheme.colorScheme.surfaceContainer,
+                            border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                             modifier = Modifier.widthIn(max = 520.dp)
                         ) {
                             Text(
                                 text = msg.text,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
+                                color = if (msg.isUser) CharcoalBlack else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }

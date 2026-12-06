@@ -74,7 +74,7 @@ fun StaffPinLoginDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Security, contentDescription = null, tint = RoyalBlue)
+                Icon(Icons.Default.Security, contentDescription = null, tint = LemonYellow)
                 Text("Staff Individual PIN Login", fontWeight = FontWeight.Bold)
             }
         },
@@ -124,14 +124,14 @@ fun StaffPinLoginDialog(
                     onClick = { showForgotPinHelp = !showForgotPinHelp },
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("Forgot PIN or Locked Out?", color = ElectricBlue)
+                    Text("Forgot PIN or Locked Out?", color = ElectricLavenderLight)
                 }
                 if (showForgotPinHelp) {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))) {
                         Text(
                             "For security, PINs are salted & hashed and cannot be recovered. Ask your Company Admin to reset your PIN or unlock your lockout inside Staff Master -> Security.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = RoyalBlue,
+                            color = ElectricLavenderLight,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -142,7 +142,7 @@ fun StaffPinLoginDialog(
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
-                            color = CrimsonDanger,
+                            color = CrimsonOnSoft,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -179,7 +179,7 @@ fun StaffPinLoginDialog(
                 }
             ) {
                 if (isSubmitting) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CharcoalBlack)
                 } else {
                     Text("Sign In with PIN")
                 }
@@ -456,7 +456,7 @@ fun StaffMasterScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Staff Master & PIN Security") },
+                title = { Text("Staff Master & PIN Security", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -502,11 +502,11 @@ fun StaffMasterScreen(
                 ) {
                     if (snapshot.isViewOnlyOwner) {
                         item {
-                            Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     "Owner Monitoring Mode: View staff profiles, vehicles & login security history (Company Admin manages creation/PIN resets).",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = RoyalBlue,
+                                    color = ElectricLavenderLight,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -516,7 +516,8 @@ fun StaffMasterScreen(
                     item {
                         Surface(
                             shape = MaterialTheme.shapes.small,
-                            color = SurfaceMuted,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -526,7 +527,7 @@ fun StaffMasterScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Tenant ID for Staff PIN Login", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(company.id, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                                    Text(company.id, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = LemonYellow)
                                 }
                                 snapshot.activeMember?.let { me ->
                                     TextButton(onClick = { changingOwnPinFor = me }) {
@@ -544,7 +545,7 @@ fun StaffMasterScreen(
                                 value = "$activeStaffCount",
                                 subtitle = "${snapshot.members.size} total",
                                 icon = Icons.Default.People,
-                                accentColor = EmeraldSuccess,
+                                accentColor = LemonYellow,
                                 modifier = Modifier.weight(1f)
                             )
                             KpiMetricCard(
@@ -552,7 +553,7 @@ fun StaffMasterScreen(
                                 value = "$lockedCount",
                                 subtitle = "5-attempt protection",
                                 icon = Icons.Default.LockClock,
-                                accentColor = if (lockedCount > 0) CrimsonDanger else RoyalBlue,
+                                accentColor = if (lockedCount > 0) CrimsonDanger else ElectricLavender,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -608,8 +609,9 @@ fun StaffMasterScreen(
 
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 3.dp
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -631,13 +633,14 @@ fun StaffMasterScreen(
                                             Surface(
                                                 modifier = Modifier.size(48.dp),
                                                 shape = CircleShape,
-                                                color = ElectricBlueSoft
+                                                color = ElectricLavenderSoft,
+                                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f))
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
                                                         member.displayName.take(2).uppercase(),
                                                         fontWeight = FontWeight.Bold,
-                                                        color = RoyalBlue
+                                                        color = LemonYellow
                                                     )
                                                 }
                                             }
@@ -649,7 +652,7 @@ fun StaffMasterScreen(
                                             ) {
                                                 Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                                 if (!member.employeeId.isNullOrBlank()) {
-                                                    StatusPill(member.employeeId!!, ElectricBlueSoft, RoyalBlue)
+                                                    StatusPill(member.employeeId!!, ElectricLavenderSoft, ElectricLavenderLight)
                                                 }
                                             }
                                             Text(
@@ -757,8 +760,8 @@ fun StaffMasterScreen(
                             val ts = ev.createdAt?.toDate()?.let { DateFormat.format("yyyy-MM-dd HH:mm", it).toString() } ?: "Pending"
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -775,12 +778,12 @@ fun StaffMasterScreen(
                                         containerColor = when {
                                             ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> CrimsonSoft
                                             ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> EmeraldSoft
-                                            else -> ElectricBlueSoft
+                                            else -> ElectricLavenderSoft
                                         },
                                         contentColor = when {
-                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> CrimsonDanger
-                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> EmeraldSuccess
-                                            else -> RoyalBlue
+                                            ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> CrimsonOnSoft
+                                            ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> EmeraldOnSoft
+                                            else -> ElectricLavenderLight
                                         }
                                     )
                                 }

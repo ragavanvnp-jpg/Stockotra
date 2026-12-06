@@ -105,8 +105,8 @@ fun SyncMonitorScreen(
                             }
                             StatusPill(
                                 text = TenantStatus.fromRaw(company.status).label,
-                                containerColor = ElectricBlueSoft,
-                                contentColor = RoyalBlue
+                                containerColor = ElectricLavenderSoft,
+                                contentColor = ElectricLavenderLight
                             )
                         }
                         Text(
@@ -149,7 +149,7 @@ fun SyncMonitorScreen(
                     QueueStatCard("Pending", pendingTx + pendingPunches + pendingDeliveries, AmberWarning, Modifier.weight(1f))
                     QueueStatCard("Synced", syncedTx, EmeraldSuccess, Modifier.weight(1f))
                     QueueStatCard("Failed", failedTx, CrimsonDanger, Modifier.weight(1f))
-                    QueueStatCard("Review", reviewTx, PremiumOrange, Modifier.weight(1f))
+                    QueueStatCard("Review", reviewTx, ElectricLavender, Modifier.weight(1f))
                 }
             }
 
@@ -158,8 +158,9 @@ fun SyncMonitorScreen(
                 items(saasSnapshot.syncCursors, key = { it.cursorKey }) { cursor ->
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
@@ -170,7 +171,7 @@ fun SyncMonitorScreen(
                                 StatusPill(
                                     text = cursor.lastHealthStatus,
                                     containerColor = if (cursor.lastHealthStatus == "HEALTHY") EmeraldSoft else AmberSoft,
-                                    contentColor = if (cursor.lastHealthStatus == "HEALTHY") Color(0xFF065F46) else Color(0xFF92400E)
+                                    contentColor = if (cursor.lastHealthStatus == "HEALTHY") EmeraldOnSoft else AmberOnSoft
                                 )
                             }
                             Text(
@@ -211,8 +212,9 @@ fun SyncMonitorScreen(
                     val status = SyncRecordStatus.fromRaw(item.syncState)
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -239,9 +241,9 @@ fun SyncMonitorScreen(
                                         else -> AmberSoft
                                     },
                                     contentColor = when (status) {
-                                        SyncRecordStatus.SYNCED -> Color(0xFF065F46)
-                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonDanger
-                                        else -> Color(0xFF92400E)
+                                        SyncRecordStatus.SYNCED -> EmeraldOnSoft
+                                        SyncRecordStatus.FAILED, SyncRecordStatus.REQUIRES_REVIEW, SyncRecordStatus.CONFLICT -> CrimsonOnSoft
+                                        else -> AmberOnSoft
                                     }
                                 )
                                 if (status == SyncRecordStatus.SYNCED || status == SyncRecordStatus.FAILED) {
@@ -262,8 +264,9 @@ fun SyncMonitorScreen(
 private fun QueueStatCard(title: String, count: Int, accent: Color, modifier: Modifier = Modifier) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        shadowElevation = 2.dp,
         modifier = modifier
     ) {
         Column(

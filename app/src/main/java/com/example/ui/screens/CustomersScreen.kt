@@ -77,7 +77,7 @@ fun CustomersScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Customer Master & AR") },
+                title = { Text("Customer Master & AR", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -109,11 +109,16 @@ fun CustomersScreen(
         ) {
             if (snapshot.isViewOnlyOwner) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = ElectricLavenderSoft,
+                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
                             "Owner Monitoring Mode: View customer TRNs, credit limits, aging buckets & export statements.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = RoyalBlue,
+                            color = ElectricLavenderLight,
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -127,7 +132,8 @@ fun CustomersScreen(
                         value = formatMoney(totalInvoiced, company.currencyCode),
                         subtitle = "${snapshot.customers.size} customer accounts",
                         icon = Icons.Default.ReceiptLong,
-                        accentColor = RoyalBlue,
+                        accentColor = ElectricLavender,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                     KpiMetricCard(
@@ -135,7 +141,8 @@ fun CustomersScreen(
                         value = formatMoney(totalReceivable, company.currencyCode),
                         subtitle = "${snapshot.countOverdueInvoices()} overdue invoice(s)",
                         icon = Icons.Default.AccountBalanceWallet,
-                        accentColor = if (totalReceivable > 0.0) PremiumOrange else EmeraldSuccess,
+                        accentColor = if (totalReceivable > 0.0) AmberWarning else EmeraldSuccess,
+                        highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -176,8 +183,9 @@ fun CustomersScreen(
                     val creditExceeded = cust.creditLimit > 0.0 && cust.currentBalance > cust.creditLimit
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth().clickable { selectedProfile = cust }
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,7 +205,7 @@ fun CustomersScreen(
                                 StatusPill(
                                     text = if (!cust.active) "Inactive" else if (creditExceeded) "Over Limit" else cust.customerType,
                                     containerColor = if (!cust.active || creditExceeded) CrimsonSoft else EmeraldSoft,
-                                    contentColor = if (!cust.active || creditExceeded) CrimsonDanger else EmeraldSuccess
+                                    contentColor = if (!cust.active || creditExceeded) CrimsonOnSoft else EmeraldOnSoft
                                 )
                             }
                             Row(
@@ -208,7 +216,7 @@ fun CustomersScreen(
                                 Text(
                                     "Balance: ${formatMoney(cust.currentBalance, company.currencyCode)}",
                                     fontWeight = FontWeight.Bold,
-                                    color = if (cust.currentBalance > 0.01) PremiumOrange else EmeraldSuccess
+                                    color = if (cust.currentBalance > 0.01) AmberWarning else EmeraldSuccess
                                 )
                                 Text(
                                     "Terms: Net ${cust.paymentTermsDays}d • Limit ${formatMoney(cust.creditLimit, company.currencyCode)}",
@@ -338,7 +346,7 @@ private fun CustomerEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isBlank()) "Add Customer" else "Edit ${initial.name}") },
+        title = { Text(if (initial.id.isBlank()) "Add Customer" else "Edit ${initial.name}", fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -458,7 +466,11 @@ private fun CustomerProfileDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("AR Aging Summary", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Surface(shape = MaterialTheme.shapes.small, color = SurfaceMuted) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = CharcoalElevated,
+                    border = BorderStroke(1.dp, CharcoalBorder)
+                ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AgingRow("Current (Not Overdue)", formatMoney(aging.currentAmount, company.currencyCode))
                         AgingRow("1–30 Days Overdue", formatMoney(aging.days1To30, company.currencyCode))

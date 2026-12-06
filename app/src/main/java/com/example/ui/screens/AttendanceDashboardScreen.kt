@@ -80,7 +80,7 @@ fun AttendanceDashboardScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Attendance Command Center") },
+                title = { Text("Attendance Command Center", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -142,13 +142,13 @@ fun AttendanceDashboardScreen(
                         }
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiMetricCard("Present", "${presentStaffUids.size}", "Out of ${activeMembers.size} active", Icons.Default.HowToReg, EmeraldSuccess, Modifier.weight(1f))
+                                KpiMetricCard("Present", "${presentStaffUids.size}", "Out of ${activeMembers.size} active", Icons.Default.HowToReg, LemonYellow, Modifier.weight(1f))
                                 KpiMetricCard("Absent", "${(activeMembers.size - presentStaffUids.size).coerceAtLeast(0)}", "Date: $selectedDateYmd", Icons.Default.PersonOff, CrimsonDanger, Modifier.weight(1f))
                             }
                         }
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiMetricCard("Working / Break", "$workingCount / $onBreakCount", "Completed: $completedCount", Icons.Default.WorkHistory, ElectricBlue, Modifier.weight(1f))
+                                KpiMetricCard("Working / Break", "$workingCount / $onBreakCount", "Completed: $completedCount", Icons.Default.WorkHistory, ElectricLavender, Modifier.weight(1f))
                                 KpiMetricCard("Late / Overtime", "$lateCount / ${overtimeTotalMin}m", "Dubai shift rules", Icons.Default.Schedule, AmberWarning, Modifier.weight(1f))
                             }
                         }
@@ -173,14 +173,18 @@ fun AttendanceDashboardScreen(
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${punch.staffName} • ${PunchType.fromRaw(punch.punchType).label}", fontWeight = FontWeight.Bold)
-                                        StatusPill(punch.gpsStatus, if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) EmeraldSoft else AmberSoft, RoyalBlue)
+                                        StatusPill(
+                                            punch.gpsStatus,
+                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) EmeraldSoft else AmberSoft,
+                                            if (punch.gpsStatus == GpsVerificationStatus.VERIFIED.name) EmeraldOnSoft else AmberOnSoft
+                                        )
                                     }
                                     Text(
                                         "${punch.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(punch.deviceCapturedEpochMs)} • Shift: ${punch.shiftName ?: "-"}",
                                         style = MaterialTheme.typography.bodySmall
                                     )
-                                    punch.geofenceOverrideReason?.let { Text("GPS Exception: $it", style = MaterialTheme.typography.bodySmall, color = AmberWarning) }
-                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = ElectricBlue) }
+                                    punch.geofenceOverrideReason?.let { Text("GPS Exception: $it", style = MaterialTheme.typography.bodySmall, color = AmberOnSoft) }
+                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = ElectricLavenderLight) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (!punch.selfieLocalRef.isNullOrBlank() && snapshot.canViewAllStaffSelfies) {
                                             OutlinedButton(onClick = { selfiePreviewPunch = punch }, modifier = Modifier.weight(1f)) {

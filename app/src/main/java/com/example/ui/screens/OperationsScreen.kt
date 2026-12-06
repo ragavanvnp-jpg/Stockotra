@@ -269,8 +269,9 @@ fun OperationsScreen(
                         items(snapshot.parties, key = { it.id }) { party ->
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                shadowElevation = 2.dp
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -295,7 +296,7 @@ fun OperationsScreen(
                                             formatMoney(party.balance, company.currencyCode),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (party.balance > 0) PremiumOrange else EmeraldSuccess
+                                            color = if (party.balance > 0) AmberWarning else EmeraldSuccess
                                         )
                                         Text(
                                             "Limit: ${formatMoney(party.creditLimit, company.currencyCode)}",
@@ -354,8 +355,9 @@ private fun TransactionCard(
     val status = TransactionStatus.fromRaw(tx.status)
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        shadowElevation = 2.dp
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -380,13 +382,13 @@ private fun TransactionCard(
                         TransactionStatus.COMPLETED -> EmeraldSoft
                         TransactionStatus.PENDING_APPROVAL -> AmberSoft
                         TransactionStatus.CANCELLED -> CrimsonSoft
-                        TransactionStatus.DRAFT -> ElectricBlueSoft
+                        TransactionStatus.DRAFT -> ElectricLavenderSoft
                     },
                     contentColor = when (status) {
-                        TransactionStatus.COMPLETED -> Color(0xFF065F46)
-                        TransactionStatus.PENDING_APPROVAL -> Color(0xFF92400E)
-                        TransactionStatus.CANCELLED -> CrimsonDanger
-                        TransactionStatus.DRAFT -> RoyalBlue
+                        TransactionStatus.COMPLETED -> EmeraldOnSoft
+                        TransactionStatus.PENDING_APPROVAL -> AmberOnSoft
+                        TransactionStatus.CANCELLED -> CrimsonOnSoft
+                        TransactionStatus.DRAFT -> ElectricLavenderLight
                     }
                 )
             }
@@ -532,7 +534,8 @@ private fun NewTransactionDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = ElectricBlueSoft
+                    color = ElectricLavenderSoft,
+                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
                 ) {
                     Column(Modifier.padding(10.dp)) {
                         Text("VAT (${taxRate}%): ${formatMoney(taxAmount, company.currencyCode)}", style = MaterialTheme.typography.bodySmall)
@@ -540,7 +543,7 @@ private fun NewTransactionDialog(
                             "Grand Total: ${formatMoney(totalAmount, company.currencyCode)}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = RoyalBlue
+                            color = LemonYellow
                         )
                     }
                 }

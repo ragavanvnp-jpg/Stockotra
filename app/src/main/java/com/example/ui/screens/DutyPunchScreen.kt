@@ -131,7 +131,7 @@ fun DutyPunchScreen(
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("Staff Duty Punch") },
+                title = { Text("Staff Duty Punch", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -178,10 +178,10 @@ fun DutyPunchScreen(
 
             if (snapshot.isViewOnlyOwner) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = ElectricBlueSoft, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = MaterialTheme.shapes.small, color = ElectricLavenderSoft, border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Company Owner accounts operate in Monitoring Mode and do not submit staff duty punches.",
-                            color = RoyalBlue,
+                            color = ElectricLavenderLight,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -262,7 +262,7 @@ fun DutyPunchScreen(
                             StatusPill(
                                 text = "${geofenceEval.status.label}${geofenceEval.distanceMeters?.let { " (${it.toInt()}m)" } ?: ""}",
                                 containerColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) EmeraldSoft else AmberSoft,
-                                contentColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) EmeraldSuccess else AmberWarning
+                                contentColor = if (geofenceEval.status == GpsVerificationStatus.VERIFIED) EmeraldOnSoft else AmberOnSoft
                             )
                             if (geofenceEval.status != GpsVerificationStatus.VERIFIED) {
                                 OutlinedTextField(
@@ -393,7 +393,7 @@ fun DutyPunchScreen(
                 ListItem(
                     headlineContent = { Text("${PunchType.fromRaw(p.punchType).label} • ${p.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(p.deviceCapturedEpochMs)}") },
                     supportingContent = { Text("GPS: ${p.gpsStatus} • Status: ${p.verificationStatus}${p.overtimeMinutes.takeIf { it > 0 }?.let { " • OT ${it}m" } ?: ""}") },
-                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = ElectricBlue) }
+                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = ElectricLavender) }
                 )
             }
         }
