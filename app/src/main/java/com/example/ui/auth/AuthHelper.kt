@@ -115,19 +115,26 @@ private fun resolveWebClientId(context: Context): String? {
 
 fun attemptAutoSignIn(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (FirebaseApp.getApps(context).isEmpty()) {
+    val auth = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) null else Firebase.auth
+    }.getOrNull()
+    if (auth == null) {
         onUnauthenticated()
         return
     }
-    val existingUser = Firebase.auth.currentUser
+    val existingUser = runCatching { auth.currentUser }.getOrNull()
     if (existingUser != null) {
         AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Persisted session active")
         onAuthSuccess()
+        return
+    }
+    if (credentialManager == null) {
+        onUnauthenticated()
         return
     }
     val clientId = resolveWebClientId(context) ?: run {
@@ -153,11 +160,11 @@ fun attemptAutoSignIn(
                 if (isValidJwtStructure(idToken)) {
                     AuthDiagnosticLogger.recordStage(AuthStage.D_FIREBASE_SIGNIN_STARTED, "Auto sign-in")
                     val result = withTimeout(12_000L) {
-                        Firebase.auth.signInWithCredential(
+                        auth.signInWithCredential(
                             GoogleAuthProvider.getCredential(idToken, null)
                         ).await()
                     }
-                    val user = result.user ?: Firebase.auth.currentUser
+                    val user = result.user ?: auth.currentUser
                     if (user != null) {
                         withTimeoutOrNull(4_000L) { user.getIdToken(false).await() }
                         AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Auto sign-in succeeded")
@@ -171,11 +178,13 @@ fun attemptAutoSignIn(
         } catch (_: TimeoutCancellationException) {
             StockoraDiagnostics.recordError("AutoSignIn", "Timed out waiting for credential or Firebase auth")
             onUnauthenticated()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w("StockoraAuth", "Silent auto sign-in cancelled/reauth skipped: ${e.message}")
             onUnauthenticated()
-        } catch (e: Exception) {
-            Log.d("StockoraAuth", "Silent auto sign-in skipped: ${e::class.java.simpleName}")
+        } catch (t: Throwable) {
+            Log.d("StockoraAuth", "Silent auto sign-in skipped: ${t::class.java.simpleName}")
             onUnauthenticated()
         }
     }
@@ -183,7 +192,7 @@ fun attemptAutoSignIn(
 
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (AuthFailureDetails) -> Unit,
     scope: CoroutineScope,
@@ -191,6 +200,19 @@ fun onGoogleSignInClicked(
     clearPreviousCredentialState: Boolean = false
 ) {
     AuthDiagnosticLogger.reset()
+
+    if (credentialManager == null) {
+        val err = AuthFailureDetails(
+            stage = AuthStage.A_ACCOUNT_SELECTION,
+            errorCode = "CREDENTIAL_MANAGER_UNAVAILABLE",
+            title = "Google Sign-In Provider Unavailable",
+            message = "Credential Manager could not initialize on this device. Verify Google Play Services is available and retry.",
+            trace = AuthDiagnosticLogger.events.value
+        )
+        AuthDiagnosticLogger.recordFailure(AuthStage.A_ACCOUNT_SELECTION, err.errorCode, err.message)
+        onAuthError(err)
+        return
+    }
 
     if (FirebaseApp.getApps(context).isEmpty()) {
         val err = AuthFailureDetails(
@@ -528,18 +550,18 @@ private fun mapCredentialStatusError(type: String, rawMsg: String, statusCode: I
 }
 
 fun signOut(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("StockoraAuth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 AuthDiagnosticLogger.reset()
                 onSignOutComplete()
             }

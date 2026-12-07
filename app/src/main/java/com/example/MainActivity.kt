@@ -98,10 +98,38 @@ enum class StockoraSubRoute {
     DRIVE_BACKUP
 }
 
+private sealed interface StartupDependenciesResult {
+    data class Ready(
+        val auth: FirebaseAuth,
+        val db: FirebaseFirestore,
+        val database: StockoraDatabase
+    ) : StartupDependenciesResult
+
+    data class Failed(val message: String) : StartupDependenciesResult
+}
+
+private fun safeResolveFirebaseAuth(context: android.content.Context): FirebaseAuth? {
+    return try {
+        val app = if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(context)
+        } else {
+            runCatching { com.google.firebase.FirebaseApp.getInstance() }.getOrNull()
+        }
+        if (app == null) null else Firebase.auth
+    } catch (t: Throwable) {
+        StockoraDiagnostics.recordError(
+            "StartupAuth",
+            "Firebase Auth initialization failed (${t::class.java.simpleName}): ${t.localizedMessage ?: "unknown"}",
+            t
+        )
+        null
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        StockoraDiagnostics.init(this)
+        runCatching { StockoraDiagnostics.init(this) }
         configureAppCheck(this, intent)
         val charcoalColor = android.graphics.Color.parseColor("#171717")
         enableEdgeToEdge(
@@ -117,22 +145,20 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun StockoraRootApp() {
     val context = LocalContext.current
-    val firebaseInitialized = remember(context) {
-        com.google.firebase.FirebaseApp.getApps(context).isNotEmpty()
-    }
+    val firebaseAuth = remember(context) { safeResolveFirebaseAuth(context) }
     var showSplash by remember { mutableStateOf(true) }
-    var currentUser by remember {
-        mutableStateOf<FirebaseUser?>(if (firebaseInitialized) Firebase.auth.currentUser else null)
+    var currentUser by remember(firebaseAuth) {
+        mutableStateOf<FirebaseUser?>(runCatching { firebaseAuth?.currentUser }.getOrNull())
     }
     var preAuthLanguage by remember { mutableStateOf(AppLanguage.EN) }
 
-    if (firebaseInitialized) {
-        DisposableEffect(Unit) {
+    if (firebaseAuth != null) {
+        DisposableEffect(firebaseAuth) {
             val listener = FirebaseAuth.AuthStateListener { auth ->
-                currentUser = auth.currentUser
+                currentUser = runCatching { auth.currentUser }.getOrNull()
             }
-            Firebase.auth.addAuthStateListener(listener)
-            onDispose { Firebase.auth.removeAuthStateListener(listener) }
+            runCatching { firebaseAuth.addAuthStateListener(listener) }
+            onDispose { runCatching { firebaseAuth.removeAuthStateListener(listener) } }
         }
     }
 
@@ -155,9 +181,9 @@ fun StockoraRootApp() {
                     selectedLanguage = preAuthLanguage,
                     onLanguageSelected = { preAuthLanguage = it },
                     onAuthSuccess = {
-                        if (firebaseInitialized) {
-                            currentUser = Firebase.auth.currentUser
-                        }
+                        currentUser = runCatching {
+                            (firebaseAuth ?: safeResolveFirebaseAuth(context))?.currentUser
+                        }.getOrNull()
                     }
                 )
             }
@@ -183,32 +209,90 @@ private fun AuthenticatedWorkspaceShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+    var dependencyRetryNonce by remember { mutableIntStateOf(0) }
+    val diagnosticsReport by StockoraDiagnostics.report.collectAsStateWithLifecycle()
 
+    val dependenciesResult = remember(context, currentUserId, dependencyRetryNonce) {
+        try {
+            val auth = safeResolveFirebaseAuth(context)
+                ?: error("Firebase Authentication service is not ready.")
+            val databaseId = context.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(databaseId).also {
+                StockoraDatabase.configureFirestorePersistence(it)
+            }
+            val database = StockoraDatabase.getInstance(context.applicationContext)
+            StartupDependenciesResult.Ready(auth = auth, db = db, database = database)
+        } catch (t: Throwable) {
+            val msg = "Startup dependency initialization failed (${t::class.java.simpleName}): ${t.localizedMessage ?: "unknown"}"
+            StockoraDiagnostics.recordError("StartupInit", msg, t)
+            StartupDependenciesResult.Failed(msg)
+        }
+    }
+
+    if (dependenciesResult is StartupDependenciesResult.Failed) {
+        StockoraTheme(darkTheme = true) {
+            Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 540.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        StockoraBrandBadge()
+                        EmptyStateView(
+                            title = "Workspace Startup Recovery",
+                            hint = dependenciesResult.message,
+                            actionLabel = "Retry Startup",
+                            onAction = { dependencyRetryNonce += 1 }
+                        )
+                        TextButton(onClick = { signOut(credentialManager, scope) }) {
+                            Text("Sign Out")
+                        }
+                        StartupDiagnosticsLogCard(diagnosticsReport)
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val readyDeps = dependenciesResult as StartupDependenciesResult.Ready
     val viewModel: StockoraViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_$dependencyRetryNonce",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId).also {
-                    StockoraDatabase.configureFirestorePersistence(it)
-                }
-                val dao = StockoraDatabase.getInstance(app).stockoraDao()
-                val repo = StockoraRepository(db = db, dao = dao, appContext = app)
-                val opsRepo = StockoraOperationsRepository(
-                    db = db,
+                val dao = readyDeps.database.stockoraDao()
+                val repo = StockoraRepository(
+                    db = readyDeps.db,
                     dao = dao,
                     appContext = app,
-                    auth = Firebase.auth
+                    auth = readyDeps.auth
+                )
+                val opsRepo = StockoraOperationsRepository(
+                    db = readyDeps.db,
+                    dao = dao,
+                    appContext = app,
+                    auth = readyDeps.auth
                 )
                 val entRepo = StockoraEnterpriseRepository(
-                    db = db,
+                    db = readyDeps.db,
                     dao = dao,
                     appContext = app,
-                    auth = Firebase.auth
+                    auth = readyDeps.auth
                 )
                 StockoraViewModel(
                     repository = repo,
@@ -223,21 +307,36 @@ private fun AuthenticatedWorkspaceShell(
     )
     val aiViewModel: StockoraAiViewModel = viewModel(key = "ai_$currentUserId")
     val saasViewModel: StockoraSaasViewModel = viewModel(
-        key = "saas_$currentUserId",
+        key = "saas_${currentUserId}_$dependencyRetryNonce",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId).also {
-                    StockoraDatabase.configureFirestorePersistence(it)
-                }
-                val dao = StockoraDatabase.getInstance(app).stockoraDao()
+                val dao = readyDeps.database.stockoraDao()
                 StockoraSaasViewModel(
                     appContext = app,
-                    coreRepo = StockoraRepository(db = db, dao = dao, appContext = app),
-                    opsRepo = StockoraOperationsRepository(db = db, dao = dao, appContext = app, auth = Firebase.auth),
-                    entRepo = StockoraEnterpriseRepository(db = db, dao = dao, appContext = app, auth = Firebase.auth),
-                    saasRepo = StockoraSaasAdminRepository(db = db, appContext = app, auth = Firebase.auth),
+                    coreRepo = StockoraRepository(
+                        db = readyDeps.db,
+                        dao = dao,
+                        appContext = app,
+                        auth = readyDeps.auth
+                    ),
+                    opsRepo = StockoraOperationsRepository(
+                        db = readyDeps.db,
+                        dao = dao,
+                        appContext = app,
+                        auth = readyDeps.auth
+                    ),
+                    entRepo = StockoraEnterpriseRepository(
+                        db = readyDeps.db,
+                        dao = dao,
+                        appContext = app,
+                        auth = readyDeps.auth
+                    ),
+                    saasRepo = StockoraSaasAdminRepository(
+                        db = readyDeps.db,
+                        appContext = app,
+                        auth = readyDeps.auth
+                    ),
                     currentUserId = currentUserId
                 )
             }
@@ -248,7 +347,6 @@ private fun AuthenticatedWorkspaceShell(
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
-    val diagnosticsReport by StockoraDiagnostics.report.collectAsStateWithLifecycle()
     val isSuperAdmin by viewModel.isSuperAdmin.collectAsStateWithLifecycle()
     val verifiedOperatorMember by viewModel.verifiedOperatorMember.collectAsStateWithLifecycle()
 
@@ -477,6 +575,7 @@ private fun AuthenticatedWorkspaceShell(
 
                 is UiState.Success -> {
                     val data = state.data
+                    val activeMember = data.activeMember
                     if (data.activeCompany == null) {
                         Scaffold(
                             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -530,7 +629,7 @@ private fun AuthenticatedWorkspaceShell(
                                 }
                             }
                         }
-                    } else if (data.activeMember != null && !data.activeMember!!.active && data.activeCompany.ownerId != currentUserId) {
+                    } else if (activeMember != null && !activeMember.active && data.activeCompany.ownerId != currentUserId) {
                         Scaffold(
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             contentWindowInsets = WindowInsets.safeDrawing

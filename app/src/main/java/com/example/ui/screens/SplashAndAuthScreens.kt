@@ -135,7 +135,9 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val strings = LocalStockoraStrings.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var authFailure by remember { mutableStateOf<com.example.ui.auth.AuthFailureDetails?>(null) }

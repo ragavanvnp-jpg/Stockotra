@@ -107,13 +107,33 @@ abstract class StockoraDatabase : RoomDatabase() {
             }
         }
 
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            tableName: String,
+            columnName: String,
+            columnDefinition: String
+        ) {
+            val existingColumns = mutableSetOf<String>()
+            db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                if (nameIndex >= 0) {
+                    while (cursor.moveToNext()) {
+                        cursor.getString(nameIndex)?.let { existingColumns.add(it) }
+                    }
+                }
+            }
+            if (columnName !in existingColumns) {
+                db.execSQL("ALTER TABLE `$tableName` ADD COLUMN `$columnName` $columnDefinition")
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `deviceId` TEXT NOT NULL DEFAULT 'unknown_device'")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `payloadVersion` INTEGER NOT NULL DEFAULT 1")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `dependencyId` TEXT")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `checksumSha256` TEXT")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `serverAckEpochMs` INTEGER")
+                addColumnIfMissing(db, "offline_queue", "deviceId", "TEXT NOT NULL DEFAULT 'unknown_device'")
+                addColumnIfMissing(db, "offline_queue", "payloadVersion", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "offline_queue", "dependencyId", "TEXT")
+                addColumnIfMissing(db, "offline_queue", "checksumSha256", "TEXT")
+                addColumnIfMissing(db, "offline_queue", "serverAckEpochMs", "INTEGER")
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `sync_cursors` (
@@ -133,9 +153,9 @@ abstract class StockoraDatabase : RoomDatabase() {
 
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `encryptedPayload` TEXT")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `payloadIv` TEXT")
-                db.execSQL("ALTER TABLE `offline_queue` ADD COLUMN `linesJson` TEXT")
+                addColumnIfMissing(db, "offline_queue", "encryptedPayload", "TEXT")
+                addColumnIfMissing(db, "offline_queue", "payloadIv", "TEXT")
+                addColumnIfMissing(db, "offline_queue", "linesJson", "TEXT")
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `cached_warehouse_stock` (

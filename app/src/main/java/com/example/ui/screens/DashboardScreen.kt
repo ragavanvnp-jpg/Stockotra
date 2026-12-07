@@ -140,7 +140,7 @@ fun DashboardScreen(
 
     val activeWidgets = remember(snapshot.userProfile?.dashboardWidgets) {
         val saved = snapshot.userProfile?.dashboardWidgets
-        if (saved.isNullOrEmpty()) DashboardWidgetType.defaultOrder() else saved
+        if (saved.isNullOrEmpty()) DashboardWidgetType.defaultOrder() else saved.distinct()
     }
 
     LazyColumn(

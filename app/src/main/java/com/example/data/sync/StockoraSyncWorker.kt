@@ -76,27 +76,27 @@ class StockoraSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        if (FirebaseApp.getApps(applicationContext).isEmpty()) {
-            return@withContext Result.success()
-        }
-        val auth = Firebase.auth
-        val user = auth.currentUser ?: return@withContext Result.success()
-        val uid = user.uid
-        val actorName = user.displayName ?: user.email?.substringBefore("@") ?: "Staff"
-
-        val dbId = applicationContext.getString(R.string.firestore_database_id)
-        val db = FirebaseFirestore.getInstance(dbId)
-        val dao = StockoraDatabase.getInstance(applicationContext).stockoraDao()
-        val repo = StockoraRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
-        if (!repo.isNetworkConnected()) {
-            return@withContext Result.retry()
-        }
-
-        val opsRepo = StockoraOperationsRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
-        val entRepo = StockoraEnterpriseRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
-        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(applicationContext)
-
         return@withContext try {
+            if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                return@withContext Result.success()
+            }
+            val auth = Firebase.auth
+            val user = auth.currentUser ?: return@withContext Result.success()
+            val uid = user.uid
+            val actorName = user.displayName ?: user.email?.substringBefore("@") ?: "Staff"
+
+            val dbId = applicationContext.getString(R.string.firestore_database_id)
+            val db = FirebaseFirestore.getInstance(dbId)
+            val dao = StockoraDatabase.getInstance(applicationContext).stockoraDao()
+            val repo = StockoraRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
+            if (!repo.isNetworkConnected()) {
+                return@withContext Result.retry()
+            }
+
+            val opsRepo = StockoraOperationsRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
+            val entRepo = StockoraEnterpriseRepository(db = db, dao = dao, appContext = applicationContext, auth = auth)
+            val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(applicationContext)
+
             repo.recoverStuckSyncingRows()
             // Verify device isn't blocked or revoked and load user's companies
             val companiesSnap = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
@@ -222,7 +222,14 @@ class StockoraSyncWorker(
             }
 
             if (hadTransientFailure && runAttemptCount < 4) Result.retry() else Result.success()
-        } catch (_: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            com.example.core.diagnostics.StockoraDiagnostics.recordError(
+                "SyncWorker",
+                "Background sync aborted (${t::class.java.simpleName}): ${t.localizedMessage ?: "unknown"}",
+                t
+            )
             if (runAttemptCount < 4) Result.retry() else Result.failure()
         }
     }
