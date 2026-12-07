@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
@@ -1131,45 +1132,49 @@ class StockoraOperationsRepository(
 
     suspend fun syncOfflineAttendancePunches(company: CompanyDoc): Result<Int> {
         if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
-        val pending = dao.getPendingOfflineAttendance(company.id)
-        val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
-        var count = 0
-        for (item in pending) {
-            val punch = AttendancePunchDoc(
-                id = item.clientOfflineId,
-                companyId = item.companyId,
-                staffUid = item.staffUid,
-                staffName = item.staffName,
-                staffRole = item.staffRole,
-                shiftId = item.shiftId,
-                shiftName = item.shiftName,
-                punchType = item.punchType,
-                localDateYmd = item.localDateYmd,
-                deviceCapturedEpochMs = item.deviceCapturedEpochMs,
-                latitude = item.latitude,
-                longitude = item.longitude,
-                accuracyMeters = item.accuracyMeters,
-                gpsStatus = item.gpsStatus,
-                gpsDistanceMeters = item.gpsDistanceMeters,
-                geofenceOverrideReason = item.geofenceOverrideReason,
-                selfieLocalRef = item.selfieLocalRef,
-                selfieSha256 = item.selfieSha256,
-                verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name,
-                offlineCaptured = true,
-                clientOfflineId = item.clientOfflineId,
-                deviceId = deviceMeta.deviceId,
-                deviceModel = deviceMeta.deviceName,
-                memberUids = company.memberUids
-            )
-            val res = uploadPunchToFirestore(company, punch)
-            if (res.isSuccess) {
-                dao.deleteOfflineAttendance(item.clientOfflineId)
-                count++
-            } else {
-                dao.updateOfflineAttendanceState(item.clientOfflineId, "FAILED", res.exceptionOrNull()?.localizedMessage)
+        return com.example.core.sync.StockoraSyncCoordinator.syncMutex.withLock {
+            dao.recoverStuckSyncingAttendance(company.id)
+            val pending = dao.getPendingOfflineAttendance(company.id)
+            val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(appContext)
+            var count = 0
+            for (item in pending) {
+                dao.updateOfflineAttendanceState(item.clientOfflineId, "SYNCING", null)
+                val punch = AttendancePunchDoc(
+                    id = item.clientOfflineId,
+                    companyId = item.companyId,
+                    staffUid = item.staffUid,
+                    staffName = item.staffName,
+                    staffRole = item.staffRole,
+                    shiftId = item.shiftId,
+                    shiftName = item.shiftName,
+                    punchType = item.punchType,
+                    localDateYmd = item.localDateYmd,
+                    deviceCapturedEpochMs = item.deviceCapturedEpochMs,
+                    latitude = item.latitude,
+                    longitude = item.longitude,
+                    accuracyMeters = item.accuracyMeters,
+                    gpsStatus = item.gpsStatus,
+                    gpsDistanceMeters = item.gpsDistanceMeters,
+                    geofenceOverrideReason = item.geofenceOverrideReason,
+                    selfieLocalRef = item.selfieLocalRef,
+                    selfieSha256 = item.selfieSha256,
+                    verificationStatus = PunchVerificationStatus.SERVER_VERIFIED.name,
+                    offlineCaptured = true,
+                    clientOfflineId = item.clientOfflineId,
+                    deviceId = deviceMeta.deviceId,
+                    deviceModel = deviceMeta.deviceName,
+                    memberUids = company.memberUids
+                )
+                val res = uploadPunchToFirestore(company, punch)
+                if (res.isSuccess) {
+                    dao.deleteOfflineAttendance(item.clientOfflineId)
+                    count++
+                } else {
+                    dao.updateOfflineAttendanceState(item.clientOfflineId, "FAILED", res.exceptionOrNull()?.localizedMessage)
+                }
             }
+            Result.success(count)
         }
-        return Result.success(count)
     }
 
     private suspend fun uploadPunchToFirestore(company: CompanyDoc, punch: AttendancePunchDoc): Result<String> {

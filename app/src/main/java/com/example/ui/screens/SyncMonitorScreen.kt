@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.diagnostics.StockoraDiagnostics
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.core.sync.DeviceIdentityHelper
 import com.example.domain.model.AppLanguage
@@ -38,13 +40,15 @@ fun SyncMonitorScreen(
     onBack: () -> Unit,
     onSyncNow: () -> Unit,
     onRetryFailed: () -> Unit,
-    onDismissQueueItem: (String) -> Unit
+    onDismissQueueItem: (String) -> Unit,
+    onRetryWorkspaceConnection: () -> Unit = onSyncNow
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
     val context = LocalContext.current
     val deviceMeta = remember { DeviceIdentityHelper.getDeviceMetadata(context) }
     val activeLang = AppLanguage.fromCode(snapshot.userProfile?.languageCode ?: company.languageCode)
+    val diagnostics by StockoraDiagnostics.report.collectAsStateWithLifecycle()
 
     val pendingTx = snapshot.offlineQueue.count { it.syncState == "PENDING" || it.syncState == "SYNCING" }
     val syncedTx = snapshot.offlineQueue.count { it.syncState == "SYNCED" }
@@ -251,6 +255,89 @@ fun SyncMonitorScreen(
                                         Text("Clear")
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                SectionHeader(
+                    title = "Startup & Crash Diagnostics",
+                    subtitle = "Local cache latency, cloud sync stage, and crash recovery log"
+                )
+            }
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    shadowElevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = diagnostics.stage.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            StatusPill(
+                                text = if (isNetworkOnline) "ONLINE" else "OFFLINE",
+                                containerColor = if (isNetworkOnline) stockoraSuccessBg() else stockoraWarningBg(),
+                                contentColor = if (isNetworkOnline) stockoraSuccessColor() else stockoraWarningColor()
+                            )
+                        }
+                        Text(
+                            text = buildString {
+                                append(diagnostics.stageDetail)
+                                diagnostics.localReadyDurationMs?.let { append(" • Local: ${it}ms") }
+                                diagnostics.cloudReadyDurationMs?.let { append(" • Cloud: ${it}ms") }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        diagnostics.lastFatalCrash?.let { crash ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = stockoraDangerBg()
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Recovered Crash Report", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = stockoraDangerColor())
+                                    Text(crash, style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
+                                    TextButton(onClick = { StockoraDiagnostics.clearLastFatalCrash() }) {
+                                        Text("Dismiss Crash Alert")
+                                    }
+                                }
+                            }
+                        }
+                        diagnostics.lastSyncError?.let { err ->
+                            Text("Last Error: $err", style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
+                        }
+                        diagnostics.logs.takeLast(8).forEach { logLine ->
+                            Text(logLine, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onRetryWorkspaceConnection,
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                            ) {
+                                Text("Reconnect Cloud")
+                            }
+                            TextButton(
+                                onClick = { StockoraDiagnostics.clearLogs() },
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                            ) {
+                                Text("Clear Logs")
                             }
                         }
                     }

@@ -3,12 +3,19 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.diagnostics.StartupSyncStage
+import com.example.core.diagnostics.StockoraDiagnostics
 import com.example.data.local.CachedCustomerEntity
 import com.example.data.local.CachedProductEntity
 import com.example.data.local.CachedWarehouseStockEntity
+import com.example.data.local.DecodedCachedWorkspace
 import com.example.data.local.OfflineAttendancePunchEntity
 import com.example.data.local.OfflineDeliveryUpdateEntity
 import com.example.data.local.OfflineQueueEntity
+import com.example.data.local.OfflineWorkspaceCodec
+import com.example.data.local.OfflineWorkspaceCodec.toDomainCustomer
+import com.example.data.local.OfflineWorkspaceCodec.toDomainProduct
+import com.example.data.local.OfflineWorkspaceCodec.toDomainWarehouseStock
 import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
 import com.example.data.remote.StockoraRepository
@@ -20,8 +27,11 @@ import com.example.domain.model.*
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -69,7 +79,10 @@ data class WorkspaceSnapshot(
     val financialEntries: List<FinancialEntryDoc> = emptyList(),
     // v5 warehouse-wise stock balances
     val warehouseStock: List<WarehouseStockBalanceDoc> = emptyList(),
-    val cachedOfflineWarehouseStock: List<CachedWarehouseStockEntity> = emptyList()
+    val cachedOfflineWarehouseStock: List<CachedWarehouseStockEntity> = emptyList(),
+    // v6 offline-first cache indicators
+    val isUsingLocalCacheFallback: Boolean = false,
+    val cloudSyncError: String? = null
 ) {
     val activeMember: CompanyMemberDoc?
         get() = members.firstOrNull { it.userId == userProfile?.userId }
@@ -155,9 +168,15 @@ data class WorkspaceSnapshot(
         get() = visibleNotifications.count { !it.markedRead }
 
     val pendingOfflineCount: Int
-        get() = offlineQueue.count { it.syncState == "PENDING" || it.syncState == "FAILED" || it.syncState == "CONFLICT" } +
-            offlineAttendancePunches.count { it.syncState == "PENDING_VERIFICATION" || it.syncState == "FAILED" } +
-            offlineDeliveryUpdates.count { it.syncState == "PENDING" || it.syncState == "FAILED" }
+        get() = offlineQueue.count {
+            it.syncState == "PENDING" || it.syncState == "SYNCING" || it.syncState == "FAILED" || it.syncState == "CONFLICT"
+        } +
+            offlineAttendancePunches.count {
+                it.syncState == "PENDING_VERIFICATION" || it.syncState == "SYNCING" || it.syncState == "FAILED"
+            } +
+            offlineDeliveryUpdates.count {
+                it.syncState == "PENDING" || it.syncState == "SYNCING" || it.syncState == "FAILED"
+            }
 
     fun countExpiringVehicles(nowMs: Long = System.currentTimeMillis()): Int {
         val threshold = nowMs + 30L * 24L * 60L * 60L * 1000L
@@ -189,6 +208,26 @@ data class WorkspaceSnapshot(
         }
 }
 
+private sealed interface CloudLoadPart<out T> {
+    data object Pending : CloudLoadPart<Nothing>
+    data class Value<T>(val data: T) : CloudLoadPart<T>
+    data class Error(val error: Throwable) : CloudLoadPart<Nothing>
+}
+
+private sealed interface TenantSelectionResult {
+    data object Loading : TenantSelectionResult
+    data class Error(val message: String) : TenantSelectionResult
+    data class Resolved(
+        val profile: UserProfileDoc?,
+        val companies: List<CompanyDoc>,
+        val activeCompany: CompanyDoc?,
+        val cachedWorkspace: DecodedCachedWorkspace?,
+        val adminCompanies: List<CompanyDoc>,
+        val isLocalCacheOnly: Boolean,
+        val cloudSyncError: String?
+    ) : TenantSelectionResult
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class StockoraViewModel(
     private val repository: StockoraRepository,
@@ -196,7 +235,8 @@ class StockoraViewModel(
     val currentUserEmail: String?,
     val currentUserDisplayName: String,
     private val opsRepository: StockoraOperationsRepository? = null,
-    private val enterpriseRepository: StockoraEnterpriseRepository? = null
+    private val enterpriseRepository: StockoraEnterpriseRepository? = null,
+    private val startupTimeoutMs: Long = 6_000L
 ) : ViewModel() {
 
     private val _isSuperAdmin = MutableStateFlow(false)
@@ -209,37 +249,105 @@ class StockoraViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isOnline = MutableStateFlow(repository.isNetworkConnected())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _retryTrigger = MutableStateFlow(0)
+    private val _forceOfflineFallback = MutableStateFlow(false)
+
+    @Volatile
+    private var lastPersistedWorkspaceKey: String = ""
+
     init {
+        StockoraDiagnostics.markStartupBegin("Opening workspace")
+        StockoraDiagnostics.recordStage(StartupSyncStage.LOCAL_CACHE_LOADING, "Reading cached workspace and offline queue")
+
         viewModelScope.launch {
-            com.example.ui.auth.AuthDiagnosticLogger.recordStage(
-                com.example.ui.auth.AuthStage.G_BACKEND_AUTH_STARTED,
-                "Ensuring user profile and checking backend admin role"
-            )
-            _isSuperAdmin.value = repository.verifyBackendSessionAndCheckAdmin(currentUserId)
+            runCatching { repository.recoverStuckSyncingRows() }
+        }
+
+        viewModelScope.launch {
+            runBackendVerificationAsync()
+        }
+
+        // Real-time connectivity monitor & automatic background sync when internet returns
+        viewModelScope.launch {
+            var previouslyOnline = _isOnline.value
+            repository.observeConnectivity().collect { online ->
+                _isOnline.value = online
+                if (online) {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.CLOUD_SYNCING, "Network available; checking pending sync items")
+                    if (!previouslyOnline) {
+                        _retryTrigger.value += 1
+                    }
+                    val currentSnapshot = (uiState.value as? UiState.Success)?.data
+                    val comp = currentSnapshot?.activeCompany
+                    if (comp != null && currentSnapshot.pendingOfflineCount > 0) {
+                        syncOfflineQueue(comp, currentSnapshot.deliveries)
+                    }
+                } else {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.OFFLINE_MODE, "Internet unavailable; operating on local database")
+                }
+                previouslyOnline = online
+            }
+        }
+    }
+
+    private suspend fun runBackendVerificationAsync() {
+        com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+            com.example.ui.auth.AuthStage.G_BACKEND_AUTH_STARTED,
+            "Ensuring user profile and checking backend admin role"
+        )
+        val isAdmin = withTimeoutOrNull(8_000L) {
+            repository.verifyBackendSessionAndCheckAdmin(currentUserId)
+        } ?: false
+        _isSuperAdmin.value = isAdmin
+        val ensureRes = withTimeoutOrNull(8_000L) {
             repository.ensureUserProfile(
                 displayName = currentUserDisplayName,
                 email = currentUserEmail
             )
         }
+        if (ensureRes == null) {
+            StockoraDiagnostics.recordError("BackendVerify", "Profile sync timed out after 8s; continuing with local cache")
+        }
     }
 
-    private fun <T> Flow<T>.unwrapFirestoreErrors(label: String): Flow<Result<T>> =
-        map { Result.success(it) }
+    private fun <T> Flow<T>.toCloudPartFlow(label: String): Flow<CloudLoadPart<T>> =
+        map<T, CloudLoadPart<T>> { CloudLoadPart.Value(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
+                if (firestoreError == null && error is CancellationException && error !is TimeoutCancellationException) {
+                    throw error
+                }
                 val root = firestoreError ?: error
                 Log.w(TAG, "Error observing $label", root)
-                emit(Result.failure(root))
+                StockoraDiagnostics.recordError("Firestore:$label", root.localizedMessage ?: "Connection failed", root)
+                emit(CloudLoadPart.Error(root))
             }
+            .onStart { emit(CloudLoadPart.Pending) }
 
-    private val userProfileFlow: Flow<Result<UserProfileDoc?>> =
-        repository.observeUserProfile(currentUserId).unwrapFirestoreErrors("userProfile")
+    private val cachedWorkspaceFlow: Flow<DecodedCachedWorkspace?> =
+        repository.observeCachedWorkspaceOffline(currentUserId)
+            .map { entity -> entity?.let(OfflineWorkspaceCodec::decode) }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                StockoraDiagnostics.recordError("RoomCache", error.localizedMessage ?: "Failed to read cached workspace", error)
+                emit(null)
+            }
+            .distinctUntilChanged()
 
-    private val companiesFlow: Flow<Result<List<CompanyDoc>>> =
-        repository.observeCompaniesForUser(currentUserId).unwrapFirestoreErrors("companies")
+    private val userProfileFlow: Flow<CloudLoadPart<UserProfileDoc?>> =
+        _retryTrigger.flatMapLatest {
+            repository.observeUserProfile(currentUserId).toCloudPartFlow("userProfile")
+        }
+
+    private val companiesFlow: Flow<CloudLoadPart<List<CompanyDoc>>> =
+        _retryTrigger.flatMapLatest {
+            repository.observeCompaniesForUser(currentUserId).toCloudPartFlow("companies")
+        }
 
     private val superAdminCompaniesFlow: Flow<List<CompanyDoc>> =
         _isSuperAdmin.flatMapLatest { admin ->
@@ -249,65 +357,182 @@ class StockoraViewModel(
                         if (error is CancellationException) throw error
                         emit(emptyList())
                     }
+                    .onStart { emit(emptyList()) }
             } else {
                 flowOf(emptyList())
             }
         }
 
-    private val activeCompanySelectionFlow: Flow<Pair<Result<UserProfileDoc?>, Result<List<CompanyDoc>>>> =
-        combine(userProfileFlow, companiesFlow) { p, c -> p to c }
+    private val startupTimeoutFlow: Flow<Boolean> =
+        _retryTrigger.flatMapLatest {
+            flow {
+                emit(false)
+                val waitMs = if (repository.isNetworkConnected()) startupTimeoutMs else minOf(startupTimeoutMs, 1_500L)
+                delay(waitMs)
+                emit(true)
+            }
+        }
+
+    private val tenantSelectionFlow: Flow<TenantSelectionResult> =
+        combine(
+            cachedWorkspaceFlow,
+            userProfileFlow,
+            companiesFlow,
+            combine(_selectedCompanyIdOverride, superAdminCompaniesFlow, startupTimeoutFlow, _forceOfflineFallback) { overrideId, adminCompanies, timedOut, forceOffline ->
+                SelectionFlags(overrideId, adminCompanies, timedOut, forceOffline)
+            }
+        ) { cached, profilePart, companiesPart, flags ->
+            val cloudErr = (profilePart as? CloudLoadPart.Error)?.error
+                ?: (companiesPart as? CloudLoadPart.Error)?.error
+
+            val cachedCompanies = cached?.companies.orEmpty()
+            val hasLocalWorkspace = cachedCompanies.isNotEmpty()
+            val cloudCompaniesReady = companiesPart is CloudLoadPart.Value
+            val cloudProfile = (profilePart as? CloudLoadPart.Value)?.data
+            val cloudCompanies = (companiesPart as? CloudLoadPart.Value)?.data.orEmpty()
+
+            when {
+                // Case 1: Cloud has successfully emitted companies (either fresh server or Firestore disk cache)
+                cloudCompaniesReady -> {
+                    val effectiveProfile = cloudProfile ?: cached?.userProfile ?: fallbackUserProfile()
+                    val effectiveCompanies = if (cloudCompanies.isNotEmpty() || _isOnline.value) cloudCompanies else cachedCompanies
+                    val preferredId = flags.overrideId ?: effectiveProfile.activeCompanyId ?: cached?.activeCompanyId
+                    val activeCompany = effectiveCompanies.firstOrNull { it.id == preferredId }
+                        ?: effectiveCompanies.firstOrNull()
+                    if (cloudErr == null) {
+                        StockoraDiagnostics.recordStage(StartupSyncStage.CLOUD_SYNCED, "Companies=${effectiveCompanies.size}")
+                    }
+                    TenantSelectionResult.Resolved(
+                        profile = effectiveProfile,
+                        companies = effectiveCompanies,
+                        activeCompany = activeCompany,
+                        cachedWorkspace = cached,
+                        adminCompanies = flags.adminCompanies,
+                        isLocalCacheOnly = cloudCompanies.isEmpty() && effectiveCompanies.isNotEmpty(),
+                        cloudSyncError = cloudErr?.localizedMessage
+                    )
+                }
+
+                // Case 2: Room cache already has the user's company workspace — open IMMEDIATELY offline-first!
+                hasLocalWorkspace -> {
+                    val effectiveProfile = cloudProfile ?: cached?.userProfile ?: fallbackUserProfile()
+                    val preferredId = flags.overrideId ?: effectiveProfile.activeCompanyId ?: cached?.activeCompanyId
+                    val activeCompany = cachedCompanies.firstOrNull { it.id == preferredId }
+                        ?: cachedCompanies.firstOrNull()
+                    val stage = when {
+                        cloudErr != null -> StartupSyncStage.OFFLINE_MODE
+                        flags.timedOut -> StartupSyncStage.TIMEOUT_RECOVERED
+                        else -> StartupSyncStage.LOCAL_CACHE_READY
+                    }
+                    StockoraDiagnostics.recordStage(stage, "Loaded ${cachedCompanies.size} company(s) from Room cache")
+                    TenantSelectionResult.Resolved(
+                        profile = effectiveProfile,
+                        companies = cachedCompanies,
+                        activeCompany = activeCompany,
+                        cachedWorkspace = cached,
+                        adminCompanies = flags.adminCompanies,
+                        isLocalCacheOnly = true,
+                        cloudSyncError = cloudErr?.localizedMessage ?: if (flags.timedOut && _isOnline.value) {
+                            "Cloud sync timed out. Showing offline local database."
+                        } else null
+                    )
+                }
+
+                // Case 3: User manually requested Offline fallback on cold empty cache
+                flags.forceOffline -> {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.OFFLINE_MODE, "Opened local workspace shell offline")
+                    TenantSelectionResult.Resolved(
+                        profile = cached?.userProfile ?: fallbackUserProfile(),
+                        companies = emptyList(),
+                        activeCompany = null,
+                        cachedWorkspace = cached,
+                        adminCompanies = flags.adminCompanies,
+                        isLocalCacheOnly = true,
+                        cloudSyncError = cloudErr?.localizedMessage
+                    )
+                }
+
+                // Case 4: Cloud returned an error with no local cache yet
+                cloudErr != null -> {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.ERROR, cloudErr.localizedMessage ?: "Cloud error")
+                    TenantSelectionResult.Error(
+                        cloudErr.localizedMessage ?: "Unable to connect to STOCKORA cloud workspace."
+                    )
+                }
+
+                // Case 5: Startup watchdog elapsed with zero cloud response and empty local cache
+                flags.timedOut -> {
+                    val msg = if (_isOnline.value) {
+                        "Cloud sync timed out after ${startupTimeoutMs / 1000}s while loading your workspace. Check network or retry."
+                    } else {
+                        "Offline mode: No local workspace cached on this device yet. Connect to internet to sync, or continue offline."
+                    }
+                    StockoraDiagnostics.recordStage(StartupSyncStage.ERROR, msg)
+                    TenantSelectionResult.Error(msg)
+                }
+
+                else -> TenantSelectionResult.Loading
+            }
+        }
 
     val uiState: StateFlow<UiState<WorkspaceSnapshot>> =
-        combine(
-            activeCompanySelectionFlow,
-            _selectedCompanyIdOverride,
-            superAdminCompaniesFlow
-        ) { (profileRes, companiesRes), overrideId, adminCompanies ->
-            Triple(profileRes, companiesRes, overrideId to adminCompanies)
-        }.flatMapLatest { (profileRes, companiesRes, extra) ->
-            val (overrideId, adminCompanies) = extra
-            val err = profileRes.exceptionOrNull() ?: companiesRes.exceptionOrNull()
-            if (err != null) {
-                com.example.ui.auth.AuthDiagnosticLogger.recordFailure(
-                    com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
-                    "WORKSPACE_LOAD_ERROR",
-                    err.localizedMessage ?: "Failed to load workspace",
-                    err
-                )
-                flowOf(UiState.Error(err.localizedMessage ?: "Failed to load workspace"))
-            } else {
-                val profile = profileRes.getOrNull()
-                val companies = companiesRes.getOrNull().orEmpty()
-                val preferredId = overrideId ?: profile?.activeCompanyId
-                val activeCompany = companies.firstOrNull { it.id == preferredId }
-                    ?: companies.firstOrNull()
-
-                com.example.ui.auth.AuthDiagnosticLogger.recordStage(
-                    com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
-                    "Companies=${companies.size}"
-                )
-
-                if (activeCompany == null) {
-                    com.example.ui.auth.AuthDiagnosticLogger.recordStage(
-                        com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
-                        "Onboarding / no company membership"
+        tenantSelectionFlow.flatMapLatest { selection ->
+            when (selection) {
+                is TenantSelectionResult.Loading -> flowOf(UiState.Loading)
+                is TenantSelectionResult.Error -> {
+                    com.example.ui.auth.AuthDiagnosticLogger.recordFailure(
+                        com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
+                        "WORKSPACE_LOAD_ERROR",
+                        selection.message
                     )
-                    flowOf(
-                        UiState.Success(
-                            WorkspaceSnapshot(
-                                userProfile = profile,
-                                companies = companies,
-                                activeCompany = null,
-                                superAdminCompanies = adminCompanies
+                    flowOf(UiState.Error(selection.message))
+                }
+                is TenantSelectionResult.Resolved -> {
+                    com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                        com.example.ui.auth.AuthStage.H_TENANT_CHECKED,
+                        "Companies=${selection.companies.size}, cached=${selection.isLocalCacheOnly}"
+                    )
+                    val activeCompany = selection.activeCompany
+                    if (activeCompany == null) {
+                        com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                            com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
+                            "Onboarding / no company membership"
+                        )
+                        persistWorkspaceCacheAsync(
+                            profile = selection.profile,
+                            companies = selection.companies,
+                            activeCompanyId = null,
+                            members = emptyList(),
+                            categories = emptyList(),
+                            locations = emptyList()
+                        )
+                        flowOf(
+                            UiState.Success(
+                                WorkspaceSnapshot(
+                                    userProfile = selection.profile,
+                                    companies = selection.companies,
+                                    activeCompany = null,
+                                    superAdminCompanies = selection.adminCompanies,
+                                    isUsingLocalCacheFallback = selection.isLocalCacheOnly,
+                                    cloudSyncError = selection.cloudSyncError
+                                )
                             )
                         )
-                    )
-                } else {
-                    com.example.ui.auth.AuthDiagnosticLogger.recordStage(
-                        com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
-                        "Entered tenant workspace"
-                    )
-                    observeCompanyWorkspace(profile, companies, activeCompany, adminCompanies)
+                    } else {
+                        com.example.ui.auth.AuthDiagnosticLogger.recordStage(
+                            com.example.ui.auth.AuthStage.I_DASHBOARD_READY,
+                            "Entered tenant workspace ${activeCompany.name}"
+                        )
+                        observeCompanyWorkspace(
+                            profile = selection.profile,
+                            companies = selection.companies,
+                            company = activeCompany,
+                            cachedWorkspace = selection.cachedWorkspace,
+                            adminCompanies = selection.adminCompanies,
+                            isLocalCacheOnly = selection.isLocalCacheOnly,
+                            cloudSyncError = selection.cloudSyncError
+                        )
+                    }
                 }
             }
         }.stateIn(
@@ -316,55 +541,112 @@ class StockoraViewModel(
             initialValue = UiState.Loading
         )
 
+    private fun fallbackUserProfile(): UserProfileDoc = UserProfileDoc(
+        id = currentUserId,
+        userId = currentUserId,
+        displayName = currentUserDisplayName.ifBlank { "Business User" },
+        email = currentUserEmail,
+        languageCode = "en",
+        themeMode = ThemeMode.LIGHT.name,
+        dashboardWidgets = DashboardWidgetType.defaultOrder()
+    )
+
+    private fun <T> Flow<List<T>>.safeListWithStart(initial: List<T> = emptyList()): Flow<List<T>> =
+        catch { error ->
+            if (error is CancellationException) throw error
+            emit(initial)
+        }.onStart { emit(initial) }
+
+    private fun <T> Flow<List<T>>.safeLocalList(initial: List<T> = emptyList()): Flow<List<T>> =
+        catch { error ->
+            if (error is CancellationException) throw error
+            emit(initial)
+        }
+
+    private fun persistWorkspaceCacheAsync(
+        profile: UserProfileDoc?,
+        companies: List<CompanyDoc>,
+        activeCompanyId: String?,
+        members: List<CompanyMemberDoc>,
+        categories: List<CategoryDoc>,
+        locations: List<LocationDoc>
+    ) {
+        val signature = buildString {
+            append(activeCompanyId.orEmpty()).append('|')
+            append(profile?.activeCompanyId.orEmpty()).append('|')
+            append(profile?.languageCode.orEmpty()).append('|')
+            append(profile?.themeMode.orEmpty()).append('|')
+            append(companies.joinToString(",") { "${it.id}:${it.name}:${it.status}" }).append('|')
+            append(members.size).append('|')
+            append(categories.size).append('|')
+            append(locations.size)
+        }
+        if (signature == lastPersistedWorkspaceKey) return
+        lastPersistedWorkspaceKey = signature
+        viewModelScope.launch {
+            runCatching {
+                val entity = OfflineWorkspaceCodec.encode(
+                    userId = currentUserId,
+                    userProfile = profile,
+                    companies = companies,
+                    activeCompanyId = activeCompanyId,
+                    members = members,
+                    categories = categories,
+                    locations = locations
+                )
+                repository.persistCachedWorkspace(entity)
+            }
+        }
+    }
+
     private fun observeCompanyWorkspace(
         profile: UserProfileDoc?,
         companies: List<CompanyDoc>,
         company: CompanyDoc,
-        adminCompanies: List<CompanyDoc>
+        cachedWorkspace: DecodedCachedWorkspace?,
+        adminCompanies: List<CompanyDoc>,
+        isLocalCacheOnly: Boolean,
+        cloudSyncError: String?
     ): Flow<UiState<WorkspaceSnapshot>> {
         val cid = company.id
-        val safeMembers = repository.observeMembers(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
+        val cachedSameCompany = cachedWorkspace?.takeIf {
+            it.activeCompanyId == cid || it.companies.any { c -> c.id == cid }
         }
-        val safeCategories = repository.observeCategories(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeProducts = repository.observeProducts(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeLocations = repository.observeLocations(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeParties = repository.observeParties(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeTransactions = repository.observeTransactions(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeAuditLogs = repository.observeAuditLogs(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeNotifications = repository.observeNotifications(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeQueue = repository.observeOfflineQueue(cid)
-        val safeCachedProducts = repository.observeCachedProductsOffline(cid)
-        val safeWarehouseStock = repository.observeWarehouseStock(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeCachedWhStock = repository.observeCachedWarehouseStockOffline(cid)
+        val seedMembers = cachedSameCompany?.members.orEmpty()
+        val seedCategories = cachedSameCompany?.categories.orEmpty()
+        val seedLocations = cachedSameCompany?.locations.orEmpty()
+
+        val safeMembers = repository.observeMembers(cid, currentUserId)
+            .safeListWithStart(seedMembers)
+            .map { list -> if (list.isEmpty() && seedMembers.isNotEmpty() && !_isOnline.value) seedMembers else list }
+        val safeCategories = repository.observeCategories(cid, currentUserId)
+            .safeListWithStart(seedCategories)
+            .map { list -> if (list.isEmpty() && seedCategories.isNotEmpty() && !_isOnline.value) seedCategories else list }
+        val safeProducts = repository.observeProducts(cid, currentUserId)
+            .safeListWithStart(emptyList())
+        val safeLocations = repository.observeLocations(cid, currentUserId)
+            .safeListWithStart(seedLocations)
+            .map { list -> if (list.isEmpty() && seedLocations.isNotEmpty() && !_isOnline.value) seedLocations else list }
+        val safeParties = repository.observeParties(cid, currentUserId).safeListWithStart(emptyList())
+        val safeTransactions = repository.observeTransactions(cid, currentUserId).safeListWithStart(emptyList())
+        val safeAuditLogs = repository.observeAuditLogs(cid, currentUserId).safeListWithStart(emptyList())
+        val safeNotifications = repository.observeNotifications(cid, currentUserId).safeListWithStart(emptyList())
+        val safeQueue = repository.observeOfflineQueue(cid).safeLocalList(emptyList())
+        val safeCachedProducts = repository.observeCachedProductsOffline(cid).safeLocalList(emptyList())
+        val safeWarehouseStock = repository.observeWarehouseStock(cid, currentUserId).safeListWithStart(emptyList())
+        val safeCachedWhStock = repository.observeCachedWarehouseStockOffline(cid).safeLocalList(emptyList())
 
         val coreA = combine(safeMembers, safeCategories, safeProducts, safeLocations, safeParties) { m, c, p, l, pt ->
             CoreTenantDataA(m, c, p, l, pt)
+        }.onEach { core ->
+            persistWorkspaceCacheAsync(
+                profile = profile,
+                companies = companies,
+                activeCompanyId = cid,
+                members = core.members,
+                categories = core.categories,
+                locations = core.locations
+            )
         }
         val coreB = combine(
             safeTransactions,
@@ -389,6 +671,9 @@ class StockoraViewModel(
         val ops = opsRepository
         if (ops == null) {
             return combine(coreA, coreB) { a, b ->
+                val resolvedProducts = a.products.ifEmpty { b.cachedProducts.map { it.toDomainProduct() } }
+                val resolvedWhStock = b.warehouseStock.ifEmpty { b.cachedWarehouseStock.map { it.toDomainWarehouseStock() } }
+                val usingLocalFallback = isLocalCacheOnly || (a.products.isEmpty() && b.cachedProducts.isNotEmpty())
                 UiState.Success(
                     WorkspaceSnapshot(
                         userProfile = profile,
@@ -396,7 +681,7 @@ class StockoraViewModel(
                         activeCompany = company,
                         members = a.members,
                         categories = a.categories,
-                        products = a.products,
+                        products = resolvedProducts,
                         cachedOfflineProducts = b.cachedProducts,
                         locations = a.locations,
                         parties = a.parties,
@@ -405,42 +690,26 @@ class StockoraViewModel(
                         notifications = b.notifications,
                         offlineQueue = b.offlineQueue,
                         superAdminCompanies = adminCompanies,
-                        warehouseStock = b.warehouseStock,
-                        cachedOfflineWarehouseStock = b.cachedWarehouseStock
+                        warehouseStock = resolvedWhStock,
+                        cachedOfflineWarehouseStock = b.cachedWarehouseStock,
+                        isUsingLocalCacheFallback = usingLocalFallback,
+                        cloudSyncError = cloudSyncError
                     )
                 )
             }
         }
 
-        val safeSuppliers = ops.observeSuppliers(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safePurchases = ops.observePurchaseOrders(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeTrackedItems = ops.observeTrackedItems(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeMovements = ops.observeStockMovements(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeVerifications = ops.observeStockVerifications(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
-        val safeShifts = ops.observeShiftConfigs(cid, currentUserId).catch {
-            if (it is CancellationException) throw it
-            emit(emptyList())
-        }
+        val safeSuppliers = ops.observeSuppliers(cid, currentUserId).safeListWithStart(emptyList())
+        val safePurchases = ops.observePurchaseOrders(cid, currentUserId).safeListWithStart(emptyList())
+        val safeTrackedItems = ops.observeTrackedItems(cid, currentUserId).safeListWithStart(emptyList())
+        val safeMovements = ops.observeStockMovements(cid, currentUserId).safeListWithStart(emptyList())
+        val safeVerifications = ops.observeStockVerifications(cid, currentUserId).safeListWithStart(emptyList())
+        val safeShifts = ops.observeShiftConfigs(cid, currentUserId).safeListWithStart(emptyList())
         val safePolicy = ops.observeAttendancePolicy(cid, currentUserId).catch {
             if (it is CancellationException) throw it
             emit(null)
-        }
-        val safeOfflineAttendance = ops.observeOfflineAttendance(cid)
+        }.onStart { emit(null) }
+        val safeOfflineAttendance = ops.observeOfflineAttendance(cid).safeLocalList(emptyList())
 
         val safePunches = safeMembers.flatMapLatest { memList ->
             val mem = memList.firstOrNull { it.userId == currentUserId }
@@ -451,11 +720,8 @@ class StockoraViewModel(
                 CompanyRole.MANAGER,
                 CompanyRole.SUPERVISOR
             ) || (mem == null && company.ownerId == currentUserId) || _isSuperAdmin.value
-            ops.observeAttendancePunches(cid, currentUserId, canViewAll).catch {
-                if (it is CancellationException) throw it
-                emit(emptyList())
-            }
-        }
+            ops.observeAttendancePunches(cid, currentUserId, canViewAll).safeListWithStart(emptyList())
+        }.onStart { emit(emptyList()) }
 
         val opsA = combine(safeSuppliers, safePurchases, safeTrackedItems, safeMovements, safeVerifications) { s, po, ti, mv, sv ->
             OpsTenantDataA(s, po, ti, mv, sv)
@@ -467,6 +733,9 @@ class StockoraViewModel(
         val ent = enterpriseRepository
         if (ent == null) {
             return combine(coreA, coreB, opsA, opsB) { a, b, oa, ob ->
+                val resolvedProducts = a.products.ifEmpty { b.cachedProducts.map { it.toDomainProduct() } }
+                val resolvedWhStock = b.warehouseStock.ifEmpty { b.cachedWarehouseStock.map { it.toDomainWarehouseStock() } }
+                val usingLocalFallback = isLocalCacheOnly || (a.products.isEmpty() && b.cachedProducts.isNotEmpty())
                 UiState.Success(
                     WorkspaceSnapshot(
                         userProfile = profile,
@@ -474,7 +743,7 @@ class StockoraViewModel(
                         activeCompany = company,
                         members = a.members,
                         categories = a.categories,
-                        products = a.products,
+                        products = resolvedProducts,
                         cachedOfflineProducts = b.cachedProducts,
                         locations = a.locations,
                         parties = a.parties,
@@ -492,8 +761,10 @@ class StockoraViewModel(
                         attendancePolicy = ob.policy,
                         attendancePunches = ob.punches,
                         offlineAttendancePunches = ob.offlinePunches,
-                        warehouseStock = b.warehouseStock,
-                        cachedOfflineWarehouseStock = b.cachedWarehouseStock
+                        warehouseStock = resolvedWhStock,
+                        cachedOfflineWarehouseStock = b.cachedWarehouseStock,
+                        isUsingLocalCacheFallback = usingLocalFallback,
+                        cloudSyncError = cloudSyncError
                     )
                 )
             }
@@ -504,20 +775,20 @@ class StockoraViewModel(
             val role = mem?.let { CompanyRole.fromRaw(it.role) }
             val canViewAll = role in setOf(CompanyRole.COMPANY_OWNER, CompanyRole.COMPANY_ADMIN) ||
                 (mem == null && company.ownerId == currentUserId) || _isSuperAdmin.value
-            ent.observeStaffSecurityEvents(cid, currentUserId, canViewAll)
-        }
-        val safeVehicles = ent.observeVehicles(cid, currentUserId)
-        val safeAssignments = ent.observeVehicleAssignments(cid, currentUserId)
-        val safeMaint = ent.observeVehicleMaintenance(cid, currentUserId)
-        val safeVehStock = ent.observeVehicleStock(cid, currentUserId)
-        val safeCustomers = ent.observeCustomers(cid, currentUserId)
-        val safeCachedCustomers = ent.observeCachedCustomersOffline(cid)
-        val safeSalesOrders = ent.observeSalesOrders(cid, currentUserId)
-        val safePayments = ent.observePayments(cid, currentUserId)
-        val safeDeliveries = ent.observeDeliveries(cid, currentUserId)
-        val safeOfflineDeliveries = ent.observeOfflineDeliveryUpdates(cid)
-        val safeAccounts = ent.observeFinanceAccounts(cid, currentUserId)
-        val safeFinEntries = ent.observeFinancialEntries(cid, currentUserId)
+            ent.observeStaffSecurityEvents(cid, currentUserId, canViewAll).safeListWithStart(emptyList())
+        }.onStart { emit(emptyList()) }
+        val safeVehicles = ent.observeVehicles(cid, currentUserId).safeListWithStart(emptyList())
+        val safeAssignments = ent.observeVehicleAssignments(cid, currentUserId).safeListWithStart(emptyList())
+        val safeMaint = ent.observeVehicleMaintenance(cid, currentUserId).safeListWithStart(emptyList())
+        val safeVehStock = ent.observeVehicleStock(cid, currentUserId).safeListWithStart(emptyList())
+        val safeCustomers = ent.observeCustomers(cid, currentUserId).safeListWithStart(emptyList())
+        val safeCachedCustomers = ent.observeCachedCustomersOffline(cid).safeLocalList(emptyList())
+        val safeSalesOrders = ent.observeSalesOrders(cid, currentUserId).safeListWithStart(emptyList())
+        val safePayments = ent.observePayments(cid, currentUserId).safeListWithStart(emptyList())
+        val safeDeliveries = ent.observeDeliveries(cid, currentUserId).safeListWithStart(emptyList())
+        val safeOfflineDeliveries = ent.observeOfflineDeliveryUpdates(cid).safeLocalList(emptyList())
+        val safeAccounts = ent.observeFinanceAccounts(cid, currentUserId).safeListWithStart(emptyList())
+        val safeFinEntries = ent.observeFinancialEntries(cid, currentUserId).safeListWithStart(emptyList())
 
         val entFleet = combine(safeSecurityEvents, safeVehicles, safeAssignments, safeMaint, safeVehStock) { sec, v, va, vm, vs ->
             EnterpriseFleetData(sec, v, va, vm, vs)
@@ -537,6 +808,12 @@ class StockoraViewModel(
             val b = core.b
             val oa = core.oa
             val ob = core.ob
+            val resolvedProducts = a.products.ifEmpty { b.cachedProducts.map { it.toDomainProduct() } }
+            val resolvedCustomers = entData.sales.customers.ifEmpty { entData.sales.cachedCustomers.map { it.toDomainCustomer() } }
+            val resolvedWhStock = b.warehouseStock.ifEmpty { b.cachedWarehouseStock.map { it.toDomainWarehouseStock() } }
+            val usingLocalFallback = isLocalCacheOnly ||
+                (a.products.isEmpty() && b.cachedProducts.isNotEmpty()) ||
+                (entData.sales.customers.isEmpty() && entData.sales.cachedCustomers.isNotEmpty())
             UiState.Success(
                 WorkspaceSnapshot(
                     userProfile = profile,
@@ -544,7 +821,7 @@ class StockoraViewModel(
                     activeCompany = company,
                     members = a.members,
                     categories = a.categories,
-                    products = a.products,
+                    products = resolvedProducts,
                     cachedOfflineProducts = b.cachedProducts,
                     locations = a.locations,
                     parties = a.parties,
@@ -567,7 +844,7 @@ class StockoraViewModel(
                     vehicleAssignments = entData.fleet.assignments,
                     vehicleMaintenance = entData.fleet.maintenance,
                     vehicleStock = entData.fleet.stock,
-                    customers = entData.sales.customers,
+                    customers = resolvedCustomers,
                     cachedOfflineCustomers = entData.sales.cachedCustomers,
                     salesOrders = entData.sales.salesOrders,
                     payments = entData.sales.payments,
@@ -575,12 +852,40 @@ class StockoraViewModel(
                     offlineDeliveryUpdates = entData.finDel.offlineDeliveries,
                     financeAccounts = entData.finDel.accounts,
                     financialEntries = entData.finDel.entries,
-                    warehouseStock = b.warehouseStock,
-                    cachedOfflineWarehouseStock = b.cachedWarehouseStock
+                    warehouseStock = resolvedWhStock,
+                    cachedOfflineWarehouseStock = b.cachedWarehouseStock,
+                    isUsingLocalCacheFallback = usingLocalFallback,
+                    cloudSyncError = cloudSyncError
                 )
             )
         }
     }
+
+    fun retryWorkspaceSync() {
+        StockoraDiagnostics.markStartupBegin("Retrying workspace connection")
+        _forceOfflineFallback.value = false
+        _retryTrigger.value += 1
+        viewModelScope.launch {
+            runBackendVerificationAsync()
+            val snap = (uiState.value as? UiState.Success)?.data
+            val comp = snap?.activeCompany
+            if (comp != null && repository.isNetworkConnected()) {
+                syncOfflineQueue(comp, snap.deliveries)
+            }
+        }
+    }
+
+    fun continueOffline() {
+        StockoraDiagnostics.recordStage(StartupSyncStage.OFFLINE_MODE, "User switched to offline mode")
+        _forceOfflineFallback.value = true
+    }
+
+    private data class SelectionFlags(
+        val overrideId: String?,
+        val adminCompanies: List<CompanyDoc>,
+        val timedOut: Boolean,
+        val forceOffline: Boolean
+    )
 
     private data class CoreTenantDataA(
         val members: List<CompanyMemberDoc>,
@@ -658,7 +963,7 @@ class StockoraViewModel(
         _bannerMessage.value = msg
     }
 
-    fun isNetworkOnline(): Boolean = repository.isNetworkConnected()
+    fun isNetworkOnline(): Boolean = _isOnline.value
 
     fun switchCompany(companyId: String) {
         _selectedCompanyIdOverride.value = companyId

@@ -26,14 +26,19 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.example.core.diagnostics.StartupSyncStage
+import com.example.core.diagnostics.StockoraDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class AuthStage(val code: String, val label: String) {
     A_ACCOUNT_SELECTION("A", "Google account selection completed"),
@@ -68,6 +73,10 @@ object AuthDiagnosticLogger {
         val entry = "[${stage.code}] ${stage.label}: ${sanitize(detail)}"
         Log.i(TAG, entry)
         _events.value = (_events.value + entry).takeLast(20)
+        StockoraDiagnostics.recordStage(
+            if (stage == AuthStage.I_DASHBOARD_READY) StartupSyncStage.LOCAL_CACHE_READY else StartupSyncStage.AUTH_CHECK,
+            entry
+        )
     }
 
     fun recordFailure(stage: AuthStage, code: String, detail: String, throwable: Throwable? = null) {
@@ -78,6 +87,7 @@ object AuthDiagnosticLogger {
             Log.e(TAG, entry)
         }
         _events.value = (_events.value + entry).takeLast(20)
+        StockoraDiagnostics.recordError("Auth:${stage.code}/$code", detail, throwable)
     }
 
     private fun sanitize(input: String): String {
@@ -135,17 +145,21 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(credentialContext, request).credential
+            val cred = withTimeoutOrNull(8_000L) {
+                credentialManager.getCredential(credentialContext, request).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 if (isValidJwtStructure(idToken)) {
                     AuthDiagnosticLogger.recordStage(AuthStage.D_FIREBASE_SIGNIN_STARTED, "Auto sign-in")
-                    val result = Firebase.auth.signInWithCredential(
-                        GoogleAuthProvider.getCredential(idToken, null)
-                    ).await()
+                    val result = withTimeout(12_000L) {
+                        Firebase.auth.signInWithCredential(
+                            GoogleAuthProvider.getCredential(idToken, null)
+                        ).await()
+                    }
                     val user = result.user ?: Firebase.auth.currentUser
                     if (user != null) {
-                        user.getIdToken(false).await()
+                        withTimeoutOrNull(4_000L) { user.getIdToken(false).await() }
                         AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Auto sign-in succeeded")
                         AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Session established")
                         onAuthSuccess()
@@ -153,6 +167,9 @@ fun attemptAutoSignIn(
                     }
                 }
             }
+            onUnauthenticated()
+        } catch (_: TimeoutCancellationException) {
+            StockoraDiagnostics.recordError("AutoSignIn", "Timed out waiting for credential or Firebase auth")
             onUnauthenticated()
         } catch (e: GetCredentialCancellationException) {
             Log.w("StockoraAuth", "Silent auto sign-in cancelled/reauth skipped: ${e.message}")
@@ -268,9 +285,11 @@ fun onGoogleSignInClicked(
 
             currentStage = AuthStage.D_FIREBASE_SIGNIN_STARTED
             AuthDiagnosticLogger.recordStage(AuthStage.D_FIREBASE_SIGNIN_STARTED)
-            val authResult = Firebase.auth.signInWithCredential(
-                GoogleAuthProvider.getCredential(idToken, null)
-            ).await()
+            val authResult = withTimeout(15_000L) {
+                Firebase.auth.signInWithCredential(
+                    GoogleAuthProvider.getCredential(idToken, null)
+                ).await()
+            }
 
             currentStage = AuthStage.E_FIREBASE_SIGNIN_RESULT
             AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Firebase accepted Google credential")
@@ -293,7 +312,9 @@ fun onGoogleSignInClicked(
 
             currentStage = AuthStage.G_BACKEND_AUTH_STARTED
             AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED)
-            val tokenResult = firebaseUser.getIdToken(true).await()
+            val tokenResult = withTimeout(12_000L) {
+                firebaseUser.getIdToken(true).await()
+            }
             if (tokenResult.token.isNullOrBlank()) {
                 val failure = AuthFailureDetails(
                     stage = currentStage,
@@ -308,6 +329,16 @@ fun onGoogleSignInClicked(
             }
             AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED, "Firebase ID token issued")
             onAuthSuccess()
+        } catch (t: TimeoutCancellationException) {
+            val failure = AuthFailureDetails(
+                stage = currentStage,
+                errorCode = "AUTH_TIMEOUT",
+                title = "Authentication Timed Out",
+                message = "Firebase did not respond within 15 seconds. Check internet connectivity and tap Sign in with Google to retry.",
+                trace = AuthDiagnosticLogger.events.value
+            )
+            AuthDiagnosticLogger.recordFailure(currentStage, failure.errorCode, failure.message, t)
+            onAuthError(failure)
         } catch (e: GetCredentialCancellationException) {
             val rawMessage = e.message.orEmpty()
             val isReauthError16 = isAccountReauthError16(rawMessage, null)

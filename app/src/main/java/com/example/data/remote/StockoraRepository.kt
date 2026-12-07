@@ -27,10 +27,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 
-class StockoraRepository(
+open class StockoraRepository(
     private val db: FirebaseFirestore,
     private val dao: StockoraDao,
     private val appContext: Context,
@@ -49,25 +50,31 @@ class StockoraRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing STOCKORA.")
     }
 
-    fun isNetworkConnected(): Boolean {
+    open fun isNetworkConnected(): Boolean {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    open fun observeConnectivity(): Flow<Boolean> =
+        com.example.core.sync.StockoraSyncCoordinator.observeConnectivity(appContext)
+
     // --- BACKEND TOKEN & SUPER ADMIN VERIFICATION ---
 
-    suspend fun verifyBackendSessionAndCheckAdmin(userId: String): Boolean {
+    open suspend fun verifyBackendSessionAndCheckAdmin(userId: String): Boolean {
         val currentUser = auth.currentUser ?: return false
         if (currentUser.uid != userId) return false
+        if (!isNetworkConnected()) return false
         return try {
-            val tokenResult = currentUser.getIdToken(false).await()
-            if (tokenResult.token.isNullOrBlank()) return false
-            val hasAdminClaim = tokenResult.claims["superAdmin"] == true
-            if (hasAdminClaim) return true
-            val adminSnap = db.collection("admins").document(userId).get().await()
-            adminSnap.exists()
+            kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                val tokenResult = currentUser.getIdToken(false).await()
+                if (tokenResult.token.isNullOrBlank()) return@withTimeoutOrNull false
+                val hasAdminClaim = tokenResult.claims["superAdmin"] == true
+                if (hasAdminClaim) return@withTimeoutOrNull true
+                val adminSnap = db.collection("admins").document(userId).get().await()
+                adminSnap.exists()
+            } ?: false
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -77,7 +84,7 @@ class StockoraRepository(
 
     // --- USER PROFILE & PREFERENCES ---
 
-    fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flow {
+    open fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user profile read." }
         val docRef = db.collection("userProfiles").document(uid)
@@ -90,21 +97,16 @@ class StockoraRepository(
         )
     }
 
-    suspend fun ensureUserProfile(
+    open suspend fun ensureUserProfile(
         displayName: String,
         email: String?,
         languageCode: String = "en"
     ): Result<UserProfileDoc> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val path = "userProfiles/$uid"
-        return try {
-            val docRef = db.collection("userProfiles").document(uid)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                val existing = snap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                Result.success(existing ?: UserProfileDoc(id = uid, userId = uid, displayName = displayName, email = email))
-            } else {
-                val profile = UserProfileDoc(
+        if (!isNetworkConnected()) {
+            return Result.success(
+                UserProfileDoc(
                     id = uid,
                     userId = uid,
                     displayName = displayName.ifBlank { "Business User" },
@@ -113,9 +115,32 @@ class StockoraRepository(
                     themeMode = ThemeMode.LIGHT.name,
                     dashboardWidgets = DashboardWidgetType.defaultOrder()
                 )
-                docRef.set(profile.toCreateMap()).await()
-                Result.success(profile)
+            )
+        }
+        return try {
+            kotlinx.coroutines.withTimeout(8_000L) {
+                val docRef = db.collection("userProfiles").document(uid)
+                val snap = docRef.get().await()
+                if (snap.exists()) {
+                    val existing = snap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    Result.success(existing ?: UserProfileDoc(id = uid, userId = uid, displayName = displayName, email = email))
+                } else {
+                    val profile = UserProfileDoc(
+                        id = uid,
+                        userId = uid,
+                        displayName = displayName.ifBlank { "Business User" },
+                        email = email,
+                        languageCode = languageCode,
+                        themeMode = ThemeMode.LIGHT.name,
+                        dashboardWidgets = DashboardWidgetType.defaultOrder()
+                    )
+                    docRef.set(profile.toCreateMap()).await()
+                    Result.success(profile)
+                }
             }
+        } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
+            com.example.core.diagnostics.StockoraDiagnostics.recordError("ensureUserProfile", "Timed out after 8s", t)
+            Result.failure(t)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -150,7 +175,7 @@ class StockoraRepository(
 
     // --- MULTI-COMPANY WORKSPACES ---
 
-    fun observeCompaniesForUser(userId: String): Flow<List<CompanyDoc>> = flow {
+    open fun observeCompaniesForUser(userId: String): Flow<List<CompanyDoc>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "User ID mismatch." }
         val path = "companies"
@@ -381,15 +406,15 @@ class StockoraRepository(
         )
     }
 
-    fun observeMembers(companyId: String, userId: String): Flow<List<CompanyMemberDoc>> =
+    open fun observeMembers(companyId: String, userId: String): Flow<List<CompanyMemberDoc>> =
         observeTenantCollection(companyId, "members", userId)
 
-    fun observeCategories(companyId: String, userId: String): Flow<List<CategoryDoc>> =
+    open fun observeCategories(companyId: String, userId: String): Flow<List<CategoryDoc>> =
         observeTenantCollection<CategoryDoc>(companyId, "categories", userId).map { list ->
             list.sortedWith(compareBy<CategoryDoc> { it.sortOrder }.thenBy { it.name.lowercase() })
         }
 
-    fun observeProducts(companyId: String, userId: String): Flow<List<ProductDoc>> =
+    open fun observeProducts(companyId: String, userId: String): Flow<List<ProductDoc>> =
         observeTenantCollection<ProductDoc>(companyId, "products", userId).map { list ->
             val cached = list.map { p ->
                 CachedProductEntity(
@@ -411,10 +436,10 @@ class StockoraRepository(
             list.sortedBy { it.name }
         }
 
-    fun observeCachedProductsOffline(companyId: String): Flow<List<CachedProductEntity>> =
+    open fun observeCachedProductsOffline(companyId: String): Flow<List<CachedProductEntity>> =
         dao.observeCachedProducts(companyId)
 
-    fun observeWarehouseStock(companyId: String, userId: String): Flow<List<WarehouseStockBalanceDoc>> =
+    open fun observeWarehouseStock(companyId: String, userId: String): Flow<List<WarehouseStockBalanceDoc>> =
         observeTenantCollection<WarehouseStockBalanceDoc>(companyId, "warehouseStock", userId).map { list ->
             val cached = list.map { w ->
                 CachedWarehouseStockEntity(
@@ -434,31 +459,31 @@ class StockoraRepository(
             list.sortedBy { "${it.locationCode}-${it.productName}" }
         }
 
-    fun observeCachedWarehouseStockOffline(companyId: String): Flow<List<CachedWarehouseStockEntity>> =
+    open fun observeCachedWarehouseStockOffline(companyId: String): Flow<List<CachedWarehouseStockEntity>> =
         dao.observeCachedWarehouseStock(companyId)
 
-    fun observeLocations(companyId: String, userId: String): Flow<List<LocationDoc>> =
+    open fun observeLocations(companyId: String, userId: String): Flow<List<LocationDoc>> =
         observeTenantCollection(companyId, "locations", userId)
 
-    fun observeParties(companyId: String, userId: String): Flow<List<PartyDoc>> =
+    open fun observeParties(companyId: String, userId: String): Flow<List<PartyDoc>> =
         observeTenantCollection(companyId, "parties", userId)
 
-    fun observeTransactions(companyId: String, userId: String): Flow<List<TransactionDoc>> =
+    open fun observeTransactions(companyId: String, userId: String): Flow<List<TransactionDoc>> =
         observeTenantCollection<TransactionDoc>(companyId, "transactions", userId).map { list ->
             list.sortedByDescending { it.createdAt?.seconds ?: 0L }
         }
 
-    fun observeAuditLogs(companyId: String, userId: String): Flow<List<AuditLogDoc>> =
+    open fun observeAuditLogs(companyId: String, userId: String): Flow<List<AuditLogDoc>> =
         observeTenantCollection<AuditLogDoc>(companyId, "auditLogs", userId).map { list ->
             list.sortedByDescending { it.createdAt?.seconds ?: 0L }
         }
 
-    fun observeNotifications(companyId: String, userId: String): Flow<List<NotificationDoc>> =
+    open fun observeNotifications(companyId: String, userId: String): Flow<List<NotificationDoc>> =
         observeTenantCollection<NotificationDoc>(companyId, "notifications", userId).map { list ->
             list.sortedByDescending { it.createdAt?.seconds ?: 0L }
         }
 
-    fun observeOfflineQueue(companyId: String): Flow<List<OfflineQueueEntity>> =
+    open fun observeOfflineQueue(companyId: String): Flow<List<OfflineQueueEntity>> =
         dao.observeQueueForCompany(companyId)
 
     fun observeSyncCursors(companyId: String): Flow<List<com.example.data.local.SyncCursorEntity>> =
@@ -800,61 +825,86 @@ class StockoraRepository(
         return syncTransactionToCloud(company, tx.copy(id = offlineId, clientOfflineId = offlineId, createdByUid = uid, createdByName = actorName), actorName)
     }
 
+    suspend fun recoverStuckSyncingRows(companyId: String? = null) {
+        if (companyId != null) {
+            dao.recoverStuckSyncingQueue(companyId)
+            dao.recoverStuckSyncingAttendance(companyId)
+            dao.recoverStuckSyncingDeliveries(companyId)
+        } else {
+            dao.recoverAllStuckSyncingQueue()
+        }
+    }
+
+    fun observeCachedWorkspaceOffline(userId: String): Flow<com.example.data.local.CachedWorkspaceEntity?> =
+        dao.observeCachedWorkspace(userId)
+
+    suspend fun getCachedWorkspaceOnce(userId: String): com.example.data.local.CachedWorkspaceEntity? =
+        dao.getCachedWorkspace(userId)
+
+    suspend fun persistCachedWorkspace(entity: com.example.data.local.CachedWorkspaceEntity) {
+        dao.upsertCachedWorkspace(entity)
+    }
+
     suspend fun syncPendingOfflineQueue(company: CompanyDoc, actorName: String): Result<Int> {
         if (!isNetworkConnected()) return Result.failure(IllegalStateException("No internet connectivity"))
         if (TenantStatus.fromRaw(company.status).isWriteRestricted()) {
             return Result.failure(IllegalStateException("Workspace is ${company.status}. Writes are paused safely until reactivated."))
         }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
-        val pending = dao.getPendingQueue(company.id)
-        var syncedCount = 0
-        for (item in pending) {
-            dao.updateQueueState(item.clientOfflineId, "SYNCING", null)
-            val decryptedJson = LocalCipherHelper.decryptText(appContext, item.encryptedPayload, item.payloadIv)
+        return com.example.core.sync.StockoraSyncCoordinator.syncMutex.withLock {
+            dao.recoverStuckSyncingQueue(company.id)
+            val pending = dao.getPendingQueue(company.id)
+            var syncedCount = 0
+            for (item in pending) {
+                if (item.syncState == "SYNCED") continue
+                dao.updateQueueState(item.clientOfflineId, "SYNCING", null)
+                val decryptedJson = LocalCipherHelper.decryptText(appContext, item.encryptedPayload, item.payloadIv)
 
-            val res: Result<String> = if (item.txType == TransactionType.TRANSFER.name) {
-                val transferMeta = SmartTransferExecutor.deserializeTransferMetadata(decryptedJson ?: item.linesJson)
-                if (transferMeta != null) {
-                    SmartTransferExecutor.executeOnline(
-                        db = db,
-                        appContext = appContext,
-                        uid = uid,
-                        company = company,
-                        direction = transferMeta.direction,
-                        sourceId = transferMeta.sourceId,
-                        sourceName = transferMeta.sourceName,
-                        destinationId = transferMeta.destinationId,
-                        destinationName = transferMeta.destinationName,
-                        lines = transferMeta.lines,
-                        notes = transferMeta.notes,
-                        actorName = actorName,
-                        transferId = item.clientOfflineId,
-                        referenceNo = item.referenceNo
-                    )
+                val res: Result<String> = if (item.txType == TransactionType.TRANSFER.name) {
+                    val transferMeta = SmartTransferExecutor.deserializeTransferMetadata(decryptedJson ?: item.linesJson)
+                    if (transferMeta != null) {
+                        SmartTransferExecutor.executeOnline(
+                            db = db,
+                            appContext = appContext,
+                            uid = uid,
+                            company = company,
+                            direction = transferMeta.direction,
+                            sourceId = transferMeta.sourceId,
+                            sourceName = transferMeta.sourceName,
+                            destinationId = transferMeta.destinationId,
+                            destinationName = transferMeta.destinationName,
+                            lines = transferMeta.lines,
+                            notes = transferMeta.notes,
+                            actorName = actorName,
+                            transferId = item.clientOfflineId,
+                            referenceNo = item.referenceNo
+                        )
+                    } else {
+                        syncSingleQueueTx(company, item, decryptedJson, actorName)
+                    }
                 } else {
                     syncSingleQueueTx(company, item, decryptedJson, actorName)
                 }
-            } else {
-                syncSingleQueueTx(company, item, decryptedJson, actorName)
-            }
 
-            if (res.isSuccess) {
-                dao.updateQueueState(item.clientOfflineId, "SYNCED", null, System.currentTimeMillis())
-                syncedCount++
-            } else {
-                val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Sync error"
-                val conflictState = if (errMsg.contains("insufficient", ignoreCase = true) ||
-                    errMsg.contains("stock", ignoreCase = true) ||
-                    errMsg.contains("conflict", ignoreCase = true)
-                ) {
-                    "REQUIRES_REVIEW"
+                if (res.isSuccess) {
+                    dao.updateQueueState(item.clientOfflineId, "SYNCED", null, System.currentTimeMillis())
+                    syncedCount++
                 } else {
-                    "FAILED"
+                    val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Sync error"
+                    com.example.core.diagnostics.StockoraDiagnostics.recordError("QueueSync", errMsg)
+                    val conflictState = if (errMsg.contains("insufficient", ignoreCase = true) ||
+                        errMsg.contains("stock", ignoreCase = true) ||
+                        errMsg.contains("conflict", ignoreCase = true)
+                    ) {
+                        "REQUIRES_REVIEW"
+                    } else {
+                        "FAILED"
+                    }
+                    dao.updateQueueState(item.clientOfflineId, conflictState, errMsg, null)
                 }
-                dao.updateQueueState(item.clientOfflineId, conflictState, errMsg, null)
             }
+            Result.success(syncedCount)
         }
-        return Result.success(syncedCount)
     }
 
     private suspend fun syncSingleQueueTx(

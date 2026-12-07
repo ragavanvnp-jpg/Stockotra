@@ -31,8 +31,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.diagnostics.StockoraDiagnostics
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.core.i18n.StockoraLocalization
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontWeight
 import com.example.data.local.StockoraDatabase
 import com.example.data.remote.StockoraEnterpriseRepository
 import com.example.data.remote.StockoraOperationsRepository
@@ -55,6 +60,7 @@ import com.example.ui.theme.LemonYellow
 import com.example.ui.theme.LightGreyBg
 import com.example.ui.theme.StockoraTheme
 import com.example.ui.theme.stockoraHighlightTextColor
+import com.example.ui.theme.stockoraLavenderTextColor
 import com.example.ui.viewmodel.StockoraAiViewModel
 import com.example.ui.viewmodel.StockoraSaasViewModel
 import com.example.ui.viewmodel.StockoraViewModel
@@ -65,6 +71,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 
 enum class StockoraTab {
     DASHBOARD,
@@ -94,6 +101,7 @@ enum class StockoraSubRoute {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StockoraDiagnostics.init(this)
         configureAppCheck(this, intent)
         val charcoalColor = android.graphics.Color.parseColor("#171717")
         enableEdgeToEdge(
@@ -185,7 +193,9 @@ private fun AuthenticatedWorkspaceShell(
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = FirebaseFirestore.getInstance(databaseId).also {
+                    StockoraDatabase.configureFirestorePersistence(it)
+                }
                 val dao = StockoraDatabase.getInstance(app).stockoraDao()
                 val repo = StockoraRepository(db = db, dao = dao, appContext = app)
                 val opsRepo = StockoraOperationsRepository(
@@ -218,7 +228,9 @@ private fun AuthenticatedWorkspaceShell(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val db = FirebaseFirestore.getInstance(databaseId).also {
+                    StockoraDatabase.configureFirestorePersistence(it)
+                }
                 val dao = StockoraDatabase.getInstance(app).stockoraDao()
                 StockoraSaasViewModel(
                     appContext = app,
@@ -235,6 +247,8 @@ private fun AuthenticatedWorkspaceShell(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val diagnosticsReport by StockoraDiagnostics.report.collectAsStateWithLifecycle()
     val isSuperAdmin by viewModel.isSuperAdmin.collectAsStateWithLifecycle()
     val verifiedOperatorMember by viewModel.verifiedOperatorMember.collectAsStateWithLifecycle()
 
@@ -317,25 +331,14 @@ private fun AuthenticatedWorkspaceShell(
 
             when (val state = uiState) {
                 is UiState.Loading -> {
-                    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(padding),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator()
-                                Text("Loading STOCKORA workspace...", style = MaterialTheme.typography.bodyMedium)
-                            }
+                    var elapsedSeconds by remember { mutableIntStateOf(0) }
+                    var showStartupLogs by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            delay(1000L)
+                            elapsedSeconds += 1
                         }
                     }
-                }
-
-                is UiState.Error -> {
                     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
                         Box(
                             modifier = Modifier
@@ -344,12 +347,130 @@ private fun AuthenticatedWorkspaceShell(
                                 .padding(24.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            EmptyStateView(
-                                title = "Workspace Connection Issue",
-                                hint = state.message,
-                                actionLabel = localizedStrings.signOut,
-                                onAction = { signOut(credentialManager, scope) }
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                StockoraBrandBadge()
+                                CircularProgressIndicator(color = LemonYellow)
+                                Text(
+                                    text = diagnosticsReport.stage.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = diagnosticsReport.stageDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (elapsedSeconds >= 2) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Button(
+                                            onClick = { viewModel.retryWorkspaceSync() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = LemonYellow,
+                                                contentColor = CharcoalBlack
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("loading_retry_button")
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Retry", fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.continueOffline() },
+                                            border = BorderStroke(1.dp, ElectricLavender),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("loading_continue_offline_button")
+                                        ) {
+                                            Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Open Offline")
+                                        }
+                                    }
+                                    TextButton(onClick = { showStartupLogs = !showStartupLogs }) {
+                                        Text(if (showStartupLogs) "Hide Startup Diagnostics" else "Show Startup Diagnostics (${diagnosticsReport.logs.size})")
+                                    }
+                                    if (showStartupLogs) {
+                                        StartupDiagnosticsLogCard(diagnosticsReport)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    var showDiagnostics by remember { mutableStateOf(diagnosticsReport.lastFatalCrash != null) }
+                    Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(padding)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 540.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                StockoraBrandBadge()
+                                EmptyStateView(
+                                    title = if (isOnline) "Workspace Connection Issue" else "Offline Mode — Local Recovery",
+                                    hint = state.message,
+                                    actionLabel = "Retry Connection",
+                                    onAction = { viewModel.retryWorkspaceSync() }
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.continueOffline() },
+                                        border = BorderStroke(1.dp, ElectricLavender),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("error_continue_offline_button")
+                                    ) {
+                                        Icon(Icons.Default.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Continue Offline")
+                                    }
+                                    TextButton(
+                                        onClick = { signOut(credentialManager, scope) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("error_sign_out_button")
+                                    ) {
+                                        Text(localizedStrings.signOut)
+                                    }
+                                }
+                                TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                                    Text(
+                                        text = if (showDiagnostics) "Hide Startup Diagnostics" else "View Startup Diagnostics (${diagnosticsReport.logs.size})",
+                                        color = stockoraLavenderTextColor()
+                                    )
+                                }
+                                if (showDiagnostics) {
+                                    StartupDiagnosticsLogCard(diagnosticsReport)
+                                }
+                            }
                         }
                     }
                 }
@@ -690,12 +811,13 @@ private fun AuthenticatedWorkspaceShell(
                                         StockoraSubRoute.SYNC_MONITOR -> SyncMonitorScreen(
                                             snapshot = data,
                                             saasSnapshot = saasSnapshot,
-                                            isNetworkOnline = viewModel.isNetworkOnline(),
+                                            isNetworkOnline = isOnline,
                                             isBusy = isBusy || saasBusy,
                                             onBack = { activeSubRoute = null },
                                             onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany, data.deliveries) },
                                             onRetryFailed = { saasViewModel.retryFailedSync(data.activeCompany, currentUserDisplayName) },
-                                            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) }
+                                            onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
+                                            onRetryWorkspaceConnection = { viewModel.retryWorkspaceSync() }
                                         )
 
                                         StockoraSubRoute.DEVICES_SUBSCRIPTIONS -> DeviceSubscriptionAdminScreen(
@@ -763,7 +885,7 @@ private fun AuthenticatedWorkspaceShell(
                                         null -> when (currentTab) {
                                             StockoraTab.DASHBOARD -> DashboardScreen(
                                                 snapshot = data,
-                                                isNetworkOnline = viewModel.isNetworkOnline(),
+                                                isNetworkOnline = isOnline,
                                                 onSwitchCompany = { viewModel.switchCompany(it) },
                                                 onOpenCreateCompany = { showCreateWorkspaceDialog = true },
                                                 onNavigateToInventory = { activeTab = StockoraTab.INVENTORY },
@@ -773,6 +895,7 @@ private fun AuthenticatedWorkspaceShell(
                                                 },
                                                 onNavigateToReports = { activeTab = StockoraTab.REPORTS },
                                                 onSyncNow = { viewModel.syncOfflineQueue(data.activeCompany, data.deliveries) },
+                                                onRetrySync = { viewModel.retryWorkspaceSync() },
                                                 onDismissQueueItem = { viewModel.dismissOfflineQueueItem(it) },
                                                 onMarkNotificationRead = { viewModel.markNotificationRead(data.activeCompany.id, it) },
                                                 onSaveDashboardWidgets = { widgets ->
@@ -1095,6 +1218,48 @@ private fun AdaptiveSaasScaffold(
                 },
                 content = content
             )
+        }
+    }
+}
+
+@Composable
+private fun StartupDiagnosticsLogCard(report: com.example.core.diagnostics.DiagnosticsReport) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Startup & Crash Diagnostics (${report.stage.name})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            report.lastFatalCrash?.let { crash ->
+                Text(
+                    text = "Last Crash: $crash",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            report.lastSyncError?.let { err ->
+                Text(
+                    text = "Last Error: $err",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            report.logs.takeLast(10).forEach { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

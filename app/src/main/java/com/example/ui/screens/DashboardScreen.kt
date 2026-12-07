@@ -41,6 +41,7 @@ fun DashboardScreen(
     onNavigateToOperations: (TransactionType?) -> Unit,
     onNavigateToReports: () -> Unit,
     onSyncNow: () -> Unit,
+    onRetrySync: () -> Unit = onSyncNow,
     onDismissQueueItem: (String) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     onSaveDashboardWidgets: (List<String>) -> Unit,
@@ -275,13 +276,14 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(
-                            text = if (isNetworkOnline && snapshot.pendingOfflineCount == 0) {
-                                strings.onlineSynced
-                            } else {
-                                "${strings.offlineQueued}: ${snapshot.pendingOfflineCount}"
+                            text = when {
+                                !isNetworkOnline -> "Offline Mode (${snapshot.pendingOfflineCount} queued)"
+                                snapshot.pendingOfflineCount > 0 -> "${strings.offlineQueued}: ${snapshot.pendingOfflineCount}"
+                                snapshot.isUsingLocalCacheFallback -> "Local Cache • Syncing"
+                                else -> strings.onlineSynced
                             },
-                            containerColor = if (snapshot.pendingOfflineCount > 0) stockoraWarningBg() else stockoraSuccessBg(),
-                            contentColor = if (snapshot.pendingOfflineCount > 0) stockoraWarningColor() else stockoraSuccessColor(),
+                            containerColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) stockoraWarningBg() else stockoraSuccessBg(),
+                            contentColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) stockoraWarningColor() else stockoraSuccessColor(),
                             modifier = Modifier.clickable { showQueueDialog = true }
                         )
                         StatusPill(
@@ -289,15 +291,67 @@ fun DashboardScreen(
                             containerColor = stockoraLavenderChipBg(),
                             contentColor = stockoraLavenderTextColor()
                         )
-                        if (snapshot.pendingOfflineCount > 0) {
+                        if (snapshot.pendingOfflineCount > 0 || !isNetworkOnline || snapshot.cloudSyncError != null) {
                             TextButton(
-                                onClick = onSyncNow,
+                                onClick = if (snapshot.cloudSyncError != null) onRetrySync else onSyncNow,
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(strings.syncNow)
+                                Text(if (snapshot.cloudSyncError != null) "Retry" else strings.syncNow)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isNetworkOnline || snapshot.isUsingLocalCacheFallback || snapshot.cloudSyncError != null) {
+            item {
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = stockoraWarningBg(),
+                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline_recovery_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (isNetworkOnline) Icons.Default.SyncProblem else Icons.Default.CloudOff,
+                            contentDescription = null,
+                            tint = stockoraWarningColor()
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (!isNetworkOnline) {
+                                    "Offline Mode — Local Room Data Active"
+                                } else if (snapshot.cloudSyncError != null) {
+                                    "Cloud Sync Delayed — Local Data Loaded"
+                                } else {
+                                    "Loaded from Local Room Cache"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = stockoraWarningColor()
+                            )
+                            Text(
+                                text = snapshot.cloudSyncError ?: "All queued changes will automatically sync to Firestore when online.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = onRetrySync,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.Bold, color = stockoraWarningColor())
                         }
                     }
                 }

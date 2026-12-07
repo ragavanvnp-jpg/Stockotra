@@ -103,4 +103,25 @@ interface StockoraDao {
 
     @Query("DELETE FROM cached_warehouse_stock WHERE companyId = :companyId")
     suspend fun clearCachedWarehouseStock(companyId: String)
+
+    @Query("SELECT * FROM cached_workspace WHERE userId = :userId LIMIT 1")
+    fun observeCachedWorkspace(userId: String): Flow<CachedWorkspaceEntity?>
+
+    @Query("SELECT * FROM cached_workspace WHERE userId = :userId LIMIT 1")
+    suspend fun getCachedWorkspace(userId: String): CachedWorkspaceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedWorkspace(entity: CachedWorkspaceEntity)
+
+    @Query("UPDATE offline_queue SET syncState = 'PENDING', lastError = 'Recovered interrupted sync' WHERE companyId = :companyId AND syncState = 'SYNCING'")
+    suspend fun recoverStuckSyncingQueue(companyId: String): Int
+
+    @Query("UPDATE offline_queue SET syncState = 'PENDING', lastError = 'Recovered interrupted sync' WHERE syncState = 'SYNCING'")
+    suspend fun recoverAllStuckSyncingQueue(): Int
+
+    @Query("UPDATE offline_attendance_punches SET syncState = 'PENDING_VERIFICATION' WHERE companyId = :companyId AND syncState = 'SYNCING'")
+    suspend fun recoverStuckSyncingAttendance(companyId: String): Int
+
+    @Query("UPDATE offline_delivery_updates SET syncState = 'PENDING' WHERE companyId = :companyId AND syncState = 'SYNCING'")
+    suspend fun recoverStuckSyncingDeliveries(companyId: String): Int
 }

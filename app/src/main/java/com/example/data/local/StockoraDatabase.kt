@@ -6,6 +6,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 
 @Database(
     entities = [
@@ -15,9 +18,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedCustomerEntity::class,
         OfflineDeliveryUpdateEntity::class,
         SyncCursorEntity::class,
-        CachedWarehouseStockEntity::class
+        CachedWarehouseStockEntity::class,
+        CachedWorkspaceEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class StockoraDatabase : RoomDatabase() {
@@ -150,6 +154,25 @@ abstract class StockoraDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_workspace` (
+                        `userId` TEXT NOT NULL PRIMARY KEY,
+                        `activeCompanyId` TEXT,
+                        `userProfileJson` TEXT NOT NULL,
+                        `companiesJson` TEXT NOT NULL,
+                        `membersJson` TEXT NOT NULL,
+                        `categoriesJson` TEXT NOT NULL,
+                        `locationsJson` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: StockoraDatabase? = null
 
@@ -159,10 +182,23 @@ abstract class StockoraDatabase : RoomDatabase() {
                     context.applicationContext,
                     StockoraDatabase::class.java,
                     "stockora_offline.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = false)
                     .build()
                     .also { INSTANCE = it }
+            }
+        }
+
+        fun configureFirestorePersistence(db: FirebaseFirestore) {
+            runCatching {
+                val settings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(
+                        PersistentCacheSettings.newBuilder()
+                            .setSizeBytes(100L * 1024L * 1024L)
+                            .build()
+                    )
+                    .build()
+                db.firestoreSettings = settings
             }
         }
     }

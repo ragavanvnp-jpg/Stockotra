@@ -143,3 +143,15 @@ data class CachedWarehouseStockEntity(
     val quantity: Long,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "cached_workspace")
+data class CachedWorkspaceEntity(
+    @PrimaryKey val userId: String,
+    val activeCompanyId: String?,
+    val userProfileJson: String,
+    val companiesJson: String,
+    val membersJson: String,
+    val categoriesJson: String,
+    val locationsJson: String,
+    val updatedAtEpochMs: Long = System.currentTimeMillis()
+)

@@ -97,11 +97,17 @@ class StockoraSyncWorker(
         val deviceMeta = DeviceIdentityHelper.getDeviceMetadata(applicationContext)
 
         return@withContext try {
+            repo.recoverStuckSyncingRows()
             // Verify device isn't blocked or revoked and load user's companies
-            val companiesSnap = db.collection("companies")
-                .whereArrayContains("memberUids", uid)
-                .get()
-                .await()
+            val companiesSnap = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                db.collection("companies")
+                    .whereArrayContains("memberUids", uid)
+                    .get()
+                    .await()
+            } ?: run {
+                com.example.core.diagnostics.StockoraDiagnostics.recordError("SyncWorker", "Timed out querying companies")
+                return@withContext if (runAttemptCount < 4) Result.retry() else Result.failure()
+            }
             val companies = companiesSnap.toObjects(
                 CompanyDoc::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE

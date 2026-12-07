@@ -152,6 +152,22 @@ fun AuthScreen(
         )
     }
 
+    LaunchedEffect(isLoading) {
+        if (isLoading) {
+            delay(20_000L)
+            if (isLoading) {
+                isLoading = false
+                authFailure = com.example.ui.auth.AuthFailureDetails(
+                    stage = com.example.ui.auth.AuthStage.D_FIREBASE_SIGNIN_STARTED,
+                    errorCode = "AUTH_WATCHDOG_TIMEOUT",
+                    title = "Sign-In Request Timed Out",
+                    message = "Sign-in took too long to respond. Please check your internet connection and tap Sign in with Google to retry.",
+                    trace = com.example.ui.auth.AuthDiagnosticLogger.events.value
+                )
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing
