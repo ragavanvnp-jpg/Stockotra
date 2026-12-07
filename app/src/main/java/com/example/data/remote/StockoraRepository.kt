@@ -50,12 +50,12 @@ open class StockoraRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing STOCKORA.")
     }
 
-    open fun isNetworkConnected(): Boolean {
+    open fun isNetworkConnected(): Boolean = runCatching {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
     open fun observeConnectivity(): Flow<Boolean> =
         com.example.core.sync.StockoraSyncCoordinator.observeConnectivity(appContext)

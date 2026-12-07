@@ -180,4 +180,36 @@ class MainActivityStartupTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    @Config(qualifiers = "xxxhdpi")
+    fun `xxxhdpi launch keeps hero banner and icon drawables unscaled in drawable-nodpi`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.img_hero_banner, opts)
+        assertTrue(
+            "img_hero_banner must not scale 4x on xxxhdpi (width=${opts.outWidth})",
+            opts.outWidth in 1..2048
+        )
+        android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.img_stockora_icon, opts)
+        assertTrue(
+            "img_stockora_icon must not scale 4x on xxxhdpi (width=${opts.outWidth})",
+            opts.outWidth in 1..2048
+        )
+
+        StockoraDiagnostics.resetForTests()
+        ensureTestFirebaseApp(context)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(400L)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
+        } finally {
+            controller.pause().stop().destroy()
+            StockoraDiagnostics.resetForTests()
+        }
+    }
 }

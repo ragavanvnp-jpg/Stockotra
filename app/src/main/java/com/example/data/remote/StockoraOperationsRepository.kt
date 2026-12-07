@@ -34,12 +34,12 @@ class StockoraOperationsRepository(
         auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Google Sign-In session required.")
 
-    fun isNetworkConnected(): Boolean {
+    fun isNetworkConnected(): Boolean = runCatching {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
     private inline fun <reified T> observeSubcollection(
         companyId: String,

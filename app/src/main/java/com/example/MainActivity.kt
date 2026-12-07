@@ -132,10 +132,12 @@ class MainActivity : ComponentActivity() {
         runCatching { StockoraDiagnostics.init(this) }
         configureAppCheck(this, intent)
         val charcoalColor = android.graphics.Color.parseColor("#171717")
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(charcoalColor),
-            navigationBarStyle = SystemBarStyle.dark(charcoalColor)
-        )
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(charcoalColor),
+                navigationBarStyle = SystemBarStyle.dark(charcoalColor)
+            )
+        }
         setContent {
             StockoraRootApp()
         }
@@ -382,10 +384,12 @@ private fun AuthenticatedWorkspaceShell(
     LaunchedEffect(useDarkTheme) {
         val activity = context as? ComponentActivity ?: return@LaunchedEffect
         val barColor = if (useDarkTheme) CharcoalBlack.toArgb() else LightGreyBg.toArgb()
-        activity.enableEdgeToEdge(
-            statusBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb()),
-            navigationBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb())
-        )
+        runCatching {
+            activity.enableEdgeToEdge(
+                statusBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb()),
+                navigationBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb())
+            )
+        }
     }
 
     val layoutDir = if (activeLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr

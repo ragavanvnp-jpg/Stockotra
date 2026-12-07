@@ -18,17 +18,19 @@ import kotlinx.coroutines.sync.Mutex
 object StockoraSyncCoordinator {
     val syncMutex = Mutex()
 
-    fun isOnlineNow(context: Context): Boolean {
+    fun isOnlineNow(context: Context): Boolean = runCatching {
         val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
         val active = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
     fun observeConnectivity(context: Context): Flow<Boolean> = callbackFlow {
         val appCtx = context.applicationContext
-        val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val cm = runCatching {
+            appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
         trySend(isOnlineNow(appCtx))
         if (cm == null) {
             awaitClose {}
@@ -40,7 +42,9 @@ object StockoraSyncCoordinator {
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                trySend(networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                runCatching {
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }.onSuccess { trySend(it) }
             }
 
             override fun onLost(network: Network) {

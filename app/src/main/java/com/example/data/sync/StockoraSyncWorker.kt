@@ -48,8 +48,8 @@ object StockoraSyncScheduler {
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(IMMEDIATE_WORK_NAME, ExistingWorkPolicy.REPLACE, req)
-        } catch (_: Exception) {
-            // Safe fallback when WorkManager is uninitialized in isolated unit tests
+        } catch (_: Throwable) {
+            // Safe fallback when WorkManager is uninitialized in isolated environments
         }
     }
 
@@ -64,7 +64,7 @@ object StockoraSyncScheduler {
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, req)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Safe fallback in isolated test environments
         }
     }
