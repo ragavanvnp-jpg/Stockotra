@@ -212,4 +212,82 @@ class MainActivityStartupTest {
             StockoraDiagnostics.resetForTests()
         }
     }
+
+    @Test
+    fun `LocalCipherHelper encrypts and decrypts safely under fallback key without AndroidKeyStore`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val encrypted = com.example.core.security.LocalCipherHelper.encryptText(
+            context,
+            """{"tx":"SALE-1001","qty":5}"""
+        )
+        assertNotNull(encrypted)
+        val decrypted = com.example.core.security.LocalCipherHelper.decryptText(
+            context,
+            encrypted?.ciphertextBase64,
+            encrypted?.ivBase64
+        )
+        assertEquals("""{"tx":"SALE-1001","qty":5}""", decrypted)
+    }
+
+    @Test
+    fun `Room full migration v3 to v6 preserves existing offline_queue rows`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_v3_to_v6_test.db"
+        context.deleteDatabase(dbName)
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(3) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `offline_queue` (
+                                `clientOfflineId` TEXT NOT NULL PRIMARY KEY,
+                                `companyId` TEXT NOT NULL,
+                                `referenceNo` TEXT NOT NULL DEFAULT 'TX-1',
+                                `txType` TEXT NOT NULL DEFAULT 'SALE',
+                                `status` TEXT NOT NULL DEFAULT 'POSTED',
+                                `quantity` INTEGER NOT NULL DEFAULT 1,
+                                `unitPrice` REAL NOT NULL DEFAULT 10.0,
+                                `taxAmount` REAL NOT NULL DEFAULT 0.5,
+                                `discountAmount` REAL NOT NULL DEFAULT 0.0,
+                                `totalAmount` REAL NOT NULL DEFAULT 10.5,
+                                `paidAmount` REAL NOT NULL DEFAULT 10.5,
+                                `createdByUid` TEXT NOT NULL DEFAULT 'u1',
+                                `syncState` TEXT NOT NULL DEFAULT 'PENDING',
+                                `attempts` INTEGER NOT NULL DEFAULT 0,
+                                `createdAtEpochMs` INTEGER NOT NULL DEFAULT 1000
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            "INSERT INTO `offline_queue` (`clientOfflineId`, `companyId`, `referenceNo`) VALUES ('off_999', 'cmp_prod', 'INV-999')"
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        try {
+            val db = helper.writableDatabase
+            StockoraDatabase.MIGRATION_3_4.migrate(db)
+            StockoraDatabase.MIGRATION_4_5.migrate(db)
+            StockoraDatabase.MIGRATION_5_6.migrate(db)
+
+            db.query("SELECT `clientOfflineId`, `companyId`, `referenceNo`, `deviceId` FROM `offline_queue`").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("off_999", cursor.getString(0))
+                assertEquals("cmp_prod", cursor.getString(1))
+                assertEquals("INV-999", cursor.getString(2))
+                assertEquals("unknown_device", cursor.getString(3))
+            }
+            db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='cached_workspace'").use { c ->
+                assertTrue(c.moveToFirst())
+            }
+        } finally {
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

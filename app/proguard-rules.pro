@@ -24,3 +24,14 @@
     @com.google.firebase.firestore.DocumentId <fields>;
     @com.google.firebase.firestore.ServerTimestamp <fields>;
 }
+
+# Preserve Application & WorkManager Worker classes instantiated via reflection
+-keep class com.example.StockoraApplication { *; }
+-keep class com.example.MainActivity { *; }
+-keep class com.example.data.sync.StockoraSyncWorker { *; }
+
+# Preserve Firebase App Check & reCAPTCHA Enterprise provider classes in Release
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-dontwarn com.google.android.recaptcha.**
+

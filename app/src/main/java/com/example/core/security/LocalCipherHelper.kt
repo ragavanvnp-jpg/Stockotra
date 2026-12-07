@@ -40,7 +40,7 @@ object LocalCipherHelper {
                 ciphertextBase64 = Base64.encodeToString(encrypted, Base64.NO_WRAP),
                 ivBase64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -55,7 +55,7 @@ object LocalCipherHelper {
             cipher.init(Cipher.DECRYPT_MODE, key, spec)
             val decrypted = cipher.doFinal(Base64.decode(ciphertextBase64, Base64.NO_WRAP))
             String(decrypted, Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -79,8 +79,8 @@ object LocalCipherHelper {
                     .build()
             )
             keyGen.generateKey()
-        } catch (_: Exception) {
-            // Headless JVM / Robolectric fallback when AndroidKeyStore provider is not registered
+        } catch (_: Throwable) {
+            // Headless JVM / Robolectric / OEM HAL failure fallback
             getOrCreateJvmFallbackKey(context)
         }
     }
