@@ -258,41 +258,6 @@ class StockoraViewModel(
     @Volatile
     private var lastPersistedWorkspaceKey: String = ""
 
-    init {
-        StockoraDiagnostics.markStartupBegin("Opening workspace")
-        StockoraDiagnostics.recordStage(StartupSyncStage.LOCAL_CACHE_LOADING, "Reading cached workspace and offline queue")
-
-        viewModelScope.launch {
-            runCatching { repository.recoverStuckSyncingRows() }
-        }
-
-        viewModelScope.launch {
-            runBackendVerificationAsync()
-        }
-
-        // Real-time connectivity monitor & automatic background sync when internet returns
-        viewModelScope.launch {
-            var previouslyOnline = _isOnline.value
-            repository.observeConnectivity().collect { online ->
-                _isOnline.value = online
-                if (online) {
-                    StockoraDiagnostics.recordStage(StartupSyncStage.CLOUD_SYNCING, "Network available; checking pending sync items")
-                    if (!previouslyOnline) {
-                        _retryTrigger.value += 1
-                    }
-                    val currentSnapshot = (uiState.value as? UiState.Success)?.data
-                    val comp = currentSnapshot?.activeCompany
-                    if (comp != null && currentSnapshot.pendingOfflineCount > 0) {
-                        syncOfflineQueue(comp, currentSnapshot.deliveries)
-                    }
-                } else {
-                    StockoraDiagnostics.recordStage(StartupSyncStage.OFFLINE_MODE, "Internet unavailable; operating on local database")
-                }
-                previouslyOnline = online
-            }
-        }
-    }
-
     private suspend fun runBackendVerificationAsync() {
         com.example.ui.auth.AuthDiagnosticLogger.recordStage(
             com.example.ui.auth.AuthStage.G_BACKEND_AUTH_STARTED,
@@ -540,6 +505,45 @@ class StockoraViewModel(
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = UiState.Loading
         )
+
+    init {
+        StockoraDiagnostics.markStartupBegin("Opening workspace")
+        StockoraDiagnostics.recordStage(StartupSyncStage.LOCAL_CACHE_LOADING, "Reading cached workspace and offline queue")
+
+        viewModelScope.launch {
+            runCatching { repository.recoverStuckSyncingRows() }
+        }
+
+        viewModelScope.launch {
+            runBackendVerificationAsync()
+        }
+
+        startConnectivityMonitor()
+    }
+
+    private fun startConnectivityMonitor() {
+        // Real-time connectivity monitor & automatic background sync when internet returns
+        viewModelScope.launch {
+            var previouslyOnline = _isOnline.value
+            repository.observeConnectivity().collect { online ->
+                _isOnline.value = online
+                if (online) {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.CLOUD_SYNCING, "Network available; checking pending sync items")
+                    if (!previouslyOnline) {
+                        _retryTrigger.value += 1
+                    }
+                    val currentSnapshot = (uiState.value as? UiState.Success)?.data
+                    val comp = currentSnapshot?.activeCompany
+                    if (comp != null && currentSnapshot.pendingOfflineCount > 0) {
+                        syncOfflineQueue(comp, currentSnapshot.deliveries)
+                    }
+                } else {
+                    StockoraDiagnostics.recordStage(StartupSyncStage.OFFLINE_MODE, "Internet unavailable; operating on local database")
+                }
+                previouslyOnline = online
+            }
+        }
+    }
 
     private fun fallbackUserProfile(): UserProfileDoc = UserProfileDoc(
         id = currentUserId,

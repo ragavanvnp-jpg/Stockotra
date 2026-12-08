@@ -3,15 +3,26 @@ package com.example
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.diagnostics.StockoraDiagnostics
 import com.example.data.local.StockoraDatabase
+import com.example.data.remote.StockoraRepository
+import com.example.domain.model.CompanyDoc
+import com.example.domain.model.UserProfileDoc
 import com.example.ui.auth.configureAppCheck
+import com.example.ui.viewmodel.StockoraViewModel
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -293,6 +304,60 @@ class MainActivityStartupTest {
         } finally {
             helper.close()
             context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `StockoraViewModel init does not throw NullPointerException when observeConnectivity emits true synchronously on Main thread`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        StockoraDiagnostics.resetForTests()
+        ensureTestFirebaseApp(context)
+
+        val memDb = Room.inMemoryDatabaseBuilder(context, StockoraDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val onlineSyncRepo = object : StockoraRepository(
+                db = FirebaseFirestore.getInstance(),
+                dao = memDb.stockoraDao(),
+                appContext = context,
+                auth = FirebaseAuth.getInstance()
+            ) {
+                override fun isNetworkConnected(): Boolean = true
+
+                override fun observeConnectivity(): Flow<Boolean> = callbackFlow {
+                    trySend(true)
+                    awaitClose {}
+                }
+
+                override suspend fun verifyBackendSessionAndCheckAdmin(userId: String): Boolean = false
+
+                override suspend fun ensureUserProfile(
+                    displayName: String,
+                    email: String?,
+                    languageCode: String
+                ): Result<UserProfileDoc> = Result.success(UserProfileDoc(id = userIdOrDefault(), userId = userIdOrDefault()))
+
+                private fun userIdOrDefault() = "uid_online_test"
+
+                override fun observeUserProfile(userId: String): Flow<UserProfileDoc?> = flowOf(null)
+
+                override fun observeCompaniesForUser(userId: String): Flow<List<CompanyDoc>> = flowOf(emptyList())
+            }
+
+            val viewModel = StockoraViewModel(
+                repository = onlineSyncRepo,
+                currentUserId = "uid_online_test",
+                currentUserEmail = "tester@stockora.app",
+                currentUserDisplayName = "Online Tester"
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(viewModel.isOnline.value)
+            assertNotNull(viewModel.uiState.value)
+            assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
+        } finally {
+            memDb.close()
+            StockoraDiagnostics.resetForTests()
         }
     }
 }

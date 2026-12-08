@@ -106,7 +106,11 @@ private sealed interface StartupDependenciesResult {
     data class Ready(
         val auth: FirebaseAuth,
         val db: FirebaseFirestore,
-        val database: StockoraDatabase
+        val database: StockoraDatabase,
+        val coreRepo: StockoraRepository,
+        val opsRepo: StockoraOperationsRepository,
+        val entRepo: StockoraEnterpriseRepository,
+        val saasRepo: StockoraSaasAdminRepository
     ) : StartupDependenciesResult
 
     data class Failed(val message: String) : StartupDependenciesResult
@@ -267,14 +271,24 @@ private fun AuthenticatedWorkspaceShell(
 
     val dependenciesResult = remember(context, currentUserId, dependencyRetryNonce) {
         try {
+            val appCtx = context.applicationContext
             val auth = safeResolveFirebaseAuth(context)
                 ?: error("Firebase Authentication service is not ready.")
             val databaseId = context.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId).also {
                 StockoraDatabase.configureFirestorePersistence(it)
             }
-            val database = StockoraDatabase.getInstance(context.applicationContext)
-            StartupDependenciesResult.Ready(auth = auth, db = db, database = database)
+            val database = StockoraDatabase.getInstance(appCtx)
+            val dao = database.stockoraDao()
+            StartupDependenciesResult.Ready(
+                auth = auth,
+                db = db,
+                database = database,
+                coreRepo = StockoraRepository(db = db, dao = dao, appContext = appCtx, auth = auth),
+                opsRepo = StockoraOperationsRepository(db = db, dao = dao, appContext = appCtx, auth = auth),
+                entRepo = StockoraEnterpriseRepository(db = db, dao = dao, appContext = appCtx, auth = auth),
+                saasRepo = StockoraSaasAdminRepository(db = db, appContext = appCtx, auth = auth)
+            )
         } catch (t: Throwable) {
             val msg = "Startup dependency initialization failed (${t::class.java.simpleName}): ${t.localizedMessage ?: "unknown"}"
             StockoraDiagnostics.recordError("StartupInit", msg, t)
@@ -322,35 +336,13 @@ private fun AuthenticatedWorkspaceShell(
         key = "${currentUserId}_$dependencyRetryNonce",
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val dao = readyDeps.database.stockoraDao()
-                val repo = StockoraRepository(
-                    db = readyDeps.db,
-                    dao = dao,
-                    appContext = app,
-                    auth = readyDeps.auth
-                )
-                val opsRepo = StockoraOperationsRepository(
-                    db = readyDeps.db,
-                    dao = dao,
-                    appContext = app,
-                    auth = readyDeps.auth
-                )
-                val entRepo = StockoraEnterpriseRepository(
-                    db = readyDeps.db,
-                    dao = dao,
-                    appContext = app,
-                    auth = readyDeps.auth
-                )
                 StockoraViewModel(
-                    repository = repo,
+                    repository = readyDeps.coreRepo,
                     currentUserId = currentUserId,
                     currentUserEmail = currentUserEmail,
                     currentUserDisplayName = currentUserDisplayName,
-                    opsRepository = opsRepo,
-                    enterpriseRepository = entRepo
+                    opsRepository = readyDeps.opsRepo,
+                    enterpriseRepository = readyDeps.entRepo
                 )
             }
         }
@@ -361,32 +353,12 @@ private fun AuthenticatedWorkspaceShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dao = readyDeps.database.stockoraDao()
                 StockoraSaasViewModel(
                     appContext = app,
-                    coreRepo = StockoraRepository(
-                        db = readyDeps.db,
-                        dao = dao,
-                        appContext = app,
-                        auth = readyDeps.auth
-                    ),
-                    opsRepo = StockoraOperationsRepository(
-                        db = readyDeps.db,
-                        dao = dao,
-                        appContext = app,
-                        auth = readyDeps.auth
-                    ),
-                    entRepo = StockoraEnterpriseRepository(
-                        db = readyDeps.db,
-                        dao = dao,
-                        appContext = app,
-                        auth = readyDeps.auth
-                    ),
-                    saasRepo = StockoraSaasAdminRepository(
-                        db = readyDeps.db,
-                        appContext = app,
-                        auth = readyDeps.auth
-                    ),
+                    coreRepo = readyDeps.coreRepo,
+                    opsRepo = readyDeps.opsRepo,
+                    entRepo = readyDeps.entRepo,
+                    saasRepo = readyDeps.saasRepo,
                     currentUserId = currentUserId
                 )
             }

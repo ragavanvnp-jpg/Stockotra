@@ -39,7 +39,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.diagnostics.StockoraDiagnostics
 import com.example.core.i18n.LocalStockoraStrings
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.IndustryType
@@ -139,6 +141,7 @@ fun AuthScreen(
         runCatching { CredentialManager.create(context) }.getOrNull()
     }
 
+    val diagnosticsReport by StockoraDiagnostics.report.collectAsStateWithLifecycle()
     var isLoading by remember { mutableStateOf(false) }
     var authFailure by remember { mutableStateOf<com.example.ui.auth.AuthFailureDetails?>(null) }
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -296,6 +299,44 @@ fun AuthScreen(
                             text = "Retail, Wholesale, Distribution, Manufacturing, Construction, Automotive, FMCG & Warehousing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            diagnosticsReport.lastFatalCrash?.let { previousCrash ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = stockoraWarningBg(),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("previous_crash_diagnostics_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Previous Session Crash Log",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = stockoraWarningColor()
+                            )
+                            TextButton(
+                                onClick = { StockoraDiagnostics.clearLastFatalCrash() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Dismiss", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        Text(
+                            text = previousCrash,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
