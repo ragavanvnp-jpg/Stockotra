@@ -23,6 +23,8 @@ data class SaasAdminSnapshot(
     val syncCursors: List<SyncCursorEntity> = emptyList(),
     val devices: List<CompanyDeviceDoc> = emptyList(),
     val subscriptions: List<SubscriptionDoc> = emptyList(),
+    val checkoutSessions: List<CheckoutSessionDoc> = emptyList(),
+    val subscriptionInvoices: List<SubscriptionInvoiceDoc> = emptyList(),
     val supportGrants: List<SupportAccessGrantDoc> = emptyList(),
     val backupRecords: List<BackupRecordDoc> = emptyList(),
     val customDomains: List<CustomDomainDoc> = emptyList(),
@@ -58,10 +60,14 @@ class StockoraSaasViewModel(
     private val _pendingRestorePreview = MutableStateFlow<DecryptedBackupSummary?>(null)
     val pendingRestorePreview: StateFlow<DecryptedBackupSummary?> = _pendingRestorePreview.asStateFlow()
 
+    private val _activeCheckoutSession = MutableStateFlow<CheckoutSessionDoc?>(null)
+    val activeCheckoutSession: StateFlow<CheckoutSessionDoc?> = _activeCheckoutSession.asStateFlow()
+
     fun setActiveCompany(company: CompanyDoc?, actorName: String) {
         val cid = company?.id
         if (_activeCompanyId.value != cid) {
             _activeCompanyId.value = cid
+            _activeCheckoutSession.value = null
             if (cid != null) {
                 refreshLocalBackupList(cid)
                 viewModelScope.launch {
@@ -78,6 +84,8 @@ class StockoraSaasViewModel(
             val fCursors = coreRepo.observeSyncCursors(cid).catch { emit(emptyList()) }
             val fDevices = saasRepo.observeDevices(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fSubs = saasRepo.observeSubscriptions(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
+            val fCheckouts = saasRepo.observeCheckoutSessions(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
+            val fInvoices = saasRepo.observeSubscriptionInvoices(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fGrants = saasRepo.observeSupportGrants(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fBackups = saasRepo.observeBackupRecords(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fDomains = saasRepo.observeCustomDomains(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
@@ -85,12 +93,15 @@ class StockoraSaasViewModel(
 
             combine(
                 combine(fCursors, fDevices, fSubs, fGrants) { c, d, s, g -> QuadA(c, d, s, g) },
-                combine(fBackups, fDomains, fAnn) { b, dm, a -> TripleB(b, dm, a) }
-            ) { a, b ->
+                combine(fBackups, fDomains, fAnn) { b, dm, a -> TripleB(b, dm, a) },
+                combine(fCheckouts, fInvoices) { chk, inv -> PairC(chk, inv) }
+            ) { a, b, c ->
                 SaasAdminSnapshot(
                     syncCursors = a.cursors,
                     devices = a.devices,
                     subscriptions = a.subs,
+                    checkoutSessions = c.checkouts,
+                    subscriptionInvoices = c.invoices,
                     supportGrants = a.grants,
                     backupRecords = b.backups,
                     customDomains = b.domains,
@@ -113,8 +124,14 @@ class StockoraSaasViewModel(
         val announcements: List<AnnouncementDoc>
     )
 
+    private data class PairC(
+        val checkouts: List<CheckoutSessionDoc>,
+        val invoices: List<SubscriptionInvoiceDoc>
+    )
+
     fun clearBanner() { _saasBanner.value = null }
     fun clearRestorePreview() { _pendingRestorePreview.value = null }
+    fun clearActiveCheckoutSession() { _activeCheckoutSession.value = null }
 
     fun refreshLocalBackupList(companyId: String) {
         _localBackupFiles.value = EncryptedBackupManager.listPrivateBackupFiles(appContext, companyId)
@@ -140,19 +157,84 @@ class StockoraSaasViewModel(
         }
     }
 
-    fun updateSubscription(
+    fun activateFreeTrial(company: CompanyDoc, actorName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.activateEligibleFreeTrial(company, actorName)
+            _isBusy.value = false
+            res.onSuccess { sub ->
+                val exp = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+                    plan = UaeSubscriptionPlan.FREE_TRIAL,
+                    expiryEpochMs = sub.expiryEpochMs,
+                    dateFormat = company.dateFormat
+                )
+                _saasBanner.value = "30-day free trial activated (expires $exp)."
+            }.onFailure {
+                _saasBanner.value = it.localizedMessage ?: "Unable to activate 30-day free trial."
+            }
+        }
+    }
+
+    fun startSecureCheckout(
         company: CompanyDoc,
-        plan: SubscriptionPlan,
-        billingCycle: String,
-        targetStatus: TenantStatus,
-        actorName: String
+        plan: UaeSubscriptionPlan,
+        actorName: String,
+        onCheckoutUrlReady: (String) -> Unit
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = saasRepo.updateCompanySubscription(company, plan, billingCycle, targetStatus, actorName)
+            val res = saasRepo.startSecureCheckout(company, plan, actorName)
             _isBusy.value = false
-            res.onSuccess { _saasBanner.value = "Subscription updated: ${plan.label} (${targetStatus.label})." }
-                .onFailure { _saasBanner.value = it.localizedMessage ?: "Subscription update failed." }
+            res.onSuccess { session ->
+                _activeCheckoutSession.value = session
+                _saasBanner.value = "Checkout created for ${plan.displayName} (${plan.formattedPriceAed()}). Complete payment in browser, then verify."
+                session.checkoutUrl?.let(onCheckoutUrlReady)
+            }.onFailure {
+                _saasBanner.value = it.localizedMessage ?: "Unable to initialize secure payment checkout."
+            }
+        }
+    }
+
+    fun verifyCheckoutPayment(company: CompanyDoc, sessionId: String, actorName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.verifyCheckoutPayment(company, sessionId, actorName)
+            _isBusy.value = false
+            res.onSuccess { invNo ->
+                _activeCheckoutSession.value = null
+                _saasBanner.value = "Payment verified securely ($invNo). Subscription activated."
+            }.onFailure {
+                _saasBanner.value = it.localizedMessage ?: "Payment not yet verified."
+            }
+        }
+    }
+
+    fun cancelPendingCheckoutSession(company: CompanyDoc, sessionId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.cancelPendingCheckoutSession(company, sessionId)
+            _isBusy.value = false
+            res.onSuccess {
+                if (_activeCheckoutSession.value?.id == sessionId) {
+                    _activeCheckoutSession.value = null
+                }
+                _saasBanner.value = "Pending checkout session cancelled."
+            }.onFailure {
+                _saasBanner.value = it.localizedMessage ?: "Failed to cancel checkout session."
+            }
+        }
+    }
+
+    fun cancelRecurringAutoRenew(company: CompanyDoc, currentSub: SubscriptionDoc, actorName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.cancelRecurringAutoRenew(company, currentSub, actorName)
+            _isBusy.value = false
+            res.onSuccess {
+                _saasBanner.value = "Auto-renewal disabled. Access remains active until expiry."
+            }.onFailure {
+                _saasBanner.value = it.localizedMessage ?: "Unable to update auto-renewal."
+            }
         }
     }
 

@@ -111,9 +111,10 @@ test("Multi-tenant isolation: cross-tenant read, list, and write are strictly de
       industryType: "RETAIL",
       ownerId: ALICE_UID,
       memberUids: [ALICE_UID],
-      status: "ACTIVE",
-      subscriptionPlan: "ENTERPRISE",
-      currencyCode: "USD",
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      currencyCode: "AED",
       taxRatePercent: 5.0,
       languageCode: "en",
       enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "SALES"],
@@ -278,9 +279,10 @@ test("Audit logs are strictly immutable; ghost fields, @DocumentId id key, and f
       industryType: "RETAIL",
       ownerId: ALICE_UID,
       memberUids: [ALICE_UID],
-      status: "ACTIVE",
-      subscriptionPlan: "ENTERPRISE",
-      currencyCode: "USD",
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      currencyCode: "AED",
       taxRatePercent: 5.0,
       languageCode: "en",
       enabledModules: ["DASHBOARD"],
@@ -362,9 +364,10 @@ test("Email address alone never grants Super Admin or cross-tenant access", asyn
       industryType: "RETAIL",
       ownerId: ALICE_UID,
       memberUids: [ALICE_UID],
-      status: "ACTIVE",
-      subscriptionPlan: "ENTERPRISE",
-      currencyCode: "USD",
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      currencyCode: "AED",
       taxRatePercent: 5.0,
       languageCode: "en",
       enabledModules: ["DASHBOARD"],
@@ -744,20 +747,20 @@ test("v4 SaaS: 21 languages, 6 subscription tiers, v4 Product/Category fields, a
   const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
   const superDb = testEnv.authenticatedContext(SUPER_UID, { superAdmin: true }).firestore();
 
-  // Create company with v4 language ('ja'), v4 plan ('PROFESSIONAL'), and v4 fields
+  // Create company with v4 language ('ja'), 30-day free trial, and v4 fields
   await assertSucceeds(
     ownerDb.collection("companies").doc("cmp_v4").set({
       name: "Tokyo Global Trading KK",
       industryType: "WHOLESALE",
       ownerId: OWNER_UID,
       memberUids: [OWNER_UID],
-      status: "ACTIVE",
-      subscriptionPlan: "PROFESSIONAL",
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
       currencyCode: "JPY",
       taxRatePercent: 10.0,
       languageCode: "ja",
       enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "SALES", "PURCHASES"],
-      billingCycle: "YEARLY",
+      billingCycle: "TRIAL_30D",
       subscriptionExpiresAtEpochMs: Date.now() + 86400000 * 30,
       driveBackupSchedule: "DAILY",
       createdAt: t,
@@ -995,8 +998,9 @@ test("v4 SaaS: Devices, Subscriptions, Encrypted Backups, Custom Domains, and No
       updatedAt: t,
     })
   );
-  // Owner can still renew subscription back to ACTIVE
-  await assertSucceeds(
+  // Owner CANNOT self-confirm a paid ACTIVE subscription directly from client SDK (anti-tamper protection),
+  // but CAN create a pending checkout session and backend/SuperAdmin CAN activate verified plans.
+  await assertFails(
     ownerDb.collection("companies").doc("cmp_v4b").collection("subscriptions").doc("current").set({
       companyId: "cmp_v4b",
       planCode: "ENTERPRISE",
@@ -1006,8 +1010,51 @@ test("v4 SaaS: Devices, Subscriptions, Encrypted Backups, Custom Domains, and No
       expiryEpochMs: Date.now() + 86400000 * 365,
       gracePeriodDays: 7,
       autoRenew: true,
-      priceAmount: 1990.0,
-      currencyCode: "USD",
+      priceAmount: 79.0,
+      currencyCode: "AED",
+      maxUsers: 500,
+      maxBranches: 100,
+      maxDevices: 250,
+      maxStorageMb: 102400,
+      renewalReminderSent: false,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_v4b").collection("checkoutSessions").doc("chk_v4b_1").set({
+      companyId: "cmp_v4b",
+      requestedByUid: OWNER_UID,
+      requestedByName: "Owner",
+      billingCycle: "YEARLY",
+      planCode: "ENTERPRISE",
+      amountAed: 79.0,
+      vatAmountAed: 3.76,
+      currencyCode: "AED",
+      isRecurring: true,
+      verificationStatus: "PENDING_VERIFICATION",
+      paymentProvider: "STRIPE",
+      proposedExpiryEpochMs: Date.now() + 86400000 * 365,
+      lifetimeAccess: false,
+      memberUids: members,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  const superAdminDb = testEnv.authenticatedContext("v4b_super", { superAdmin: true }).firestore();
+  await assertSucceeds(
+    superAdminDb.collection("companies").doc("cmp_v4b").collection("subscriptions").doc("current").set({
+      companyId: "cmp_v4b",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 86400000 * 365,
+      gracePeriodDays: 7,
+      autoRenew: true,
+      priceAmount: 79.0,
+      currencyCode: "AED",
       maxUsers: 500,
       maxBranches: 100,
       maxDevices: 250,
@@ -1194,6 +1241,324 @@ test("v5 Update 3: Admin-only QR creation/retirement, warehouseStock balances, i
     })
   );
 });
+
+test("UAE Launch Pricing: single-use 30-day trial, server-verified billing, 5Y/7Y/Lifetime no-auto-renew, and immutable invoices", async () => {
+  const NEW_USER_UID = "uae_new_user_1";
+  const SUPER_UID = "uae_super_admin";
+  const t = pastTime();
+  const userDb = testEnv.authenticatedContext(NEW_USER_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID, { superAdmin: true }).firestore();
+
+  // 1. New customer creates profile and first workspace on 30-day free trial
+  await assertSucceeds(
+    userDb.collection("userProfiles").doc(NEW_USER_UID).set({
+      userId: NEW_USER_UID,
+      displayName: "Emirates Merchant",
+      languageCode: "en",
+      themeMode: "LIGHT",
+      freeTrialUsed: false,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    userDb.collection("companies").doc("cmp_uae_1").set({
+      name: "Dubai Oasis Trading LLC",
+      industryType: "RETAIL",
+      ownerId: NEW_USER_UID,
+      memberUids: [NEW_USER_UID],
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      subscriptionExpiresAtEpochMs: Date.now() + 86400000 * 30,
+      lifetimeAccess: false,
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["PRODUCT_MASTER", "QR_BARCODE", "INVENTORY", "SALES", "PURCHASES", "CUSTOMERS", "REPORTS"],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    userDb.collection("companies").doc("cmp_uae_1").collection("subscriptions").doc("current").set({
+      companyId: "cmp_uae_1",
+      planCode: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      status: "TRIAL",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 86400000 * 30,
+      gracePeriodDays: 7,
+      autoRenew: false,
+      lifetimeAccess: false,
+      oneTimePayment: true,
+      priceAmount: 0.0,
+      currencyCode: "AED",
+      verificationStatus: "TRIAL",
+      maxUsers: 50,
+      maxBranches: 15,
+      maxDevices: 25,
+      maxStorageMb: 10240,
+      renewalReminderSent: false,
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    userDb.collection("companies").doc("cmp_uae_1").collection("subscriptionInvoices").doc("inv_trial_30d").set({
+      companyId: "cmp_uae_1",
+      companyName: "Dubai Oasis Trading LLC",
+      invoiceNumber: "INV-TRIAL-UAE001",
+      planCode: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      planTitle: "STOCKORA UAE 30-Day Free Trial",
+      subtotalAed: 0.0,
+      vatRatePercent: 5.0,
+      vatAmountAed: 0.0,
+      totalAed: 0.0,
+      currencyCode: "AED",
+      paymentType: "TRIAL_30D",
+      verificationStatus: "TRIAL",
+      paymentProvider: "STOCKORA_TRIAL",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: Date.now() + 86400000 * 30,
+      lifetimeAccess: false,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning", "Inventory Management", "Sales and Purchase Management", "Customer Management", "Business Reports"],
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+    })
+  );
+  // Lock trial as used on user profile
+  await assertSucceeds(
+    userDb.collection("userProfiles").doc(NEW_USER_UID).update({
+      freeTrialUsed: true,
+      freeTrialCompanyId: "cmp_uae_1",
+      freeTrialUsedAtEpochMs: Date.now() - 500,
+      updatedAt: pastTime(400),
+    })
+  );
+
+  // 2. User CANNOT reset freeTrialUsed back to false or claim a second TRIAL workspace
+  await assertFails(
+    userDb.collection("userProfiles").doc(NEW_USER_UID).update({
+      freeTrialUsed: false,
+      updatedAt: pastTime(300),
+    })
+  );
+  await assertFails(
+    userDb.collection("companies").doc("cmp_uae_2").set({
+      name: "Second Store Trial Cheat",
+      industryType: "RETAIL",
+      ownerId: NEW_USER_UID,
+      memberUids: [NEW_USER_UID],
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["PRODUCT_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  // Creating 2nd workspace as EXPIRED (requiring verified payment) succeeds
+  await assertSucceeds(
+    userDb.collection("companies").doc("cmp_uae_2").set({
+      name: "Second Store Pending Activation",
+      industryType: "RETAIL",
+      ownerId: NEW_USER_UID,
+      memberUids: [NEW_USER_UID],
+      status: "EXPIRED",
+      subscriptionPlan: "ENTERPRISE",
+      billingCycle: "MONTHLY",
+      lifetimeAccess: false,
+      currencyCode: "AED",
+      taxRatePercent: 5.0,
+      languageCode: "en",
+      enabledModules: ["PRODUCT_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // 3. Client CANNOT spoof payment verification on checkoutSessions or write paid ACTIVE status
+  await assertSucceeds(
+    userDb.collection("companies").doc("cmp_uae_1").collection("checkoutSessions").doc("chk_life_1").set({
+      companyId: "cmp_uae_1",
+      requestedByUid: NEW_USER_UID,
+      requestedByName: "Emirates Merchant",
+      billingCycle: "LIFETIME",
+      planCode: "ENTERPRISE",
+      amountAed: 499.0,
+      vatAmountAed: 23.76,
+      currencyCode: "AED",
+      isRecurring: false,
+      verificationStatus: "PENDING_VERIFICATION",
+      paymentProvider: "STRIPE",
+      proposedExpiryEpochMs: 0,
+      lifetimeAccess: true,
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    userDb.collection("companies").doc("cmp_uae_1").collection("checkoutSessions").doc("chk_life_1").update({
+      verificationStatus: "VERIFIED",
+      paymentReference: "fake_client_tx",
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertFails(
+    userDb.collection("companies").doc("cmp_uae_1").update({
+      status: "ACTIVE",
+      billingCycle: "LIFETIME",
+      lifetimeAccess: true,
+      updatedAt: pastTime(200),
+    })
+  );
+  await assertFails(
+    userDb.collection("companies").doc("cmp_uae_1").collection("subscriptionInvoices").doc("inv_fake_paid").set({
+      companyId: "cmp_uae_1",
+      companyName: "Dubai Oasis Trading LLC",
+      invoiceNumber: "INV-FAKE",
+      planCode: "ENTERPRISE",
+      billingCycle: "LIFETIME",
+      planTitle: "Fake Lifetime",
+      subtotalAed: 475.24,
+      vatRatePercent: 5.0,
+      vatAmountAed: 23.76,
+      totalAed: 499.0,
+      currencyCode: "AED",
+      paymentType: "ONE_TIME",
+      verificationStatus: "VERIFIED",
+      paymentProvider: "STRIPE",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: 0,
+      lifetimeAccess: true,
+      includedFeatures: ["Manual Stock Entry"],
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+    })
+  );
+
+  // 4. Verified backend/SuperAdmin rejects invalid autoRenew on 5Y/7Y or non-zero expiry on Lifetime
+  await assertFails(
+    superDb.collection("companies").doc("cmp_uae_1").collection("subscriptions").doc("current").set({
+      companyId: "cmp_uae_1",
+      planCode: "ENTERPRISE",
+      billingCycle: "FIVE_YEAR",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 86400000 * 1825,
+      gracePeriodDays: 7,
+      autoRenew: true, // invalid: 5Y must not auto-renew
+      lifetimeAccess: false,
+      oneTimePayment: true,
+      priceAmount: 249.0,
+      currencyCode: "AED",
+      maxUsers: 9999,
+      maxBranches: 999,
+      maxDevices: 999,
+      maxStorageMb: 102400,
+      renewalReminderSent: false,
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    superDb.collection("companies").doc("cmp_uae_1").collection("subscriptions").doc("current").set({
+      companyId: "cmp_uae_1",
+      planCode: "ENTERPRISE",
+      billingCycle: "LIFETIME",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 86400000 * 365, // invalid: Lifetime must NOT expire
+      gracePeriodDays: 7,
+      autoRenew: false,
+      lifetimeAccess: true,
+      oneTimePayment: true,
+      priceAmount: 499.0,
+      currencyCode: "AED",
+      maxUsers: 9999,
+      maxBranches: 999,
+      maxDevices: 999,
+      maxStorageMb: 102400,
+      renewalReminderSent: false,
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // 5. Verified backend/SuperAdmin CAN activate non-expiring Lifetime (AED 499) + immutable invoice
+  await assertSucceeds(
+    superDb.collection("companies").doc("cmp_uae_1").collection("subscriptions").doc("current").set({
+      companyId: "cmp_uae_1",
+      planCode: "ENTERPRISE",
+      billingCycle: "LIFETIME",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: 0,
+      gracePeriodDays: 7,
+      autoRenew: false,
+      lifetimeAccess: true,
+      oneTimePayment: true,
+      priceAmount: 499.0,
+      currencyCode: "AED",
+      verificationStatus: "VERIFIED",
+      paymentReference: "pi_verified_lifetime_001",
+      invoiceNumber: "INV-LIFE-001",
+      maxUsers: 9999,
+      maxBranches: 999,
+      maxDevices: 999,
+      maxStorageMb: 102400,
+      renewalReminderSent: false,
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("companies").doc("cmp_uae_1").collection("subscriptionInvoices").doc("inv_life_001").set({
+      companyId: "cmp_uae_1",
+      companyName: "Dubai Oasis Trading LLC",
+      invoiceNumber: "INV-LIFE-001",
+      planCode: "ENTERPRISE",
+      billingCycle: "LIFETIME",
+      planTitle: "STOCKORA UAE Lifetime",
+      subtotalAed: 475.24,
+      vatRatePercent: 5.0,
+      vatAmountAed: 23.76,
+      totalAed: 499.0,
+      currencyCode: "AED",
+      paymentType: "ONE_TIME",
+      verificationStatus: "VERIFIED",
+      paymentProvider: "STRIPE",
+      paymentReference: "pi_verified_lifetime_001",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: 0,
+      lifetimeAccess: true,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning", "Inventory Management", "Sales and Purchase Management", "Customer Management", "Business Reports"],
+      memberUids: [NEW_USER_UID],
+      createdAt: t,
+    })
+  );
+  // Invoices are immutable
+  await assertFails(
+    userDb.collection("companies").doc("cmp_uae_1").collection("subscriptionInvoices").doc("inv_life_001").delete()
+  );
+  await assertFails(
+    superDb.collection("companies").doc("cmp_uae_1").collection("subscriptionInvoices").doc("inv_life_001").update({ totalAed: 1.0 })
+  );
+});
+
 
 
 

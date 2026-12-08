@@ -529,6 +529,7 @@ fun CreateWorkspaceDialog(
     isDismissible: Boolean,
     defaultLanguageCode: String,
     isBusy: Boolean,
+    isEligibleForFreeTrial: Boolean = true,
     onDismiss: () -> Unit,
     onCreate: (
         name: String,
@@ -570,6 +571,39 @@ fun CreateWorkspaceDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (isEligibleForFreeTrial) stockoraSuccessBg() else stockoraWarningBg(),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isEligibleForFreeTrial) StatusSuccess.copy(alpha = 0.45f) else StatusWarning.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("create_workspace_trial_notice")
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isEligibleForFreeTrial) {
+                                "30-Day Free Trial Included (AED 0)"
+                            } else {
+                                "Free Trial Already Used • Paid UAE Plan Required"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isEligibleForFreeTrial) stockoraSuccessColor() else stockoraWarningColor()
+                        )
+                        Text(
+                            text = if (isEligibleForFreeTrial) {
+                                "Includes Manual Stock Entry, QR Code Scanning, Inventory, Sales & Purchases, Customer Management, and Business Reports."
+                            } else {
+                                "Additional workspaces start in read-only mode until activated via Monthly (AED 9), Yearly (AED 79), 5 Years (AED 249), 7 Years (AED 349), or Lifetime (AED 499)."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it; validationError = null },
@@ -678,7 +712,9 @@ fun CreateWorkspaceDialog(
                         tagline.trim().ifBlank { null },
                         vatNumber.trim().ifBlank { null },
                         selectedColor,
-                        SaasModule.defaultFor(selectedIndustry)
+                        com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(
+                            SaasModule.defaultFor(selectedIndustry)
+                        )
                     )
                 }
             ) {

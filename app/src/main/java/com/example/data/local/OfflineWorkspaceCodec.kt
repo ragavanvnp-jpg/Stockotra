@@ -57,6 +57,9 @@ object OfflineWorkspaceCodec {
             put("languageCode", p.languageCode)
             put("themeMode", p.themeMode)
             put("dashboardWidgets", JSONArray(p.dashboardWidgets))
+            put("freeTrialUsed", p.freeTrialUsed)
+            putOpt("freeTrialCompanyId", p.freeTrialCompanyId)
+            p.freeTrialUsedAtEpochMs?.let { put("freeTrialUsedAtEpochMs", it) }
         }.toString()
     }
 
@@ -74,7 +77,10 @@ object OfflineWorkspaceCodec {
                 activeCompanyId = o.optStringOrNull("activeCompanyId"),
                 languageCode = o.optString("languageCode", "en"),
                 themeMode = o.optString("themeMode", ThemeMode.LIGHT.name),
-                dashboardWidgets = widgets
+                dashboardWidgets = widgets,
+                freeTrialUsed = o.optBoolean("freeTrialUsed", false),
+                freeTrialCompanyId = o.optStringOrNull("freeTrialCompanyId"),
+                freeTrialUsedAtEpochMs = o.optLong("freeTrialUsedAtEpochMs", 0L).takeIf { it > 0L }
             )
         }.getOrNull()
     }
@@ -98,6 +104,10 @@ object OfflineWorkspaceCodec {
                 putOpt("primaryColorHex", c.primaryColorHex)
                 putOpt("tagline", c.tagline)
                 put("enabledModules", JSONArray(c.enabledModules))
+                c.subscriptionExpiresAtEpochMs?.let { put("subscriptionExpiresAtEpochMs", it) }
+                putOpt("billingCycle", c.billingCycle)
+                put("lifetimeAccess", c.lifetimeAccess)
+                putOpt("lastVerifiedPaymentId", c.lastVerifiedPaymentId)
                 putOpt("companyAddress", c.companyAddress)
                 putOpt("companyPhone", c.companyPhone)
                 putOpt("invoiceHeaderNote", c.invoiceHeaderNote)
@@ -134,6 +144,10 @@ object OfflineWorkspaceCodec {
                             primaryColorHex = o.optStringOrNull("primaryColorHex"),
                             tagline = o.optStringOrNull("tagline"),
                             enabledModules = mods,
+                            subscriptionExpiresAtEpochMs = o.optLong("subscriptionExpiresAtEpochMs", 0L).takeIf { it > 0L },
+                            billingCycle = o.optStringOrNull("billingCycle"),
+                            lifetimeAccess = o.optBoolean("lifetimeAccess", false),
+                            lastVerifiedPaymentId = o.optStringOrNull("lastVerifiedPaymentId"),
                             companyAddress = o.optStringOrNull("companyAddress"),
                             companyPhone = o.optStringOrNull("companyPhone"),
                             invoiceHeaderNote = o.optStringOrNull("invoiceHeaderNote"),

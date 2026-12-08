@@ -56,10 +56,16 @@ data class SubscriptionDoc(
     val expiryEpochMs: Long = 0L,
     val gracePeriodDays: Int = 7,
     val autoRenew: Boolean = true,
+    val lifetimeAccess: Boolean = false,
+    val oneTimePayment: Boolean = false,
     val priceAmount: Double = 0.0,
-    val currencyCode: String = "USD",
+    val currencyCode: String = "AED",
     val paymentProvider: String? = null,
     val externalSubscriptionRef: String? = null,
+    val verificationStatus: String = "VERIFIED",
+    val paymentReference: String? = null,
+    val invoiceNumber: String? = null,
+    val includedFeatures: List<String> = UaeSubscriptionPlan.coreIncludedFeatures,
     val maxUsers: Int = 50,
     val maxBranches: Int = 15,
     val maxDevices: Int = 25,
@@ -69,35 +75,158 @@ data class SubscriptionDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun isExpiredNow(nowMs: Long = System.currentTimeMillis()): Boolean =
-        expiryEpochMs > 0L && nowMs > expiryEpochMs + gracePeriodDays.toLong() * 86_400_000L
+    fun uaePlan(): UaeSubscriptionPlan = UaeSubscriptionPlan.fromBillingCycle(billingCycle, planCode)
 
-    fun daysRemaining(nowMs: Long = System.currentTimeMillis()): Int {
-        if (expiryEpochMs <= 0L) return 365
-        return (((expiryEpochMs - nowMs) / 86_400_000L).toInt()).coerceAtLeast(0)
+    fun isExpiredNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val uae = uaePlan()
+        if ((lifetimeAccess || uae.isLifetime) && status == TenantStatus.ACTIVE.name) return false
+        if (TenantStatus.fromRaw(status).isWriteRestricted()) return true
+        return expiryEpochMs > 0L && nowMs > expiryEpochMs + gracePeriodDays.toLong() * 86_400_000L
     }
 
+    fun daysRemaining(nowMs: Long = System.currentTimeMillis()): Int {
+        val uae = uaePlan()
+        if (lifetimeAccess || uae.isLifetime || expiryEpochMs <= 0L) return Int.MAX_VALUE
+        val diff = expiryEpochMs - nowMs
+        if (diff <= 0L) return 0
+        return ((diff + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(0)
+    }
+
+    fun toCreateMap(): Map<String, Any> {
+        val allowedCycles = listOf("TRIAL_30D", "MONTHLY", "YEARLY", "FIVE_YEAR", "SEVEN_YEAR", "LIFETIME")
+        val cleanCycle = billingCycle.takeIf { it in allowedCycles } ?: "MONTHLY"
+        val isLifetimePlan = lifetimeAccess || cleanCycle == "LIFETIME"
+        val isOneTime = oneTimePayment || cleanCycle in listOf("TRIAL_30D", "FIVE_YEAR", "SEVEN_YEAR", "LIFETIME")
+        return mapOf(
+            "companyId" to companyId,
+            "planCode" to SubscriptionPlan.fromRaw(planCode).name,
+            "billingCycle" to cleanCycle,
+            "status" to TenantStatus.fromRaw(status).name,
+            "startEpochMs" to startEpochMs.coerceAtLeast(0L),
+            "expiryEpochMs" to if (isLifetimePlan) 0L else expiryEpochMs.coerceAtLeast(0L),
+            "gracePeriodDays" to gracePeriodDays.coerceIn(0, 60),
+            "autoRenew" to (if (isOneTime) false else autoRenew),
+            "lifetimeAccess" to isLifetimePlan,
+            "oneTimePayment" to isOneTime,
+            "priceAmount" to priceAmount.coerceAtLeast(0.0),
+            "currencyCode" to currencyCode.take(6).uppercase(),
+            "paymentProvider" to paymentProvider?.takeIf { it.isNotBlank() }?.take(40),
+            "externalSubscriptionRef" to externalSubscriptionRef?.takeIf { it.isNotBlank() }?.take(128),
+            "verificationStatus" to verificationStatus.take(32),
+            "paymentReference" to paymentReference?.takeIf { it.isNotBlank() }?.take(128),
+            "invoiceNumber" to invoiceNumber?.takeIf { it.isNotBlank() }?.take(48),
+            "includedFeatures" to includedFeatures.distinct().take(12),
+            "maxUsers" to maxUsers.coerceAtLeast(1),
+            "maxBranches" to maxBranches.coerceAtLeast(1),
+            "maxDevices" to maxDevices.coerceAtLeast(1),
+            "maxStorageMb" to maxStorageMb.coerceAtLeast(50),
+            "renewalReminderSent" to renewalReminderSent,
+            "memberUids" to memberUids.distinct().take(50),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null } as Map<String, Any>
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CheckoutSessionDoc(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val requestedByUid: String = "",
+    val requestedByName: String = "",
+    val billingCycle: String = "MONTHLY",
+    val planCode: String = SubscriptionPlan.ENTERPRISE.name,
+    val amountAed: Double = 0.0,
+    val vatAmountAed: Double = 0.0,
+    val currencyCode: String = "AED",
+    val isRecurring: Boolean = false,
+    val verificationStatus: String = "PENDING_VERIFICATION",
+    val paymentProvider: String = "STRIPE",
+    val checkoutUrl: String? = null,
+    val gatewaySessionId: String? = null,
+    val paymentReference: String? = null,
+    val proposedExpiryEpochMs: Long = 0L,
+    val lifetimeAccess: Boolean = false,
+    val failureReason: String? = null,
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
     fun toCreateMap(): Map<String, Any> = mapOf(
         "companyId" to companyId,
+        "requestedByUid" to requestedByUid.take(128),
+        "requestedByName" to requestedByName.take(80),
+        "billingCycle" to billingCycle.take(20),
         "planCode" to SubscriptionPlan.fromRaw(planCode).name,
-        "billingCycle" to (billingCycle.takeIf { it in listOf("MONTHLY", "YEARLY") } ?: "MONTHLY"),
-        "status" to TenantStatus.fromRaw(status).name,
-        "startEpochMs" to startEpochMs.coerceAtLeast(0L),
-        "expiryEpochMs" to expiryEpochMs.coerceAtLeast(0L),
-        "gracePeriodDays" to gracePeriodDays.coerceIn(0, 60),
-        "autoRenew" to autoRenew,
-        "priceAmount" to priceAmount.coerceAtLeast(0.0),
-        "currencyCode" to currencyCode.take(6).uppercase(),
-        "paymentProvider" to paymentProvider?.takeIf { it.isNotBlank() }?.take(40),
-        "externalSubscriptionRef" to externalSubscriptionRef?.takeIf { it.isNotBlank() }?.take(128),
-        "maxUsers" to maxUsers.coerceAtLeast(1),
-        "maxBranches" to maxBranches.coerceAtLeast(1),
-        "maxDevices" to maxDevices.coerceAtLeast(1),
-        "maxStorageMb" to maxStorageMb.coerceAtLeast(50),
-        "renewalReminderSent" to renewalReminderSent,
+        "amountAed" to amountAed.coerceAtLeast(0.0),
+        "vatAmountAed" to vatAmountAed.coerceAtLeast(0.0),
+        "currencyCode" to "AED",
+        "isRecurring" to isRecurring,
+        "verificationStatus" to verificationStatus.take(32),
+        "paymentProvider" to paymentProvider.take(40),
+        "checkoutUrl" to checkoutUrl?.takeIf { it.isNotBlank() }?.take(512),
+        "gatewaySessionId" to gatewaySessionId?.takeIf { it.isNotBlank() }?.take(128),
+        "paymentReference" to paymentReference?.takeIf { it.isNotBlank() }?.take(128),
+        "proposedExpiryEpochMs" to if (lifetimeAccess) 0L else proposedExpiryEpochMs.coerceAtLeast(0L),
+        "lifetimeAccess" to lifetimeAccess,
+        "failureReason" to failureReason?.takeIf { it.isNotBlank() }?.take(240),
         "memberUids" to memberUids.distinct().take(50),
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null } as Map<String, Any>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SubscriptionInvoiceDoc(
+    @DocumentId val id: String = "",
+    val companyId: String = "",
+    val companyName: String = "",
+    val invoiceNumber: String = "",
+    val planCode: String = SubscriptionPlan.ENTERPRISE.name,
+    val billingCycle: String = "MONTHLY",
+    val planTitle: String = "",
+    val subtotalAed: Double = 0.0,
+    val vatRatePercent: Double = 5.0,
+    val vatAmountAed: Double = 0.0,
+    val totalAed: Double = 0.0,
+    val currencyCode: String = "AED",
+    val paymentType: String = "ONE_TIME",
+    val verificationStatus: String = "VERIFIED",
+    val paymentProvider: String = "STRIPE",
+    val paymentReference: String? = null,
+    val issuedAtEpochMs: Long = 0L,
+    val periodStartEpochMs: Long = 0L,
+    val periodExpiryEpochMs: Long = 0L,
+    val lifetimeAccess: Boolean = false,
+    val includedFeatures: List<String> = UaeSubscriptionPlan.coreIncludedFeatures,
+    val memberUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "companyId" to companyId,
+        "companyName" to companyName.take(100),
+        "invoiceNumber" to invoiceNumber.take(48),
+        "planCode" to SubscriptionPlan.fromRaw(planCode).name,
+        "billingCycle" to billingCycle.take(20),
+        "planTitle" to planTitle.take(80),
+        "subtotalAed" to subtotalAed.coerceAtLeast(0.0),
+        "vatRatePercent" to vatRatePercent.coerceIn(0.0, 100.0),
+        "vatAmountAed" to vatAmountAed.coerceAtLeast(0.0),
+        "totalAed" to totalAed.coerceAtLeast(0.0),
+        "currencyCode" to "AED",
+        "paymentType" to paymentType.take(24),
+        "verificationStatus" to verificationStatus.take(32),
+        "paymentProvider" to paymentProvider.take(40),
+        "paymentReference" to paymentReference?.takeIf { it.isNotBlank() }?.take(128),
+        "issuedAtEpochMs" to issuedAtEpochMs.coerceAtLeast(0L),
+        "periodStartEpochMs" to periodStartEpochMs.coerceAtLeast(0L),
+        "periodExpiryEpochMs" to if (lifetimeAccess) 0L else periodExpiryEpochMs.coerceAtLeast(0L),
+        "lifetimeAccess" to lifetimeAccess,
+        "includedFeatures" to includedFeatures.distinct().take(12),
+        "memberUids" to memberUids.distinct().take(50),
+        "createdAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null } as Map<String, Any>
 }
 

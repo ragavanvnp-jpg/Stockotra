@@ -10,12 +10,17 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 /**
@@ -61,6 +66,16 @@ class StockoraSaasAdminRepository(
     fun observeSubscriptions(companyId: String, userId: String): Flow<List<SubscriptionDoc>> =
         observeSubcollection<SubscriptionDoc>(companyId, "subscriptions", userId).map { list ->
             list.sortedByDescending { it.expiryEpochMs }
+        }
+
+    fun observeCheckoutSessions(companyId: String, userId: String): Flow<List<CheckoutSessionDoc>> =
+        observeSubcollection<CheckoutSessionDoc>(companyId, "checkoutSessions", userId).map { list ->
+            list.sortedByDescending { it.createdAt?.seconds ?: 0L }
+        }
+
+    fun observeSubscriptionInvoices(companyId: String, userId: String): Flow<List<SubscriptionInvoiceDoc>> =
+        observeSubcollection<SubscriptionInvoiceDoc>(companyId, "subscriptionInvoices", userId).map { list ->
+            list.sortedByDescending { it.issuedAtEpochMs }
         }
 
     fun observeSupportGrants(companyId: String, userId: String): Flow<List<SupportAccessGrantDoc>> =
@@ -169,67 +184,365 @@ class StockoraSaasAdminRepository(
         }
     }
 
-    suspend fun updateCompanySubscription(
+    suspend fun activateEligibleFreeTrial(
         company: CompanyDoc,
-        plan: SubscriptionPlan,
-        billingCycle: String,
-        targetStatus: TenantStatus,
         actorName: String
-    ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+    ): Result<SubscriptionDoc> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val uid = currentUser.uid
         return try {
-            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
-            val now = System.currentTimeMillis()
-            val durationDays = when {
-                plan == SubscriptionPlan.FREE_TRIAL -> 14L
-                billingCycle == "YEARLY" -> 365L
-                else -> 30L
+            val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+            if (baseUrl.isNotBlank()) {
+                val idToken = currentUser.getIdToken(false).await().token
+                    ?: return Result.failure(IllegalStateException("Unable to verify Google/Firebase ID token."))
+                val res = postJsonWithBearer(
+                    endpoint = "$baseUrl/activateFreeTrial",
+                    bearerToken = idToken,
+                    payload = JSONObject().put("companyId", company.id)
+                )
+                val expiryMs = res.optLong("expiryEpochMs", 0L)
+                val now = System.currentTimeMillis()
+                return Result.success(
+                    SubscriptionDoc(
+                        id = "current",
+                        companyId = company.id,
+                        planCode = SubscriptionPlan.FREE_TRIAL.name,
+                        billingCycle = UaeSubscriptionPlan.FREE_TRIAL.billingCycleCode,
+                        status = TenantStatus.TRIAL.name,
+                        startEpochMs = now,
+                        expiryEpochMs = expiryMs,
+                        autoRenew = false,
+                        lifetimeAccess = false,
+                        oneTimePayment = true,
+                        priceAmount = 0.0,
+                        currencyCode = "AED",
+                        verificationStatus = "TRIAL",
+                        invoiceNumber = res.optString("invoiceNumber")
+                    )
+                )
             }
-            val expiry = now + durationDays * 86_400_000L
-            val price = if (billingCycle == "YEARLY") plan.yearlyUsd.toDouble() else plan.monthlyUsd.toDouble()
+
+            // Direct Firestore fallback strictly enforced by firestore.rules (single-use per uid & profile)
+            val userRef = db.collection("userProfiles").document(uid)
+            val profileSnap = userRef.get().await()
+            val profile = profileSnap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (profile?.freeTrialUsed == true || !profile?.freeTrialCompanyId.isNullOrBlank()) {
+                return Result.failure(IllegalStateException("30-day free trial is only available to eligible new customers."))
+            }
+            val ownedSnap = db.collection("companies").whereEqualTo("ownerId", uid).get().await()
+            val priorHistory = ownedSnap.documents.any { doc ->
+                doc.id != company.id && (
+                    doc.getString("billingCycle") != null ||
+                        doc.getString("status") == TenantStatus.TRIAL.name ||
+                        doc.getString("status") == TenantStatus.ACTIVE.name
+                    )
+            }
+            if (priorHistory) {
+                return Result.failure(IllegalStateException("30-day free trial is only available to eligible new customers."))
+            }
+
+            val now = System.currentTimeMillis()
+            val trialPlan = UaeSubscriptionPlan.FREE_TRIAL
+            val trialExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(trialPlan, now)
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val mergedModules = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(company.enabledModules)
+            val invoiceNumber = "INV-TRIAL-${company.id.takeLast(6).uppercase()}"
 
             val subDoc = SubscriptionDoc(
                 id = "current",
                 companyId = company.id,
-                planCode = plan.name,
-                billingCycle = billingCycle,
-                status = targetStatus.name,
+                planCode = SubscriptionPlan.FREE_TRIAL.name,
+                billingCycle = trialPlan.billingCycleCode,
+                status = TenantStatus.TRIAL.name,
                 startEpochMs = now,
-                expiryEpochMs = expiry,
+                expiryEpochMs = trialExpiry,
                 gracePeriodDays = 7,
-                autoRenew = targetStatus == TenantStatus.ACTIVE,
-                priceAmount = price,
-                currencyCode = "USD",
-                maxUsers = plan.maxUsers,
-                maxBranches = plan.maxBranches,
-                maxDevices = plan.maxDevices,
-                maxStorageMb = plan.maxStorageMb,
+                autoRenew = false,
+                lifetimeAccess = false,
+                oneTimePayment = true,
+                priceAmount = 0.0,
+                currencyCode = "AED",
+                paymentProvider = "STOCKORA_TRIAL",
+                verificationStatus = "TRIAL",
+                paymentReference = invoiceNumber,
+                invoiceNumber = invoiceNumber,
+                includedFeatures = UaeSubscriptionPlan.coreIncludedFeatures,
+                maxUsers = SubscriptionPlan.FREE_TRIAL.maxUsers,
+                maxBranches = SubscriptionPlan.FREE_TRIAL.maxBranches,
+                maxDevices = SubscriptionPlan.FREE_TRIAL.maxDevices,
+                maxStorageMb = SubscriptionPlan.FREE_TRIAL.maxStorageMb,
                 memberUids = memberUids
             )
+            val trialInvoice = SubscriptionInvoiceDoc(
+                id = "inv_trial_30d",
+                companyId = company.id,
+                companyName = company.name,
+                invoiceNumber = invoiceNumber,
+                planCode = SubscriptionPlan.FREE_TRIAL.name,
+                billingCycle = trialPlan.billingCycleCode,
+                planTitle = "STOCKORA UAE 30-Day Free Trial",
+                subtotalAed = 0.0,
+                vatRatePercent = 5.0,
+                vatAmountAed = 0.0,
+                totalAed = 0.0,
+                currencyCode = "AED",
+                paymentType = "TRIAL_30D",
+                verificationStatus = "TRIAL",
+                paymentProvider = "STOCKORA_TRIAL",
+                paymentReference = invoiceNumber,
+                issuedAtEpochMs = now,
+                periodStartEpochMs = now,
+                periodExpiryEpochMs = trialExpiry,
+                lifetimeAccess = false,
+                includedFeatures = UaeSubscriptionPlan.coreIncludedFeatures,
+                memberUids = memberUids
+            )
+
             db.collection("companies").document(company.id)
                 .collection("subscriptions").document("current")
                 .set(subDoc.toCreateMap()).await()
-
+            db.collection("companies").document(company.id)
+                .collection("subscriptionInvoices").document("inv_trial_30d")
+                .set(trialInvoice.toCreateMap()).await()
             db.collection("companies").document(company.id).update(
                 mapOf(
-                    "subscriptionPlan" to plan.name,
-                    "status" to targetStatus.name,
-                    "billingCycle" to billingCycle,
-                    "subscriptionExpiresAtEpochMs" to expiry,
+                    "subscriptionPlan" to SubscriptionPlan.FREE_TRIAL.name,
+                    "status" to TenantStatus.TRIAL.name,
+                    "billingCycle" to trialPlan.billingCycleCode,
+                    "subscriptionExpiresAtEpochMs" to trialExpiry,
+                    "lifetimeAccess" to false,
+                    "enabledModules" to mergedModules,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            userRef.update(
+                mapOf(
+                    "freeTrialUsed" to true,
+                    "freeTrialCompanyId" to company.id,
+                    "freeTrialUsedAtEpochMs" to now,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
             appendAudit(
                 company.id, memberUids, actorName,
-                "SUBSCRIPTION_UPDATED", "Subscription", company.id,
-                "Updated subscription to ${plan.label} ($billingCycle • ${targetStatus.label})"
+                "FREE_TRIAL_ACTIVATED", "Subscription", company.id,
+                "Activated 30-day UAE free trial for eligible customer ($invoiceNumber)"
+            )
+            Result.success(subDoc)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startSecureCheckout(
+        company: CompanyDoc,
+        plan: UaeSubscriptionPlan,
+        actorName: String
+    ): Result<CheckoutSessionDoc> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val uid = currentUser.uid
+        if (plan.isTrial) {
+            return Result.failure(IllegalArgumentException("Use activateEligibleFreeTrial for the 30-day free trial."))
+        }
+        return try {
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            val sessionId = "chk_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val now = System.currentTimeMillis()
+            val vat = com.example.domain.logic.SubscriptionPricingCalculator.computeUaeVatBreakdown(plan.priceAed)
+            val proposedExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(plan, now)
+
+            val pendingSession = CheckoutSessionDoc(
+                id = sessionId,
+                companyId = company.id,
+                requestedByUid = uid,
+                requestedByName = actorName,
+                billingCycle = plan.billingCycleCode,
+                planCode = plan.firestorePlanCode.name,
+                amountAed = vat.totalAed,
+                vatAmountAed = vat.vatAmountAed,
+                currencyCode = "AED",
+                isRecurring = plan.isRecurring,
+                verificationStatus = "PENDING_VERIFICATION",
+                paymentProvider = "STRIPE",
+                proposedExpiryEpochMs = proposedExpiry,
+                lifetimeAccess = plan.isLifetime,
+                memberUids = memberUids
+            )
+            db.collection("companies").document(company.id)
+                .collection("checkoutSessions").document(sessionId)
+                .set(pendingSession.toCreateMap()).await()
+
+            val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+            if (baseUrl.isBlank()) {
+                val msg = "Payment gateway URL (BILLING_API_BASE_URL) is not configured. Order $sessionId saved as Pending Verification; server payment verification is required before activating ${plan.displayName} (${plan.formattedPriceAed()})."
+                db.collection("companies").document(company.id)
+                    .collection("checkoutSessions").document(sessionId)
+                    .update(
+                        mapOf(
+                            "failureReason" to msg.take(240),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                return Result.failure(IllegalStateException(msg))
+            }
+
+            val idToken = currentUser.getIdToken(false).await().token
+                ?: return Result.failure(IllegalStateException("Unable to fetch verified user token."))
+            val json = postJsonWithBearer(
+                endpoint = "$baseUrl/createCheckoutSession",
+                bearerToken = idToken,
+                payload = JSONObject()
+                    .put("companyId", company.id)
+                    .put("billingCycle", plan.billingCycleCode)
+                    .put("sessionId", sessionId)
+            )
+            val checkoutUrl = json.optString("checkoutUrl").takeIf { it.isNotBlank() }
+                ?: return Result.failure(IllegalStateException("Gateway did not return a checkout URL."))
+            val gatewaySessionId = json.optString("gatewaySessionId").takeIf { it.isNotBlank() }
+
+            Result.success(
+                pendingSession.copy(
+                    checkoutUrl = checkoutUrl,
+                    gatewaySessionId = gatewaySessionId,
+                    verificationStatus = "PENDING_VERIFICATION"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyCheckoutPayment(
+        company: CompanyDoc,
+        sessionId: String,
+        actorName: String
+    ): Result<String> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+        if (baseUrl.isBlank()) {
+            return Result.failure(
+                IllegalStateException(
+                    "Billing verification endpoint (BILLING_API_BASE_URL) is not configured. Payment cannot be verified on device."
+                )
+            )
+        }
+        return try {
+            val idToken = currentUser.getIdToken(false).await().token
+                ?: return Result.failure(IllegalStateException("Unable to authenticate payment verification request."))
+            val res = postJsonWithBearer(
+                endpoint = "$baseUrl/verifyCheckoutPayment",
+                bearerToken = idToken,
+                payload = JSONObject()
+                    .put("companyId", company.id)
+                    .put("sessionId", sessionId)
+            )
+            val verified = res.optBoolean("verified", false)
+            if (!verified) {
+                return Result.failure(
+                    IllegalStateException(res.optString("error", "Payment has not been verified by gateway."))
+                )
+            }
+            val invoiceNumber = res.optString("invoiceNumber", "VERIFIED")
+            appendAudit(
+                company.id, company.memberUids.ifEmpty { listOf(currentUser.uid) }, actorName,
+                "SUBSCRIPTION_PAYMENT_VERIFIED", "Subscription", company.id,
+                "Verified UAE subscription payment ($invoiceNumber • ${res.optString("billingCycle")})"
+            )
+            Result.success(invoiceNumber)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelPendingCheckoutSession(
+        company: CompanyDoc,
+        sessionId: String
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            db.collection("companies").document(company.id)
+                .collection("checkoutSessions").document(sessionId)
+                .update(
+                    mapOf(
+                        "verificationStatus" to "CANCELLED",
+                        "failureReason" to "Cancelled by Company Admin before verification",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelRecurringAutoRenew(
+        company: CompanyDoc,
+        currentSub: SubscriptionDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val uaePlan = currentSub.uaePlan()
+        if (!uaePlan.isRecurring) {
+            return Result.failure(IllegalStateException("${uaePlan.displayName} is already a one-time payment with no recurring renewal."))
+        }
+        return try {
+            val memberUids = company.memberUids.ifEmpty { listOf(uid) }
+            db.collection("companies").document(company.id)
+                .collection("subscriptions").document(currentSub.id.ifBlank { "current" })
+                .update(
+                    mapOf(
+                        "autoRenew" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            appendAudit(
+                company.id, memberUids, actorName,
+                "SUBSCRIPTION_AUTORENEW_CANCELLED", "Subscription", company.id,
+                "Disabled recurring renewal for ${uaePlan.displayName}; access continues until expiry"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private suspend fun postJsonWithBearer(
+        endpoint: String,
+        bearerToken: String,
+        payload: JSONObject
+    ): JSONObject = withContext(Dispatchers.IO) {
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("Authorization", "Bearer $bearerToken")
+        }
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val bodyText = stream.bufferedReader().use { it.readText() }
+            val json = runCatching { JSONObject(bodyText) }.getOrDefault(JSONObject())
+            if (code !in 200..299) {
+                val msg = json.optString("error").ifBlank { "Server returned HTTP $code" }
+                throw IllegalStateException(msg)
+            }
+            json
+        } finally {
+            conn.disconnect()
         }
     }
 

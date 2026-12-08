@@ -129,6 +129,15 @@ service cloud.firestore {
       );
     }
 
+    function hasUsedFreeTrial(uid) {
+      return exists(/databases/$(database)/documents/userProfiles/$(uid)) &&
+        get(/databases/$(database)/documents/userProfiles/$(uid)).data.get('freeTrialUsed', false) == true;
+    }
+
+    function isValidUaeBillingCycle(cycle) {
+      return cycle in ['TRIAL_30D', 'MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'];
+    }
+
     // --- VALIDATION HELPERS ---
 
     function isValidUserProfile(data) {
@@ -139,6 +148,9 @@ service cloud.firestore {
         isSupportedLanguage(data.languageCode) &&
         data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
         (!('dashboardWidgets' in data) || isBoundedStringList(data.dashboardWidgets, 20)) &&
+        (!('freeTrialUsed' in data) || data.freeTrialUsed is bool) &&
+        (!('freeTrialCompanyId' in data) || (data.freeTrialCompanyId is string && data.freeTrialCompanyId.size() <= 128)) &&
+        (!('freeTrialUsedAtEpochMs' in data) || (data.freeTrialUsedAtEpochMs is int && data.freeTrialUsedAtEpochMs > 0)) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -158,7 +170,11 @@ service cloud.firestore {
         (!('primaryColorHex' in data) || (data.primaryColorHex is string && data.primaryColorHex.size() <= 16)) &&
         (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
         (!('subscriptionExpiresAtEpochMs' in data) || (data.subscriptionExpiresAtEpochMs is int && data.subscriptionExpiresAtEpochMs >= 0)) &&
-        (!('billingCycle' in data) || (data.billingCycle in ['MONTHLY', 'YEARLY'])) &&
+        (!('billingCycle' in data) || isValidUaeBillingCycle(data.billingCycle)) &&
+        (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
+        (!('lastVerifiedPaymentId' in data) || (data.lastVerifiedPaymentId is string && data.lastVerifiedPaymentId.size() <= 128)) &&
+        (!(data.get('lifetimeAccess', false) == true || data.get('billingCycle', '') == 'LIFETIME') ||
+          !('subscriptionExpiresAtEpochMs' in data) || data.subscriptionExpiresAtEpochMs == 0) &&
         (!('customDomainHost' in data) || (data.customDomainHost is string && data.customDomainHost.size() <= 120)) &&
         (!('driveBackupSchedule' in data) || (data.driveBackupSchedule in ['MANUAL', 'DAILY', 'WEEKLY'])) &&
         (!('lastSyncEpochMs' in data) || (data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0)) &&
@@ -662,14 +678,22 @@ service cloud.firestore {
     function isValidSubscription(data, companyId) {
       return data.companyId == companyId &&
         data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+        isValidUaeBillingCycle(data.billingCycle) &&
         data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
         data.startEpochMs is int && data.startEpochMs >= 0 &&
         data.expiryEpochMs is int && data.expiryEpochMs >= 0 &&
         data.gracePeriodDays is int && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 60 &&
         data.autoRenew is bool &&
+        (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
+        (!('oneTimePayment' in data) || data.oneTimePayment is bool) &&
+        (!(data.billingCycle in ['TRIAL_30D', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME']) || data.autoRenew == false) &&
+        (!(data.billingCycle == 'LIFETIME' || data.get('lifetimeAccess', false) == true) || data.expiryEpochMs == 0) &&
         data.priceAmount is number && data.priceAmount >= 0 &&
         data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        (!('verificationStatus' in data) || (data.verificationStatus in ['TRIAL', 'PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED'])) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
+        (!('includedFeatures' in data) || isBoundedStringList(data.includedFeatures, 12)) &&
         data.maxUsers is int && data.maxUsers >= 1 &&
         data.maxBranches is int && data.maxBranches >= 1 &&
         data.maxDevices is int && data.maxDevices >= 1 &&
@@ -678,6 +702,55 @@ service cloud.firestore {
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCheckoutSession(data, companyId) {
+      return data.companyId == companyId &&
+        data.requestedByUid is string && data.requestedByUid.size() >= 1 && data.requestedByUid.size() <= 128 &&
+        data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
+        data.billingCycle in ['MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'] &&
+        data.planCode in ['STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+        data.amountAed is number && data.amountAed > 0 &&
+        data.vatAmountAed is number && data.vatAmountAed >= 0 &&
+        data.currencyCode == 'AED' &&
+        data.isRecurring is bool &&
+        data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED', 'FAILED'] &&
+        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+        (!('checkoutUrl' in data) || (data.checkoutUrl is string && data.checkoutUrl.size() <= 512)) &&
+        (!('gatewaySessionId' in data) || (data.gatewaySessionId is string && data.gatewaySessionId.size() <= 128)) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+        data.proposedExpiryEpochMs is int && data.proposedExpiryEpochMs >= 0 &&
+        data.lifetimeAccess is bool &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 240)) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSubscriptionInvoice(data, companyId) {
+      return data.companyId == companyId &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 100 &&
+        data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 48 &&
+        data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+        isValidUaeBillingCycle(data.billingCycle) &&
+        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 80 &&
+        data.subtotalAed is number && data.subtotalAed >= 0 &&
+        data.vatRatePercent is number && data.vatRatePercent >= 0 && data.vatRatePercent <= 100 &&
+        data.vatAmountAed is number && data.vatAmountAed >= 0 &&
+        data.totalAed is number && data.totalAed >= 0 &&
+        data.currencyCode == 'AED' &&
+        data.paymentType in ['TRIAL_30D', 'ONE_TIME', 'RECURRING'] &&
+        data.verificationStatus in ['TRIAL', 'VERIFIED', 'REFUNDED'] &&
+        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+        data.issuedAtEpochMs is int && data.issuedAtEpochMs >= 0 &&
+        data.periodStartEpochMs is int && data.periodStartEpochMs >= 0 &&
+        data.periodExpiryEpochMs is int && data.periodExpiryEpochMs >= 0 &&
+        data.lifetimeAccess is bool &&
+        (!(data.billingCycle == 'LIFETIME' || data.lifetimeAccess == true) || data.periodExpiryEpochMs == 0) &&
+        isBoundedStringList(data.includedFeatures, 12) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidSupportAccessGrant(data, companyId) {
@@ -759,15 +832,24 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(userId) &&
         request.auth.uid == userId &&
         incoming().userId == request.auth.uid &&
+        incoming().get('freeTrialUsed', false) == false &&
         incoming().keys().hasAll(['userId', 'displayName', 'languageCode', 'themeMode', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'freeTrialUsed', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming());
       allow update: if isSignedIn() && isValidId(userId) &&
         request.auth.uid == userId &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         isValidUserProfile(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeCompanyId', 'languageCode', 'themeMode', 'dashboardWidgets', 'freeTrialUsed', 'freeTrialCompanyId', 'freeTrialUsedAtEpochMs', 'updatedAt']) &&
+        (
+          !incoming().diff(existing()).affectedKeys().hasAny(['freeTrialUsed', 'freeTrialCompanyId', 'freeTrialUsedAtEpochMs']) ||
+          (
+            existing().get('freeTrialUsed', false) == false &&
+            incoming().get('freeTrialUsed', false) == true &&
+            'freeTrialCompanyId' in incoming()
+          )
+        );
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -786,12 +868,28 @@ service cloud.firestore {
           'name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan',
           'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
           'primaryColorHex', 'tagline', 'enabledModules',
-          'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
-          'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+          'subscriptionExpiresAtEpochMs', 'billingCycle', 'lifetimeAccess', 'lastVerifiedPaymentId',
+          'customDomainHost', 'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
           'companyAddress', 'companyPhone', 'invoiceHeaderNote', 'invoiceFooterNote',
           'createdAt', 'updatedAt'
         ]) &&
-        isValidCompany(incoming());
+        isValidCompany(incoming()) &&
+        (
+          isSuperAdmin() ||
+          (
+            incoming().status == 'TRIAL' &&
+            incoming().subscriptionPlan == 'FREE_TRIAL' &&
+            incoming().get('billingCycle', 'TRIAL_30D') == 'TRIAL_30D' &&
+            incoming().get('lifetimeAccess', false) == false &&
+            !('lastVerifiedPaymentId' in incoming()) &&
+            !hasUsedFreeTrial(request.auth.uid)
+          ) ||
+          (
+            incoming().status == 'EXPIRED' &&
+            incoming().get('lifetimeAccess', false) == false &&
+            !('lastVerifiedPaymentId' in incoming())
+          )
+        );
       allow update: if isSignedIn() && isValidId(companyId) &&
         isValidCompany(incoming()) &&
         incoming().ownerId == existing().ownerId &&
@@ -801,20 +899,38 @@ service cloud.firestore {
             isSuperAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'subscriptionPlan', 'billingCycle', 'subscriptionExpiresAtEpochMs',
-              'enabledModules', 'updatedAt'
+              'lifetimeAccess', 'lastVerifiedPaymentId', 'enabledModules', 'updatedAt'
             ])
           ) ||
           (
             (hasCompanyPermission(companyId, 'MANAGE_SETTINGS') || isV2CompanyAdmin(companyId)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'industryType', 'memberUids', 'status', 'subscriptionPlan',
-              'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
-              'primaryColorHex', 'tagline', 'enabledModules',
-              'subscriptionExpiresAtEpochMs', 'billingCycle', 'customDomainHost',
-              'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
-              'companyAddress', 'companyPhone', 'invoiceHeaderNote', 'invoiceFooterNote',
-              'updatedAt'
-            ])
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'industryType', 'memberUids',
+                'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
+                'primaryColorHex', 'tagline', 'enabledModules', 'customDomainHost',
+                'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
+                'companyAddress', 'companyPhone', 'invoiceHeaderNote', 'invoiceFooterNote',
+                'updatedAt'
+              ]) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                incoming().status in ['EXPIRED', 'CANCELLED']
+              ) ||
+              (
+                !hasUsedFreeTrial(request.auth.uid) &&
+                existing().status == 'EXPIRED' &&
+                !('lastVerifiedPaymentId' in existing()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'subscriptionPlan', 'billingCycle', 'subscriptionExpiresAtEpochMs',
+                  'lifetimeAccess', 'enabledModules', 'updatedAt'
+                ]) &&
+                incoming().status == 'TRIAL' &&
+                incoming().subscriptionPlan == 'FREE_TRIAL' &&
+                incoming().get('billingCycle', '') == 'TRIAL_30D' &&
+                incoming().get('lifetimeAccess', false) == false
+              )
+            )
           )
         );
       allow delete: if isSignedIn() && isValidId(companyId) &&
@@ -824,7 +940,10 @@ service cloud.firestore {
         allow get: if isValidId(memberId) && (isCompanyMember(companyId) || request.auth.uid == memberId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(memberId) &&
-          !isCompanyWriteRestricted(companyId) &&
+          (
+            !isCompanyWriteRestricted(companyId) ||
+            (memberId == request.auth.uid && isCompanyOwner(companyId) && incoming().userId == request.auth.uid && incoming().role == 'COMPANY_ADMIN')
+          ) &&
           isValidCompanyMember(incoming(), companyId) &&
           incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
@@ -875,7 +994,7 @@ service cloud.firestore {
         allow get: if isValidId(categoryId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(categoryId) &&
-          !isCompanyWriteRestricted(companyId) &&
+          (!isCompanyWriteRestricted(companyId) || (isCompanyOwner(companyId) && categoryId == 'cat_default')) &&
           isValidCategory(incoming(), companyId) &&
           hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
           incoming().keys().hasAll(['companyId', 'name', 'memberUids', 'createdAt', 'updatedAt']) &&
@@ -929,7 +1048,7 @@ service cloud.firestore {
         allow get: if isValidId(locationId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(locationId) &&
-          !isCompanyWriteRestricted(companyId) &&
+          (!isCompanyWriteRestricted(companyId) || (isCompanyOwner(companyId) && locationId in ['loc_hq', 'loc_wh'])) &&
           isValidLocation(incoming(), companyId) &&
           (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
           incoming().keys().hasAll(['companyId', 'code', 'name', 'locationType', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
@@ -1400,10 +1519,83 @@ service cloud.firestore {
       match /subscriptions/{subId} {
         allow get: if isValidId(subId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
-        allow create, update: if isSignedIn() && isValidId(subId) &&
+        allow create: if isSignedIn() && isValidId(subId) &&
           isValidSubscription(incoming(), companyId) &&
-          (isSuperAdmin() || isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              incoming().planCode == 'FREE_TRIAL' &&
+              incoming().billingCycle == 'TRIAL_30D' &&
+              incoming().status == 'TRIAL' &&
+              incoming().priceAmount == 0 &&
+              incoming().autoRenew == false &&
+              incoming().get('lifetimeAccess', false) == false &&
+              !hasUsedFreeTrial(request.auth.uid) &&
+              !exists(/databases/$(database)/documents/companies/$(companyId)/subscriptions/$(subId))
+            )
+          );
+        allow update: if isSignedIn() && isValidId(subId) &&
+          isValidSubscription(incoming(), companyId) &&
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              existing().status == 'ACTIVE' &&
+              incoming().planCode == existing().planCode &&
+              incoming().billingCycle == existing().billingCycle &&
+              incoming().expiryEpochMs == existing().expiryEpochMs &&
+              incoming().priceAmount == existing().priceAmount &&
+              incoming().get('lifetimeAccess', false) == existing().get('lifetimeAccess', false) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['autoRenew', 'status', 'updatedAt']) &&
+              incoming().autoRenew == false &&
+              (incoming().status == existing().status || incoming().status == 'CANCELLED')
+            )
+          );
         allow delete: if false;
+      }
+
+      match /checkoutSessions/{sessionId} {
+        allow get: if isValidId(sessionId) && (isCompanyMember(companyId) || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(sessionId) &&
+          isValidCheckoutSession(incoming(), companyId) &&
+          incoming().requestedByUid == request.auth.uid &&
+          incoming().verificationStatus == 'PENDING_VERIFICATION' &&
+          !('paymentReference' in incoming()) &&
+          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
+        allow update: if isSignedIn() && isValidId(sessionId) &&
+          isValidCheckoutSession(incoming(), companyId) &&
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              incoming().billingCycle == existing().billingCycle &&
+              incoming().amountAed == existing().amountAed &&
+              incoming().verificationStatus in ['PENDING_VERIFICATION', 'CANCELLED'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'failureReason', 'updatedAt'])
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /subscriptionInvoices/{invoiceId} {
+        allow get: if isValidId(invoiceId) && (isCompanyMember(companyId) || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(invoiceId) &&
+          isValidSubscriptionInvoice(incoming(), companyId) &&
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              invoiceId == 'inv_trial_30d' &&
+              incoming().billingCycle == 'TRIAL_30D' &&
+              incoming().totalAed == 0 &&
+              incoming().verificationStatus == 'TRIAL' &&
+              !hasUsedFreeTrial(request.auth.uid)
+            )
+          );
+        allow update, delete: if false;
       }
 
       match /supportGrants/{grantId} {

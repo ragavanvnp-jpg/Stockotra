@@ -12,6 +12,9 @@
         "languageCode": { "type": "string" },
         "themeMode": { "type": "string" },
         "dashboardWidgets": { "type": "array" },
+        "freeTrialUsed": { "type": "boolean" },
+        "freeTrialCompanyId": { "type": "string" },
+        "freeTrialUsedAtEpochMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -38,6 +41,8 @@
         "enabledModules": { "type": "array" },
         "subscriptionExpiresAtEpochMs": { "type": "integer" },
         "billingCycle": { "type": "string" },
+        "lifetimeAccess": { "type": "boolean" },
+        "lastVerifiedPaymentId": { "type": "string" },
         "customDomainHost": { "type": "string" },
         "driveBackupSchedule": { "type": "string" },
         "lastSyncEpochMs": { "type": "integer" },
@@ -514,16 +519,57 @@
     },
     "Subscription": {
       "title": "Subscription",
-      "description": "Tenant SaaS subscription plan, billing cycle, and quota entitlements.",
+      "description": "Tenant SaaS subscription plan, UAE billing cycle (Trial/Monthly/Yearly/5Y/7Y/Lifetime), and quota entitlements.",
       "type": "object",
       "properties": {
         "companyId": { "type": "string" },
         "planCode": { "type": "string" },
         "billingCycle": { "type": "string" },
         "status": { "type": "string" },
-        "expiryEpochMs": { "type": "integer" }
+        "expiryEpochMs": { "type": "integer" },
+        "autoRenew": { "type": "boolean" },
+        "lifetimeAccess": { "type": "boolean" },
+        "oneTimePayment": { "type": "boolean" },
+        "priceAmount": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "invoiceNumber": { "type": "string" }
       },
       "required": ["companyId", "planCode", "billingCycle", "status", "startEpochMs", "expiryEpochMs", "maxUsers", "maxBranches", "maxDevices", "maxStorageMb", "memberUids", "createdAt", "updatedAt"]
+    },
+    "CheckoutSession": {
+      "title": "CheckoutSession",
+      "description": "Pending subscription checkout session awaiting server-side gateway verification before plan activation.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "requestedByUid": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "amountAed": { "type": "number" },
+        "vatAmountAed": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "paymentProvider": { "type": "string" }
+      },
+      "required": ["companyId", "requestedByUid", "requestedByName", "billingCycle", "planCode", "amountAed", "vatAmountAed", "currencyCode", "isRecurring", "verificationStatus", "paymentProvider", "proposedExpiryEpochMs", "lifetimeAccess", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SubscriptionInvoice": {
+      "title": "SubscriptionInvoice",
+      "description": "Immutable UAE AED subscription tax invoice issued after trial or server-verified payment.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "subtotalAed": { "type": "number" },
+        "vatAmountAed": { "type": "number" },
+        "totalAed": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "paymentType": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "lifetimeAccess": { "type": "boolean" }
+      },
+      "required": ["companyId", "companyName", "invoiceNumber", "planCode", "billingCycle", "planTitle", "subtotalAed", "vatRatePercent", "vatAmountAed", "totalAed", "currencyCode", "paymentType", "verificationStatus", "paymentProvider", "issuedAtEpochMs", "periodStartEpochMs", "periodExpiryEpochMs", "lifetimeAccess", "includedFeatures", "memberUids", "createdAt"]
     },
     "SupportAccessGrant": {
       "title": "SupportAccessGrant",
@@ -704,6 +750,14 @@
     "/companies/{companyId}/subscriptions/{subId}": {
       "schema": { "$ref": "#/entities/Subscription" },
       "description": "Tenant subscription entitlements, billing cycle, and expiry tracking."
+    },
+    "/companies/{companyId}/checkoutSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CheckoutSession" },
+      "description": "Pending UAE checkout sessions awaiting payment gateway verification."
+    },
+    "/companies/{companyId}/subscriptionInvoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/SubscriptionInvoice" },
+      "description": "Immutable UAE AED subscription invoices generated upon trial or verified payment."
     },
     "/companies/{companyId}/supportGrants/{grantId}": {
       "schema": { "$ref": "#/entities/SupportAccessGrant" },

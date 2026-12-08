@@ -24,6 +24,11 @@ android {
       "STAFF_PIN_AUTH_URL",
       "\"${(System.getenv("STAFF_PIN_AUTH_URL") ?: "").trim()}\""
     )
+    buildConfigField(
+      "String",
+      "BILLING_API_BASE_URL",
+      "\"${(System.getenv("BILLING_API_BASE_URL") ?: "").trim()}\""
+    )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

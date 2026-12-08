@@ -82,6 +82,7 @@
             <div id="companyMeta" class="muted">Select a workspace</div>
           </div>
           <div class="badge-row">
+            <span id="planBadge" class="pill pill-lavender">UAE PLAN</span>
             <span id="roleBadge" class="pill pill-lemon">ROLE</span>
             <span id="statusBadge" class="pill pill-lavender">ACTIVE</span>
           </div>
@@ -95,6 +96,35 @@
           <div class="kpi-card"><div class="kpi-label">Purchase Orders</div><div id="kpiPurchases" class="kpi-val">0</div></div>
           <div class="kpi-card"><div class="kpi-label">Customers</div><div id="kpiCustomers" class="kpi-val">0</div></div>
           <div class="kpi-card"><div class="kpi-label">Active Deliveries</div><div id="kpiDeliveries" class="kpi-val">0</div></div>
+        </div>
+        <div class="subgrid" style="margin-bottom: 16px;">
+          <div class="subcard">
+            <h3>Active UAE Subscription &amp; Expiry</h3>
+            <div id="subscriptionSummary" class="muted">Loading subscription...</div>
+            <div class="chip-wrap" id="coreFeaturesList" style="margin-top: 10px;"></div>
+          </div>
+          <div class="subcard">
+            <h3>UAE Launch Pricing (AED)</h3>
+            <ul id="uaePricingList" class="clean-list"></ul>
+          </div>
+        </div>
+        <div class="subcard" style="margin-bottom: 16px;">
+          <h3>Subscription Invoices (AED • 5% VAT Inclusive)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Invoice #</th>
+                  <th>Plan</th>
+                  <th>Billing</th>
+                  <th>Total</th>
+                  <th>Expiry</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="subscriptionInvoicesTbody"></tbody>
+            </table>
+          </div>
         </div>
         <div class="subgrid">
           <div class="subcard">

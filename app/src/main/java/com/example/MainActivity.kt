@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -379,6 +381,7 @@ private fun AuthenticatedWorkspaceShell(
     val localBackupFiles by saasViewModel.localBackupFiles.collectAsStateWithLifecycle()
     val driveBackupFiles by saasViewModel.driveBackupFiles.collectAsStateWithLifecycle()
     val pendingRestorePreview by saasViewModel.pendingRestorePreview.collectAsStateWithLifecycle()
+    val activeCheckoutSession by saasViewModel.activeCheckoutSession.collectAsStateWithLifecycle()
 
     val snapshot = (uiState as? UiState.Success)?.data
     val activeCompany = snapshot?.activeCompany
@@ -425,6 +428,7 @@ private fun AuthenticatedWorkspaceShell(
 
             var activeTab by remember { mutableStateOf(StockoraTab.DASHBOARD) }
             var activeSubRoute by remember { mutableStateOf<StockoraSubRoute?>(null) }
+            var pendingSaasTab by remember { mutableIntStateOf(1) }
             var pendingTxType by remember { mutableStateOf<TransactionType?>(null) }
             var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
             var showAiAdvisorSheet by remember { mutableStateOf(false) }
@@ -932,14 +936,41 @@ private fun AuthenticatedWorkspaceShell(
                                         StockoraSubRoute.DEVICES_SUBSCRIPTIONS -> DeviceSubscriptionAdminScreen(
                                             snapshot = data,
                                             saasSnapshot = saasSnapshot,
+                                            activeCheckoutSession = activeCheckoutSession,
                                             appReleaseMetadata = appReleaseMetadata,
                                             isBusy = saasBusy,
+                                            initialSubTab = pendingSaasTab,
                                             onBack = { activeSubRoute = null },
                                             onUpdateDeviceStatus = { dev, st ->
                                                 saasViewModel.updateDeviceStatus(data.activeCompany, dev, st, currentUserDisplayName)
                                             },
-                                            onUpdateSubscription = { plan, cycle, st ->
-                                                saasViewModel.updateSubscription(data.activeCompany, plan, cycle, st, currentUserDisplayName)
+                                            onActivateFreeTrial = {
+                                                saasViewModel.activateFreeTrial(data.activeCompany, currentUserDisplayName)
+                                            },
+                                            onStartCheckout = { plan ->
+                                                saasViewModel.startSecureCheckout(
+                                                    company = data.activeCompany,
+                                                    plan = plan,
+                                                    actorName = currentUserDisplayName
+                                                ) { checkoutUrl ->
+                                                    runCatching {
+                                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                        context.startActivity(intent)
+                                                    }.onFailure {
+                                                        viewModel.showBanner("Complete payment in browser: $checkoutUrl")
+                                                    }
+                                                }
+                                            },
+                                            onVerifyPayment = { sessionId ->
+                                                saasViewModel.verifyCheckoutPayment(data.activeCompany, sessionId, currentUserDisplayName)
+                                            },
+                                            onCancelCheckout = { sessionId ->
+                                                saasViewModel.cancelPendingCheckoutSession(data.activeCompany, sessionId)
+                                            },
+                                            onCancelAutoRenew = { sub ->
+                                                saasViewModel.cancelRecurringAutoRenew(data.activeCompany, sub, currentUserDisplayName)
                                             },
                                             onGrantSupportAccess = { uid, email, reason, hours ->
                                                 saasViewModel.grantSupportAccess(data.activeCompany, uid, email, reason, hours, currentUserDisplayName)
@@ -953,7 +984,8 @@ private fun AuthenticatedWorkspaceShell(
                                             onPostAnnouncement = { title, body, cat, prio ->
                                                 saasViewModel.postAnnouncement(data.activeCompany, title, body, cat, prio, currentUserDisplayName)
                                             },
-                                            onCheckAppUpdates = { saasViewModel.checkAppUpdates() }
+                                            onCheckAppUpdates = { saasViewModel.checkAppUpdates() },
+                                            onShowMessage = { viewModel.showBanner(it) }
                                         )
 
                                         StockoraSubRoute.DRIVE_BACKUP -> DriveBackupScreen(
@@ -1024,7 +1056,14 @@ private fun AuthenticatedWorkspaceShell(
                                                 onOpenAccountsExpenses = { activeSubRoute = StockoraSubRoute.ACCOUNTS_EXPENSES },
                                                 onOpenStaffPinSwitcher = { showStaffPinSwitcherDialog = true },
                                                 onOpenSyncMonitor = { activeSubRoute = StockoraSubRoute.SYNC_MONITOR },
-                                                onOpenDevicesSubscriptions = { activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS },
+                                                onOpenDevicesSubscriptions = {
+                                                    pendingSaasTab = 0
+                                                    activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS
+                                                },
+                                                onOpenSubscriptionPlans = {
+                                                    pendingSaasTab = 1
+                                                    activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS
+                                                },
                                                 onOpenDriveBackup = { activeSubRoute = StockoraSubRoute.DRIVE_BACKUP },
                                                 onOpenSmartTransfer = {
                                                     smartTransferInitialDir = LocationTransferDirection.WAREHOUSE_TO_WAREHOUSE
@@ -1108,6 +1147,11 @@ private fun AuthenticatedWorkspaceShell(
                                                     activeSubRoute = StockoraSubRoute.SYNC_MONITOR
                                                 },
                                                 onOpenDevicesSubscriptions = {
+                                                    pendingSaasTab = 0
+                                                    activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS
+                                                },
+                                                onOpenSubscriptionPlans = {
+                                                    pendingSaasTab = 1
                                                     activeSubRoute = StockoraSubRoute.DEVICES_SUBSCRIPTIONS
                                                 },
                                                 onOpenDriveBackup = {
@@ -1128,10 +1172,15 @@ private fun AuthenticatedWorkspaceShell(
                     }
 
                     if (showCreateWorkspaceDialog) {
+                        val trialEligible = com.example.domain.logic.SubscriptionPricingCalculator.isEligibleForFreeTrial(
+                            userProfile = data.userProfile,
+                            existingOwnedCompanies = data.companies
+                        )
                         CreateWorkspaceDialog(
                             isDismissible = data.activeCompany != null,
                             defaultLanguageCode = activeLanguage.code,
                             isBusy = isBusy,
+                            isEligibleForFreeTrial = trialEligible,
                             onDismiss = { showCreateWorkspaceDialog = false },
                             onCreate = { name, industry, cur, tax, lang, tag, vat, color, mods ->
                                 showCreateWorkspaceDialog = false

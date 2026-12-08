@@ -1,18 +1,18 @@
 :root {
-  --charcoal: #171717;
-  --charcoal-card: #212124;
-  --charcoal-soft: #2A2A2E;
-  --charcoal-border: #36363C;
-  --lemon: #FFF21A;
-  --lemon-soft: rgba(255, 242, 26, 0.14);
-  --lavender: #A66BFF;
-  --lavender-soft: rgba(166, 107, 255, 0.16);
-  --bg: #F5F6F8;
+  --charcoal: #20264D;
+  --charcoal-card: #252B45;
+  --charcoal-soft: #30385E;
+  --charcoal-border: #414A6B;
+  --lemon: #63C5DA;
+  --lemon-soft: rgba(99, 197, 218, 0.16);
+  --lavender: #5367D9;
+  --lavender-soft: rgba(83, 103, 217, 0.16);
+  --bg: #F3F4FA;
   --card: #FFFFFF;
-  --subcard: #F8FAFC;
-  --text: #171717;
-  --muted: #5C5F66;
-  --border: #E2E5EB;
+  --subcard: #F8F9FD;
+  --text: #20264D;
+  --muted: #596174;
+  --border: #E1E5F0;
   --warn-bg: #FEF3C7;
   --warn-fg: #92400E;
 }

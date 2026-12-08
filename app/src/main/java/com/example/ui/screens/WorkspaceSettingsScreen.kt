@@ -48,6 +48,7 @@ fun WorkspaceSettingsScreen(
     onOpenStaffMaster: () -> Unit = {},
     onOpenSyncMonitor: () -> Unit = {},
     onOpenDevicesSubscriptions: () -> Unit = {},
+    onOpenSubscriptionPlans: () -> Unit = onOpenDevicesSubscriptions,
     onOpenDriveBackup: () -> Unit = {},
     onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
@@ -55,6 +56,16 @@ fun WorkspaceSettingsScreen(
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
+    val activeLang = AppLanguage.fromCode(selectedLanguage.code)
+    val currentUaePlan = UaeSubscriptionPlan.fromBillingCycle(company.billingCycle, company.subscriptionPlan)
+    val tenantStatus = TenantStatus.fromRaw(company.status)
+    val planExpiryText = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+        plan = currentUaePlan,
+        expiryEpochMs = company.subscriptionExpiresAtEpochMs,
+        lifetimeAccess = company.lifetimeAccess,
+        dateFormat = company.dateFormat,
+        language = activeLang
+    )
 
     val canManageSettings = snapshot.hasPermission(Permission.MANAGE_SETTINGS)
     val canManageUsers = snapshot.hasPermission(Permission.MANAGE_USERS)
@@ -89,9 +100,21 @@ fun WorkspaceSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SectionHeader(
-                        title = "Cloud Sync, Devices & Encrypted Backup",
-                        subtitle = "WorkManager auto-sync, registered devices, support access grants & AES-256 Drive vault"
+                        title = "UAE Subscription, Cloud Sync & Devices",
+                        subtitle = "${currentUaePlan.displayName} (${currentUaePlan.formattedPriceAed()}) • ${tenantStatus.label} • Expiry: $planExpiryText"
                     )
+                    Button(
+                        onClick = onOpenSubscriptionPlans,
+                        colors = ButtonDefaults.buttonColors(containerColor = IndigoBlue, contentColor = Color.White),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("workspace_uae_plans_button")
+                    ) {
+                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("UAE Plans, Checkout & Invoices", fontWeight = FontWeight.Bold)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -432,8 +455,16 @@ fun WorkspaceSettingsScreen(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val uaePl = UaeSubscriptionPlan.fromBillingCycle(tenant.billingCycle, tenant.subscriptionPlan)
+                                val expLabel = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+                                    plan = uaePl,
+                                    expiryEpochMs = tenant.subscriptionExpiresAtEpochMs,
+                                    lifetimeAccess = tenant.lifetimeAccess,
+                                    dateFormat = tenant.dateFormat,
+                                    language = activeLang
+                                )
                                 Text(tenant.name, fontWeight = FontWeight.Bold)
-                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members")
+                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members • ${uaePl.displayName} (${uaePl.formattedPriceAed()}) • $expLabel")
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TenantStatus.entries.forEach { targetStatus ->
                                         FilterChip(
@@ -534,19 +565,32 @@ private fun CompanyCustomizationDialog(
 
                 Text("Enabled SaaS Modules (${enabledModules.size})", style = MaterialTheme.typography.labelLarge)
                 SaasModule.entries.forEach { mod ->
-                    val checked = mod.name in enabledModules
+                    val isCore = mod.name in SaasModule.coreLaunchModuleNames
+                    val checked = isCore || mod.name in enabledModules
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = checked,
+                            enabled = !isCore,
                             onCheckedChange = { on ->
-                                if (on && !checked) enabledModules.add(mod.name)
-                                else if (!on) enabledModules.remove(mod.name)
+                                if (!isCore) {
+                                    if (on && !checked) enabledModules.add(mod.name)
+                                    else if (!on) enabledModules.remove(mod.name)
+                                }
                             }
                         )
-                        Text(mod.title, style = MaterialTheme.typography.bodySmall)
+                        Column {
+                            Text(mod.title, style = MaterialTheme.typography.bodySmall)
+                            if (isCore) {
+                                Text(
+                                    "Included on all UAE plans & trial",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -569,7 +613,9 @@ private fun CompanyCustomizationDialog(
                             dateFormat = dateFormat.trim().ifBlank { "yyyy-MM-dd" },
                             industryType = industry.name,
                             primaryColorHex = accentHex,
-                            enabledModules = enabledModules.toList()
+                            enabledModules = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(
+                                enabledModules.toList()
+                            )
                         )
                     )
                 }

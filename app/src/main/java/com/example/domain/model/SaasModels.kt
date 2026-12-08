@@ -55,6 +55,23 @@ enum class SaasModule(val title: String) {
     CUSTOMER_ACCOUNTS("Customer Receivables");
 
     companion object {
+        val coreLaunchModuleNames: List<String> = listOf(
+            PRODUCT_MASTER.name,
+            INVENTORY.name,
+            WAREHOUSES.name,
+            TRANSFERS.name,
+            STOCK_VERIFICATION.name,
+            QR_BARCODE.name,
+            SALES.name,
+            PURCHASES.name,
+            PURCHASE_COMPANIES.name,
+            SUPPLIERS.name,
+            CUSTOMERS.name,
+            CUSTOMER_ACCOUNTS.name,
+            REPORTS.name,
+            DOCUMENTS.name
+        )
+
         fun defaultFor(industry: IndustryType): List<String> {
             val base = mutableListOf(
                 DASHBOARD.name,
@@ -148,16 +165,146 @@ enum class SubscriptionPlan(
     val monthlyUsd: Int,
     val yearlyUsd: Int
 ) {
-    FREE_TRIAL("Free Trial", 5, 2, 3, 250, 0, 0),
-    STARTER("Starter", 10, 3, 5, 1024, 29, 290),
-    GROWTH("Growth", 25, 8, 12, 5120, 69, 690),
-    PROFESSIONAL("Professional", 50, 15, 25, 10240, 99, 990),
-    BUSINESS("Business", 150, 40, 60, 25600, 199, 1990),
-    ENTERPRISE("Enterprise", 9999, 999, 999, 102400, 399, 3990);
+    FREE_TRIAL("30-Day Free Trial", 50, 15, 25, 10240, 0, 0),
+    STARTER("UAE Launch", 50, 15, 25, 10240, 9, 79),
+    GROWTH("UAE Launch", 50, 15, 25, 10240, 9, 79),
+    PROFESSIONAL("UAE Launch", 50, 15, 25, 10240, 9, 79),
+    BUSINESS("UAE Launch", 150, 40, 60, 25600, 9, 79),
+    ENTERPRISE("UAE Launch", 9999, 999, 999, 102400, 9, 79);
 
     companion object {
         fun fromRaw(raw: String?): SubscriptionPlan =
             entries.firstOrNull { it.name == raw } ?: ENTERPRISE
+    }
+}
+
+enum class UaeSubscriptionPlan(
+    val billingCycleCode: String,
+    val displayName: String,
+    val badgeText: String?,
+    val priceAed: Double,
+    val durationDays: Int?,
+    val durationYears: Int?,
+    val isRecurring: Boolean,
+    val isOneTimePayment: Boolean,
+    val isLifetime: Boolean,
+    val isTrial: Boolean,
+    val firestorePlanCode: SubscriptionPlan
+) {
+    FREE_TRIAL(
+        billingCycleCode = "TRIAL_30D",
+        displayName = "30-Day Free Trial",
+        badgeText = "New Customers",
+        priceAed = 0.0,
+        durationDays = 30,
+        durationYears = null,
+        isRecurring = false,
+        isOneTimePayment = true,
+        isLifetime = false,
+        isTrial = true,
+        firestorePlanCode = SubscriptionPlan.FREE_TRIAL
+    ),
+    MONTHLY(
+        billingCycleCode = "MONTHLY",
+        displayName = "Monthly",
+        badgeText = null,
+        priceAed = 9.0,
+        durationDays = 30,
+        durationYears = null,
+        isRecurring = true,
+        isOneTimePayment = false,
+        isLifetime = false,
+        isTrial = false,
+        firestorePlanCode = SubscriptionPlan.ENTERPRISE
+    ),
+    YEARLY(
+        billingCycleCode = "YEARLY",
+        displayName = "Yearly",
+        badgeText = "Save 27%",
+        priceAed = 79.0,
+        durationDays = 365,
+        durationYears = 1,
+        isRecurring = true,
+        isOneTimePayment = false,
+        isLifetime = false,
+        isTrial = false,
+        firestorePlanCode = SubscriptionPlan.ENTERPRISE
+    ),
+    FIVE_YEAR(
+        billingCycleCode = "FIVE_YEAR",
+        displayName = "5 Years",
+        badgeText = "One-Time",
+        priceAed = 249.0,
+        durationDays = 1825,
+        durationYears = 5,
+        isRecurring = false,
+        isOneTimePayment = true,
+        isLifetime = false,
+        isTrial = false,
+        firestorePlanCode = SubscriptionPlan.ENTERPRISE
+    ),
+    SEVEN_YEAR(
+        billingCycleCode = "SEVEN_YEAR",
+        displayName = "7 Years",
+        badgeText = "One-Time",
+        priceAed = 349.0,
+        durationDays = 2555,
+        durationYears = 7,
+        isRecurring = false,
+        isOneTimePayment = true,
+        isLifetime = false,
+        isTrial = false,
+        firestorePlanCode = SubscriptionPlan.ENTERPRISE
+    ),
+    LIFETIME(
+        billingCycleCode = "LIFETIME",
+        displayName = "Lifetime",
+        badgeText = "Never Expires",
+        priceAed = 499.0,
+        durationDays = null,
+        durationYears = null,
+        isRecurring = false,
+        isOneTimePayment = true,
+        isLifetime = true,
+        isTrial = false,
+        firestorePlanCode = SubscriptionPlan.ENTERPRISE
+    );
+
+    fun formattedPriceAed(): String =
+        if (priceAed == 0.0) "AED 0 (Free)"
+        else if (priceAed % 1.0 == 0.0) "AED ${priceAed.toInt()}"
+        else "AED ${String.format(Locale.US, "%.2f", priceAed)}"
+
+    fun renewalLabel(): String = when {
+        isTrial -> "30-day free trial • No recurring charge"
+        isLifetime -> "One-time payment • No recurring renewal • Lifetime access"
+        isOneTimePayment -> "One-time payment • No recurring renewal"
+        billingCycleCode == "MONTHLY" -> "Recurring monthly • Auto-renews every 30 days"
+        else -> "Recurring yearly • Auto-renews every 365 days"
+    }
+
+    companion object {
+        val coreIncludedFeatures: List<String> = listOf(
+            "Manual Stock Entry",
+            "QR Code Scanning",
+            "Inventory Management",
+            "Sales and Purchase Management",
+            "Customer Management",
+            "Business Reports"
+        )
+
+        fun fromBillingCycle(raw: String?, planCode: String? = null): UaeSubscriptionPlan {
+            val cleanCycle = raw?.trim()?.uppercase(Locale.US)
+            entries.firstOrNull { it.billingCycleCode == cleanCycle }?.let { return it }
+            if (planCode?.trim()?.uppercase(Locale.US) == SubscriptionPlan.FREE_TRIAL.name) {
+                return FREE_TRIAL
+            }
+            return when (cleanCycle) {
+                "5_YEAR", "5_YEARS", "5Y" -> FIVE_YEAR
+                "7_YEAR", "7_YEARS", "7Y" -> SEVEN_YEAR
+                else -> MONTHLY
+            }
+        }
     }
 }
 

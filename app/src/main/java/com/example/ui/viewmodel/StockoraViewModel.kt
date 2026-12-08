@@ -153,7 +153,7 @@ data class WorkspaceSnapshot(
 
     fun isModuleEnabled(module: SaasModule): Boolean {
         val comp = activeCompany ?: return true
-        val companyEnabled = module.name in comp.enabledModules
+        val companyEnabled = module.name in comp.enabledModules || module.name in SaasModule.coreLaunchModuleNames
         if (!companyEnabled) return false
         val memberModules = activeMember?.assignedModules.orEmpty()
         return if (memberModules.isEmpty() || isCompanyAdmin || isViewOnlyOwner) true else module.name in memberModules

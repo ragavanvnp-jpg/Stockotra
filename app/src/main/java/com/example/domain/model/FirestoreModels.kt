@@ -18,6 +18,9 @@ data class UserProfileDoc(
     val languageCode: String = "en",
     val themeMode: String = ThemeMode.LIGHT.name,
     val dashboardWidgets: List<String> = DashboardWidgetType.defaultOrder(),
+    val freeTrialUsed: Boolean = false,
+    val freeTrialCompanyId: String? = null,
+    val freeTrialUsedAtEpochMs: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -30,6 +33,9 @@ data class UserProfileDoc(
             "languageCode" to AppLanguage.fromCode(languageCode).code,
             "themeMode" to ThemeMode.fromRaw(themeMode).name,
             "dashboardWidgets" to dashboardWidgets.take(20),
+            "freeTrialUsed" to freeTrialUsed,
+            "freeTrialCompanyId" to freeTrialCompanyId?.takeIf { it.isNotBlank() }?.take(128),
+            "freeTrialUsedAtEpochMs" to freeTrialUsedAtEpochMs?.takeIf { it > 0L },
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null } as Map<String, Any>
@@ -56,6 +62,8 @@ data class CompanyDoc(
     val enabledModules: List<String> = SaasModule.defaultFor(IndustryType.GENERAL_TRADING),
     val subscriptionExpiresAtEpochMs: Long? = null,
     val billingCycle: String? = null,
+    val lifetimeAccess: Boolean = false,
+    val lastVerifiedPaymentId: String? = null,
     val customDomainHost: String? = null,
     val driveBackupSchedule: String? = null,
     val lastSyncEpochMs: Long? = null,
@@ -84,7 +92,9 @@ data class CompanyDoc(
             "tagline" to tagline?.takeIf { it.isNotBlank() }?.take(140),
             "enabledModules" to enabledModules.take(30),
             "subscriptionExpiresAtEpochMs" to subscriptionExpiresAtEpochMs?.takeIf { it > 0L },
-            "billingCycle" to billingCycle?.takeIf { it.isNotBlank() }?.take(16),
+            "billingCycle" to billingCycle?.takeIf { it.isNotBlank() }?.take(20),
+            "lifetimeAccess" to lifetimeAccess,
+            "lastVerifiedPaymentId" to lastVerifiedPaymentId?.takeIf { it.isNotBlank() }?.take(128),
             "customDomainHost" to customDomainHost?.takeIf { it.isNotBlank() }?.take(120),
             "driveBackupSchedule" to driveBackupSchedule?.takeIf { it.isNotBlank() }?.take(16),
             "lastSyncEpochMs" to lastSyncEpochMs?.takeIf { it > 0L },

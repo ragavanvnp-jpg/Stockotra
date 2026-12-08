@@ -60,6 +60,7 @@ fun DashboardScreen(
     onOpenStaffPinSwitcher: () -> Unit = {},
     onOpenSyncMonitor: () -> Unit = {},
     onOpenDevicesSubscriptions: () -> Unit = {},
+    onOpenSubscriptionPlans: () -> Unit = onOpenDevicesSubscriptions,
     onOpenDriveBackup: () -> Unit = {},
     onOpenSmartTransfer: () -> Unit = {},
     verifiedOperatorMember: CompanyMemberDoc? = null
@@ -67,6 +68,28 @@ fun DashboardScreen(
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
     val currency = company.currencyCode
+    val activeLang = AppLanguage.fromCode(snapshot.userProfile?.languageCode ?: company.languageCode)
+    val currentUaePlan = UaeSubscriptionPlan.fromBillingCycle(company.billingCycle, company.subscriptionPlan)
+    val tenantStatus = TenantStatus.fromRaw(company.status)
+    val effectiveLifetime = company.lifetimeAccess || currentUaePlan.isLifetime
+    val planExpiryLabel = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+        plan = currentUaePlan,
+        expiryEpochMs = company.subscriptionExpiresAtEpochMs,
+        lifetimeAccess = effectiveLifetime,
+        dateFormat = company.dateFormat,
+        language = activeLang
+    )
+    val planDaysLeft = com.example.domain.logic.SubscriptionPricingCalculator.daysRemaining(
+        plan = currentUaePlan,
+        expiryEpochMs = company.subscriptionExpiresAtEpochMs,
+        lifetimeAccess = effectiveLifetime
+    )
+    val isSubscriptionRestricted = com.example.domain.logic.SubscriptionPricingCalculator.isSubscriptionExpired(
+        plan = currentUaePlan,
+        status = tenantStatus,
+        expiryEpochMs = company.subscriptionExpiresAtEpochMs,
+        lifetimeAccess = effectiveLifetime
+    )
 
     var showCompanyPicker by remember { mutableStateOf(false) }
     var showCustomizeDialog by remember { mutableStateOf(false) }
@@ -287,10 +310,19 @@ fun DashboardScreen(
                             contentColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) StatusWarningDarkText else StatusSuccessDarkText,
                             modifier = Modifier.clickable { showQueueDialog = true }
                         )
+                        val planPillLabel = when {
+                            effectiveLifetime && tenantStatus == TenantStatus.ACTIVE -> "${currentUaePlan.displayName} • Lifetime"
+                            currentUaePlan.isTrial && company.subscriptionExpiresAtEpochMs != null -> "30-Day Trial • ${planDaysLeft}d left"
+                            company.subscriptionExpiresAtEpochMs != null -> "${currentUaePlan.displayName} • Exp $planExpiryLabel"
+                            else -> "${currentUaePlan.displayName} • ${tenantStatus.label}"
+                        }
                         StatusPill(
-                            text = TenantStatus.fromRaw(company.status).label,
+                            text = planPillLabel,
                             containerColor = RoyalDarkCard,
-                            contentColor = SkyCyan
+                            contentColor = SkyCyan,
+                            modifier = Modifier
+                                .clickable { onOpenSubscriptionPlans() }
+                                .testTag("dashboard_plan_status_pill")
                         )
                         if (snapshot.pendingOfflineCount > 0 || !isNetworkOnline || snapshot.cloudSyncError != null) {
                             TextButton(
@@ -302,6 +334,66 @@ fun DashboardScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (snapshot.cloudSyncError != null) "Retry" else strings.syncNow, fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isSubscriptionRestricted || (!effectiveLifetime && currentUaePlan.isTrial && planDaysLeft <= 7)) {
+            item {
+                val danger = isSubscriptionRestricted
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = if (danger) stockoraDangerBg() else stockoraWarningBg(),
+                    border = BorderStroke(
+                        1.dp,
+                        (if (danger) StatusError else StatusWarning).copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_subscription_notice_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (danger) Icons.Default.Lock else Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = if (danger) stockoraDangerColor() else stockoraWarningColor()
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (danger) {
+                                    "Subscription Inactive (${tenantStatus.label}) — Read-Only Mode"
+                                } else {
+                                    "30-Day Free Trial Ends $planExpiryLabel ($planDaysLeft day(s) left)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (danger) stockoraDangerColor() else stockoraWarningColor()
+                            )
+                            Text(
+                                text = if (danger) {
+                                    "All existing records remain safe. Choose Monthly (AED 9), Yearly (AED 79), 5Y (AED 249), 7Y (AED 349), or Lifetime (AED 499)."
+                                } else {
+                                    "Upgrade anytime with Monthly, Yearly, or one-time 5-Year, 7-Year, or Lifetime UAE plans."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onOpenSubscriptionPlans,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                "Plans",
+                                fontWeight = FontWeight.Bold,
+                                color = if (danger) stockoraDangerColor() else stockoraWarningColor()
+                            )
                         }
                     }
                 }
@@ -711,6 +803,9 @@ fun DashboardScreen(
                             }
                             QuickActionChip(strings.driveBackup, Icons.Default.CloudUpload) {
                                 onOpenDriveBackup()
+                            }
+                            QuickActionChip("Plans & Invoices", Icons.Default.Payments) {
+                                onOpenSubscriptionPlans()
                             }
                             QuickActionChip(strings.deviceManagement, Icons.Default.Devices) {
                                 onOpenDevicesSubscriptions()

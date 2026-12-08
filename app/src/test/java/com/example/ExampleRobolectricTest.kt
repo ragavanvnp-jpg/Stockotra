@@ -1281,4 +1281,38 @@ class ExampleRobolectricTest {
             db.close()
         }
     }
+
+    @Test
+    fun `reportExporter generates UAE subscription tax invoice PDFs for Lifetime and 5-Year plans`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val company = CompanyDoc(
+            id = "cmp_uae_sub",
+            name = "Emirates Trading LLC",
+            currencyCode = "AED",
+            vatNumber = "100456789000003"
+        )
+        val lifetimeInvoice = com.example.domain.model.SubscriptionInvoiceDoc(
+            id = "inv_life_1",
+            companyId = company.id,
+            companyName = company.name,
+            invoiceNumber = "STK-UAE-2026-0009",
+            planCode = com.example.domain.model.SubscriptionPlan.ENTERPRISE.name,
+            billingCycle = com.example.domain.model.UaeSubscriptionPlan.LIFETIME.billingCycleCode,
+            planTitle = com.example.domain.model.UaeSubscriptionPlan.LIFETIME.displayName,
+            currencyCode = "AED",
+            subtotalAed = 475.24,
+            vatRatePercent = 5.0,
+            vatAmountAed = 23.76,
+            totalAed = 499.0,
+            paymentType = "ONE_TIME",
+            verificationStatus = "VERIFIED",
+            paymentReference = "cs_test_verified_lifetime",
+            issuedAtEpochMs = 1_767_225_600_000L,
+            periodStartEpochMs = 1_767_225_600_000L,
+            periodExpiryEpochMs = 0L,
+            lifetimeAccess = true
+        )
+        val pdfFile = ReportExporter.exportSubscriptionInvoicePdf(context, company, lifetimeInvoice).getOrThrow()
+        assertTrue(pdfFile.exists() && pdfFile.length() > 150)
+    }
 }

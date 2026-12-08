@@ -227,21 +227,43 @@ open class StockoraRepository(
         val path = "companies/$companyId"
         return try {
             require(name.trim().length >= 2) { "Company name must be at least 2 characters." }
+
+            val userSnap = db.collection("userProfiles").document(uid).get().await()
+            val profile = userSnap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val ownedCompaniesSnap = db.collection("companies")
+                .whereEqualTo("ownerId", uid)
+                .limit(1)
+                .get()
+                .await()
+            val ownedDocs = ownedCompaniesSnap.toObjects(CompanyDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val isTrialEligible = com.example.domain.logic.SubscriptionPricingCalculator.isEligibleForFreeTrial(
+                userProfile = profile,
+                existingOwnedCompanies = ownedDocs
+            )
+
+            val now = System.currentTimeMillis()
+            val trialPlan = UaeSubscriptionPlan.FREE_TRIAL
+            val trialExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(trialPlan, now)
+            val mergedModules = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(enabledModules)
+
             val company = CompanyDoc(
                 id = companyId,
                 name = name.trim(),
                 industryType = industry.name,
                 ownerId = uid,
                 memberUids = listOf(uid),
-                status = TenantStatus.ACTIVE.name,
-                subscriptionPlan = SubscriptionPlan.ENTERPRISE.name,
+                status = if (isTrialEligible) TenantStatus.TRIAL.name else TenantStatus.EXPIRED.name,
+                subscriptionPlan = if (isTrialEligible) SubscriptionPlan.FREE_TRIAL.name else SubscriptionPlan.ENTERPRISE.name,
                 currencyCode = currencyCode.ifBlank { "AED" },
                 taxRatePercent = taxRatePercent.coerceIn(0.0, 100.0),
                 vatNumber = vatNumber,
                 languageCode = languageCode,
                 primaryColorHex = primaryColorHex,
                 tagline = tagline,
-                enabledModules = enabledModules
+                enabledModules = mergedModules,
+                subscriptionExpiresAtEpochMs = if (isTrialEligible) trialExpiry else null,
+                billingCycle = if (isTrialEligible) trialPlan.billingCycleCode else UaeSubscriptionPlan.MONTHLY.billingCycleCode,
+                lifetimeAccess = false
             )
             // 1. Create tenant company document first
             db.collection("companies").document(companyId).set(company.toCreateMap()).await()
@@ -294,7 +316,68 @@ open class StockoraRepository(
             )
             db.collection("companies").document(companyId).collection("categories").document("cat_default").set(defaultCat.toCreateMap()).await()
 
-            // 5. Log creation in immutable audit trail
+            // 5. Record 30-Day Free Trial subscription & zero-AED invoice for eligible new customers
+            if (isTrialEligible) {
+                val invoiceNumber = "INV-TRIAL-${companyId.takeLast(6).uppercase()}"
+                val trialSub = SubscriptionDoc(
+                    id = "current",
+                    companyId = companyId,
+                    planCode = SubscriptionPlan.FREE_TRIAL.name,
+                    billingCycle = trialPlan.billingCycleCode,
+                    status = TenantStatus.TRIAL.name,
+                    startEpochMs = now,
+                    expiryEpochMs = trialExpiry,
+                    gracePeriodDays = 7,
+                    autoRenew = false,
+                    lifetimeAccess = false,
+                    oneTimePayment = true,
+                    priceAmount = 0.0,
+                    currencyCode = "AED",
+                    paymentProvider = "STOCKORA_TRIAL",
+                    verificationStatus = "TRIAL",
+                    paymentReference = invoiceNumber,
+                    invoiceNumber = invoiceNumber,
+                    includedFeatures = UaeSubscriptionPlan.coreIncludedFeatures,
+                    maxUsers = SubscriptionPlan.FREE_TRIAL.maxUsers,
+                    maxBranches = SubscriptionPlan.FREE_TRIAL.maxBranches,
+                    maxDevices = SubscriptionPlan.FREE_TRIAL.maxDevices,
+                    maxStorageMb = SubscriptionPlan.FREE_TRIAL.maxStorageMb,
+                    memberUids = listOf(uid)
+                )
+                db.collection("companies").document(companyId)
+                    .collection("subscriptions").document("current")
+                    .set(trialSub.toCreateMap()).await()
+
+                val trialInvoice = SubscriptionInvoiceDoc(
+                    id = "inv_trial_30d",
+                    companyId = companyId,
+                    companyName = company.name,
+                    invoiceNumber = invoiceNumber,
+                    planCode = SubscriptionPlan.FREE_TRIAL.name,
+                    billingCycle = trialPlan.billingCycleCode,
+                    planTitle = "STOCKORA UAE 30-Day Free Trial",
+                    subtotalAed = 0.0,
+                    vatRatePercent = 5.0,
+                    vatAmountAed = 0.0,
+                    totalAed = 0.0,
+                    currencyCode = "AED",
+                    paymentType = "TRIAL_30D",
+                    verificationStatus = "TRIAL",
+                    paymentProvider = "STOCKORA_TRIAL",
+                    paymentReference = invoiceNumber,
+                    issuedAtEpochMs = now,
+                    periodStartEpochMs = now,
+                    periodExpiryEpochMs = trialExpiry,
+                    lifetimeAccess = false,
+                    includedFeatures = UaeSubscriptionPlan.coreIncludedFeatures,
+                    memberUids = listOf(uid)
+                )
+                db.collection("companies").document(companyId)
+                    .collection("subscriptionInvoices").document("inv_trial_30d")
+                    .set(trialInvoice.toCreateMap()).await()
+            }
+
+            // 6. Log creation in immutable audit trail
             appendAuditLog(
                 companyId = companyId,
                 memberUids = listOf(uid),
@@ -302,11 +385,24 @@ open class StockoraRepository(
                 action = "WORKSPACE_CREATED",
                 entityType = "Company",
                 entityId = companyId,
-                summary = "Initialized tenant workspace '${company.name}' (${industry.label})"
+                summary = if (isTrialEligible) {
+                    "Initialized workspace '${company.name}' on 30-Day Free Trial (all 6 core features)"
+                } else {
+                    "Initialized workspace '${company.name}' (subscription activation required)"
+                }
             )
 
-            // 6. Set activeCompanyId in user profile
-            updateUserPreferences(activeCompanyId = companyId)
+            // 7. Set activeCompanyId & single-use trial flag in user profile
+            val profileUpdates = mutableMapOf<String, Any>(
+                "activeCompanyId" to companyId,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isTrialEligible) {
+                profileUpdates["freeTrialUsed"] = true
+                profileUpdates["freeTrialCompanyId"] = companyId
+                profileUpdates["freeTrialUsedAtEpochMs"] = now
+            }
+            db.collection("userProfiles").document(uid).update(profileUpdates).await()
             Result.success(companyId)
         } catch (e: CancellationException) {
             throw e

@@ -364,6 +364,64 @@ object ReportExporter {
         return exportBrandedPdf(context, company, table)
     }
 
+    fun exportSubscriptionInvoicePdf(
+        context: Context,
+        company: CompanyDoc,
+        invoice: com.example.domain.model.SubscriptionInvoiceDoc
+    ): Result<File> {
+        val uaePlan = com.example.domain.model.UaeSubscriptionPlan.fromBillingCycle(
+            invoice.billingCycle,
+            invoice.planCode
+        )
+        val expiryDisplay = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+            plan = uaePlan,
+            expiryEpochMs = invoice.periodExpiryEpochMs.takeIf { it > 0L },
+            lifetimeAccess = invoice.lifetimeAccess,
+            dateFormat = company.dateFormat
+        )
+        val renewalText = when {
+            uaePlan.isTrial -> "30-Day Free Trial (No Recurring Charge)"
+            uaePlan.isLifetime -> "One-Time Payment (No Auto-Renewal)"
+            uaePlan.isOneTimePayment -> "One-Time Payment (No Auto-Renewal)"
+            else -> "Recurring Auto-Renew"
+        }
+        val periodStart = if (invoice.periodStartEpochMs > 0L) {
+            com.example.domain.model.formatCompanyDate(invoice.periodStartEpochMs, company.dateFormat)
+        } else {
+            com.example.domain.model.formatCompanyDate(invoice.issuedAtEpochMs.coerceAtLeast(System.currentTimeMillis()), company.dateFormat)
+        }
+        val features = invoice.includedFeatures.ifEmpty {
+            com.example.domain.model.UaeSubscriptionPlan.coreIncludedFeatures
+        }
+        val rows = listOf(
+            listOf(
+                invoice.planTitle.ifBlank { "STOCKORA ${uaePlan.displayName}" }.take(28),
+                renewalText.take(24),
+                periodStart,
+                expiryDisplay.take(22),
+                com.example.domain.model.formatMoney(invoice.totalAed, "AED")
+            )
+        ) + features.mapIndexed { idx, feat ->
+            listOf("Included #${idx + 1}", feat.take(26), "Active", expiryDisplay.take(18), "Included")
+        }
+
+        val table = ReportTable(
+            title = "SUBSCRIPTION INVOICE • ${invoice.invoiceNumber}",
+            subtitle = "${company.name} • Status: ${invoice.verificationStatus} • Provider: ${invoice.paymentProvider}${invoice.paymentReference?.let { " • Ref: $it" }.orEmpty()}",
+            headers = listOf("Plan / Feature", "Billing Mode", "Start Date", "Expiry Date", "Amount"),
+            rows = rows,
+            summaryItems = listOf(
+                "Subtotal (AED)" to com.example.domain.model.formatMoney(invoice.subtotalAed, "AED"),
+                "UAE VAT (${String.format(Locale.US, "%.0f", invoice.vatRatePercent)}%)" to com.example.domain.model.formatMoney(invoice.vatAmountAed, "AED"),
+                "Total Payable" to com.example.domain.model.formatMoney(invoice.totalAed, "AED"),
+                "Billing Type" to renewalText,
+                "Expiry" to expiryDisplay,
+                "Verification" to invoice.verificationStatus
+            )
+        )
+        return exportBrandedPdf(context, company, table)
+    }
+
     private fun writeNativeLabelsPdf(
         file: File,
         company: CompanyDoc,

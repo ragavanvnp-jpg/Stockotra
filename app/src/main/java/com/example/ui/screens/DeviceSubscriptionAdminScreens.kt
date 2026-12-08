@@ -32,16 +32,23 @@ import com.example.ui.viewmodel.WorkspaceSnapshot
 fun DeviceSubscriptionAdminScreen(
     snapshot: WorkspaceSnapshot,
     saasSnapshot: SaasAdminSnapshot,
+    activeCheckoutSession: CheckoutSessionDoc?,
     appReleaseMetadata: AppReleaseMetadata?,
     isBusy: Boolean,
+    initialSubTab: Int = 1,
     onBack: () -> Unit,
     onUpdateDeviceStatus: (CompanyDeviceDoc, DeviceApprovalStatus) -> Unit,
-    onUpdateSubscription: (SubscriptionPlan, String, TenantStatus) -> Unit,
+    onActivateFreeTrial: () -> Unit,
+    onStartCheckout: (UaeSubscriptionPlan) -> Unit,
+    onVerifyPayment: (String) -> Unit,
+    onCancelCheckout: (String) -> Unit,
+    onCancelAutoRenew: (SubscriptionDoc) -> Unit,
     onGrantSupportAccess: (String, String?, String, Int) -> Unit,
     onRevokeSupportAccess: (SupportAccessGrantDoc) -> Unit,
     onSaveCustomDomain: (String) -> Unit,
     onPostAnnouncement: (String, String, String, String) -> Unit,
-    onCheckAppUpdates: () -> Unit
+    onCheckAppUpdates: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     val strings = LocalStockoraStrings.current
     val company = snapshot.activeCompany ?: return
@@ -50,7 +57,7 @@ fun DeviceSubscriptionAdminScreen(
     val activeLang = AppLanguage.fromCode(snapshot.userProfile?.languageCode ?: company.languageCode)
     val isAdmin = snapshot.isCompanyAdmin && !snapshot.isViewOnlyOwner
 
-    var subTab by remember { mutableStateOf(0) } // 0: Devices, 1: Support & Web
+    var subTab by remember(initialSubTab) { mutableStateOf(initialSubTab.coerceIn(0, 2)) } // 0: Devices, 1: Plans & Invoices, 2: Support & Web
     var showGrantDialog by remember { mutableStateOf(false) }
     var showAnnouncementDialog by remember { mutableStateOf(false) }
     var domainInput by remember(company.customDomainHost) { mutableStateOf(company.customDomainHost.orEmpty()) }
@@ -59,7 +66,7 @@ fun DeviceSubscriptionAdminScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("${strings.deviceManagement} & Web", fontWeight = FontWeight.Bold) },
+                title = { Text("Subscription, Invoices & Devices", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("saas_admin_back")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -71,10 +78,25 @@ fun DeviceSubscriptionAdminScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             TabRow(selectedTabIndex = subTab) {
                 Tab(selected = subTab == 0, onClick = { subTab = 0 }, text = { Text("Devices (${saasSnapshot.devices.size})") })
-                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Support & Web") })
+                Tab(selected = subTab == 1, onClick = { subTab = 1 }, text = { Text("Plans & Invoices") })
+                Tab(selected = subTab == 2, onClick = { subTab = 2 }, text = { Text("Support & Web") })
             }
 
             when (subTab) {
+                1 -> SubscriptionPlansTabContent(
+                    snapshot = snapshot,
+                    saasSnapshot = saasSnapshot,
+                    activeCheckoutSession = activeCheckoutSession,
+                    isBusy = isBusy,
+                    isAdmin = isAdmin,
+                    onActivateFreeTrial = onActivateFreeTrial,
+                    onStartCheckout = onStartCheckout,
+                    onVerifyPayment = onVerifyPayment,
+                    onCancelCheckout = onCancelCheckout,
+                    onCancelAutoRenew = onCancelAutoRenew,
+                    onShowMessage = onShowMessage
+                )
+
                 0 -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),

@@ -779,4 +779,105 @@ class ExampleUnitTest {
         assertEquals("STOCKORA", "STOCKORA")
         assertFalse(CompanyDoc(name = "STOCKORA Demo").name.contains("C&A", ignoreCase = true))
     }
+
+    @Test
+    fun uaeLaunchSubscriptionPricing_verifiesPricesOneTimeVsRecurringExpiryLifetimeTrialAndCoreFeatures() {
+        // 1. Exact UAE launch prices in AED
+        assertEquals(0.0, UaeSubscriptionPlan.FREE_TRIAL.priceAed, 0.001)
+        assertEquals(9.0, UaeSubscriptionPlan.MONTHLY.priceAed, 0.001)
+        assertEquals(79.0, UaeSubscriptionPlan.YEARLY.priceAed, 0.001)
+        assertEquals(249.0, UaeSubscriptionPlan.FIVE_YEAR.priceAed, 0.001)
+        assertEquals(349.0, UaeSubscriptionPlan.SEVEN_YEAR.priceAed, 0.001)
+        assertEquals(499.0, UaeSubscriptionPlan.LIFETIME.priceAed, 0.001)
+
+        // 2. Recurring vs one-time payment without recurring renewal
+        assertTrue(UaeSubscriptionPlan.MONTHLY.isRecurring)
+        assertTrue(UaeSubscriptionPlan.YEARLY.isRecurring)
+        assertFalse(UaeSubscriptionPlan.FIVE_YEAR.isRecurring)
+        assertTrue(UaeSubscriptionPlan.FIVE_YEAR.isOneTimePayment)
+        assertFalse(UaeSubscriptionPlan.SEVEN_YEAR.isRecurring)
+        assertTrue(UaeSubscriptionPlan.SEVEN_YEAR.isOneTimePayment)
+        assertFalse(UaeSubscriptionPlan.LIFETIME.isRecurring)
+        assertTrue(UaeSubscriptionPlan.LIFETIME.isOneTimePayment)
+        assertTrue(UaeSubscriptionPlan.LIFETIME.isLifetime)
+
+        // 3. Clear expiry calculation & Lifetime must never expire
+        val start = 1_767_225_600_000L // 2026-01-01T00:00:00Z
+        val trialExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.FREE_TRIAL, start)
+        val monthlyExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.MONTHLY, start)
+        val yearlyExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.YEARLY, start)
+        val fiveYearExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.FIVE_YEAR, start)
+        val sevenYearExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.SEVEN_YEAR, start)
+        val lifetimeExp = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(UaeSubscriptionPlan.LIFETIME, start)
+
+        assertTrue(trialExp > start)
+        assertEquals(trialExp, monthlyExp)
+        assertTrue(yearlyExp > monthlyExp)
+        assertTrue(fiveYearExp > yearlyExp)
+        assertTrue(sevenYearExp > fiveYearExp)
+        assertEquals(0L, lifetimeExp)
+        assertFalse(
+            com.example.domain.logic.SubscriptionPricingCalculator.isSubscriptionExpired(
+                plan = UaeSubscriptionPlan.LIFETIME,
+                status = TenantStatus.ACTIVE,
+                expiryEpochMs = 0L,
+                lifetimeAccess = true,
+                nowEpochMs = start + 20L * 365L * 86_400_000L
+            )
+        )
+        assertEquals(
+            "Never Expires (Lifetime Access)",
+            com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
+                plan = UaeSubscriptionPlan.LIFETIME,
+                expiryEpochMs = 0L,
+                lifetimeAccess = true
+            )
+        )
+
+        // 4. Single-use 30-day free trial eligibility
+        val newProfile = UserProfileDoc(userId = "u_new", freeTrialUsed = false)
+        assertTrue(
+            com.example.domain.logic.SubscriptionPricingCalculator.isEligibleForFreeTrial(
+                userProfile = newProfile,
+                existingOwnedCompanies = emptyList()
+            )
+        )
+        assertFalse(
+            com.example.domain.logic.SubscriptionPricingCalculator.isEligibleForFreeTrial(
+                userProfile = newProfile.copy(freeTrialUsed = true),
+                existingOwnedCompanies = emptyList()
+            )
+        )
+        assertFalse(
+            com.example.domain.logic.SubscriptionPricingCalculator.isEligibleForFreeTrial(
+                userProfile = newProfile,
+                existingOwnedCompanies = listOf(CompanyDoc(id = "cmp_existing", ownerId = "u_new"))
+            )
+        )
+
+        // 5. All 6 core features & 14 modules enabled on every plan/trial
+        assertEquals(6, UaeSubscriptionPlan.coreIncludedFeatures.size)
+        val mergedMods = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(emptyList())
+        assertTrue(com.example.domain.logic.SubscriptionPricingCalculator.hasAllCoreFeatures(mergedMods))
+
+        // 6. 5% UAE VAT inclusive breakdown & SubscriptionDoc mapping
+        val vat = com.example.domain.logic.SubscriptionPricingCalculator.computeUaeVatBreakdown(499.0)
+        assertEquals(475.24, vat.subtotalAed, 0.01)
+        assertEquals(23.76, vat.vatAmountAed, 0.01)
+        assertEquals(499.0, vat.totalAed, 0.01)
+
+        val fiveYearSubMap = SubscriptionDoc(
+            companyId = "cmp_1",
+            planCode = SubscriptionPlan.ENTERPRISE.name,
+            billingCycle = UaeSubscriptionPlan.FIVE_YEAR.billingCycleCode,
+            priceAmount = 249.0,
+            autoRenew = true, // Should normalize to false for 5Y one-time plan
+            expiryEpochMs = fiveYearExp,
+            memberUids = listOf("u_new")
+        ).toCreateMap()
+        assertEquals("AED", fiveYearSubMap["currencyCode"])
+        assertEquals(false, fiveYearSubMap["autoRenew"])
+        assertEquals(true, fiveYearSubMap["oneTimePayment"])
+        assertEquals(false, fiveYearSubMap["lifetimeAccess"])
+    }
 }
