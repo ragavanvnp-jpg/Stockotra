@@ -54,13 +54,17 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SmartTransferDialog
 import com.example.ui.components.StockoraBrandBadge
 import com.example.ui.screens.*
-import com.example.ui.theme.CharcoalBlack
-import com.example.ui.theme.ElectricLavender
-import com.example.ui.theme.LemonYellow
-import com.example.ui.theme.LightGreyBg
+import com.example.ui.theme.IndigoBlue
+import com.example.ui.theme.RoyalDarkBg
+import com.example.ui.theme.RoyalLightBg
+import com.example.ui.theme.RoyalLightTextPrimary
+import com.example.ui.theme.RoyalNavy
+import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.StatusError
 import com.example.ui.theme.StockoraTheme
-import com.example.ui.theme.stockoraHighlightTextColor
-import com.example.ui.theme.stockoraLavenderTextColor
+import com.example.ui.theme.ThemePreferenceStore
+import com.example.ui.theme.isStockoraLightTheme
+import com.example.ui.theme.stockoraAccentSubtextColor
 import com.example.ui.viewmodel.StockoraAiViewModel
 import com.example.ui.viewmodel.StockoraSaasViewModel
 import com.example.ui.viewmodel.StockoraViewModel
@@ -131,11 +135,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         runCatching { StockoraDiagnostics.init(this) }
         configureAppCheck(this, intent)
-        val charcoalColor = android.graphics.Color.parseColor("#171717")
+        val initialThemeMode = ThemePreferenceStore.getThemeMode(this)
+        val initialDark = ThemePreferenceStore.resolveDarkTheme(this, initialThemeMode)
+        val initialBarColor = if (initialDark) RoyalDarkBg.toArgb() else RoyalLightBg.toArgb()
+        val lightScrim = RoyalNavy.toArgb()
         runCatching {
             enableEdgeToEdge(
-                statusBarStyle = SystemBarStyle.dark(charcoalColor),
-                navigationBarStyle = SystemBarStyle.dark(charcoalColor)
+                statusBarStyle = if (initialDark) {
+                    SystemBarStyle.dark(initialBarColor)
+                } else {
+                    SystemBarStyle.light(initialBarColor, lightScrim)
+                },
+                navigationBarStyle = if (initialDark) {
+                    SystemBarStyle.dark(initialBarColor)
+                } else {
+                    SystemBarStyle.light(initialBarColor, lightScrim)
+                }
             )
         }
         setContent {
@@ -148,6 +163,35 @@ class MainActivity : ComponentActivity() {
 fun StockoraRootApp() {
     val context = LocalContext.current
     val firebaseAuth = remember(context) { safeResolveFirebaseAuth(context) }
+    val savedThemeMode by ThemePreferenceStore.observeThemeMode(context).collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val useDarkTheme = when (savedThemeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
+
+    LaunchedEffect(useDarkTheme) {
+        val activity = context as? ComponentActivity ?: return@LaunchedEffect
+        val barColor = if (useDarkTheme) RoyalDarkBg.toArgb() else RoyalLightBg.toArgb()
+        val lightScrim = RoyalLightTextPrimary.toArgb()
+        runCatching {
+            activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(barColor))
+            activity.enableEdgeToEdge(
+                statusBarStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(barColor)
+                } else {
+                    SystemBarStyle.light(barColor, lightScrim)
+                },
+                navigationBarStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(barColor)
+                } else {
+                    SystemBarStyle.light(barColor, lightScrim)
+                }
+            )
+        }
+    }
+
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember(firebaseAuth) {
         mutableStateOf<FirebaseUser?>(runCatching { firebaseAuth?.currentUser }.getOrNull())
@@ -165,7 +209,7 @@ fun StockoraRootApp() {
     }
 
     if (showSplash) {
-        StockoraTheme(darkTheme = true) {
+        StockoraTheme(darkTheme = useDarkTheme) {
             StockoraSplashScreen(onFinished = { showSplash = false })
         }
         return
@@ -178,7 +222,7 @@ fun StockoraRootApp() {
             LocalLayoutDirection provides dir,
             LocalStockoraStrings provides StockoraLocalization.stringsFor(preAuthLanguage)
         ) {
-            StockoraTheme(darkTheme = true) {
+            StockoraTheme(darkTheme = useDarkTheme) {
                 AuthScreen(
                     selectedLanguage = preAuthLanguage,
                     onLanguageSelected = { preAuthLanguage = it },
@@ -196,7 +240,9 @@ fun StockoraRootApp() {
                 currentUserId = user.uid,
                 currentUserEmail = user.email,
                 currentUserDisplayName = user.displayName ?: user.email?.substringBefore("@") ?: "Business User",
-                fallbackLanguage = preAuthLanguage
+                fallbackLanguage = preAuthLanguage,
+                themeMode = savedThemeMode,
+                useDarkTheme = useDarkTheme
             )
         }
     }
@@ -207,7 +253,9 @@ private fun AuthenticatedWorkspaceShell(
     currentUserId: String,
     currentUserEmail: String?,
     currentUserDisplayName: String,
-    fallbackLanguage: AppLanguage
+    fallbackLanguage: AppLanguage,
+    themeMode: ThemeMode,
+    useDarkTheme: Boolean
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -235,7 +283,7 @@ private fun AuthenticatedWorkspaceShell(
     }
 
     if (dependenciesResult is StartupDependenciesResult.Failed) {
-        StockoraTheme(darkTheme = true) {
+        StockoraTheme(darkTheme = useDarkTheme) {
             Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
                 Box(
                     modifier = Modifier
@@ -374,22 +422,8 @@ private fun AuthenticatedWorkspaceShell(
     val activeLanguage = AppLanguage.fromCode(
         profile?.languageCode ?: activeCompany?.languageCode ?: fallbackLanguage.code
     )
-    val themeMode = ThemeMode.fromRaw(profile?.themeMode)
-    val systemDark = isSystemInDarkTheme()
-    val useDarkTheme = when (themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> systemDark
-    }
-    LaunchedEffect(useDarkTheme) {
-        val activity = context as? ComponentActivity ?: return@LaunchedEffect
-        val barColor = if (useDarkTheme) CharcoalBlack.toArgb() else LightGreyBg.toArgb()
-        runCatching {
-            activity.enableEdgeToEdge(
-                statusBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb()),
-                navigationBarStyle = if (useDarkTheme) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, CharcoalBlack.toArgb())
-            )
-        }
+    LaunchedEffect(profile?.themeMode) {
+        ThemePreferenceStore.syncFromRemoteProfileIfUnset(context, profile?.themeMode)
     }
 
     val layoutDir = if (activeLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -457,7 +491,7 @@ private fun AuthenticatedWorkspaceShell(
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 StockoraBrandBadge()
-                                CircularProgressIndicator(color = LemonYellow)
+                                CircularProgressIndicator(color = IndigoBlue)
                                 Text(
                                     text = diagnosticsReport.stage.label,
                                     style = MaterialTheme.typography.titleSmall,
@@ -476,8 +510,8 @@ private fun AuthenticatedWorkspaceShell(
                                         Button(
                                             onClick = { viewModel.retryWorkspaceSync() },
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = LemonYellow,
-                                                contentColor = CharcoalBlack
+                                                containerColor = IndigoBlue,
+                                                contentColor = androidx.compose.ui.graphics.Color.White
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -490,7 +524,7 @@ private fun AuthenticatedWorkspaceShell(
                                         }
                                         OutlinedButton(
                                             onClick = { viewModel.continueOffline() },
-                                            border = BorderStroke(1.dp, ElectricLavender),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .minimumInteractiveComponentSize()
@@ -543,7 +577,7 @@ private fun AuthenticatedWorkspaceShell(
                                 ) {
                                     OutlinedButton(
                                         onClick = { viewModel.continueOffline() },
-                                        border = BorderStroke(1.dp, ElectricLavender),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier
                                             .weight(1f)
                                             .minimumInteractiveComponentSize()
@@ -566,7 +600,7 @@ private fun AuthenticatedWorkspaceShell(
                                 TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
                                     Text(
                                         text = if (showDiagnostics) "Hide Startup Diagnostics" else "View Startup Diagnostics (${diagnosticsReport.logs.size})",
-                                        color = stockoraLavenderTextColor()
+                                        color = stockoraAccentSubtextColor()
                                     )
                                 }
                                 if (showDiagnostics) {
@@ -1078,7 +1112,10 @@ private fun AuthenticatedWorkspaceShell(
                                                     viewModel.updatePersonalPreferences(languageCode = lang.code)
                                                 },
                                                 onThemeChange = { mode ->
-                                                    viewModel.updatePersonalPreferences(themeMode = mode)
+                                                    ThemePreferenceStore.setThemeMode(context, mode, explicit = true)
+                                                    if (isOnline) {
+                                                        viewModel.updatePersonalPreferences(themeMode = mode)
+                                                    }
                                                 },
                                                 onSaveCompanyCustomization = { updated ->
                                                     viewModel.updateCompanyCustomization(updated)
@@ -1244,9 +1281,9 @@ private fun AdaptiveSaasScaffold(
                                 selected = activeTab == tab,
                                 onClick = { onTabSelected(tab) },
                                 colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = CharcoalBlack,
-                                    selectedTextColor = stockoraHighlightTextColor(),
-                                    indicatorColor = LemonYellow,
+                                    selectedIconColor = androidx.compose.ui.graphics.Color.White,
+                                    selectedTextColor = if (isStockoraLightTheme()) IndigoBlue else SkyCyan,
+                                    indicatorColor = IndigoBlue,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 ),
@@ -1255,8 +1292,8 @@ private fun AdaptiveSaasScaffold(
                                         badge = {
                                             if (tab == StockoraTab.DASHBOARD && unreadAlerts > 0) {
                                                 Badge(
-                                                    containerColor = ElectricLavender,
-                                                    contentColor = CharcoalBlack
+                                                    containerColor = StatusError,
+                                                    contentColor = androidx.compose.ui.graphics.Color.White
                                                 ) { Text("$unreadAlerts") }
                                             }
                                         }
@@ -1292,9 +1329,9 @@ private fun AdaptiveSaasScaffold(
                                     selected = activeTab == tab,
                                     onClick = { onTabSelected(tab) },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = CharcoalBlack,
-                                        selectedTextColor = stockoraHighlightTextColor(),
-                                        indicatorColor = LemonYellow,
+                                        selectedIconColor = androidx.compose.ui.graphics.Color.White,
+                                        selectedTextColor = if (isStockoraLightTheme()) IndigoBlue else SkyCyan,
+                                        indicatorColor = IndigoBlue,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
@@ -1303,8 +1340,8 @@ private fun AdaptiveSaasScaffold(
                                             badge = {
                                                 if (tab == StockoraTab.DASHBOARD && unreadAlerts > 0) {
                                                     Badge(
-                                                        containerColor = ElectricLavender,
-                                                        contentColor = CharcoalBlack
+                                                        containerColor = StatusError,
+                                                        contentColor = androidx.compose.ui.graphics.Color.White
                                                     ) { Text("$unreadAlerts") }
                                                 }
                                             }

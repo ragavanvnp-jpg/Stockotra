@@ -119,14 +119,14 @@ fun AccountsExpensesScreen(
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = stockoraLavenderChipBg(),
-                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                                color = stockoraInfoBg(),
+                                border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     "Operational Cash, Bank & Expense Tracking (Not certified statutory tax or accounting software).",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = stockoraLavenderTextColor(),
+                                    color = stockoraInfoColor(),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -134,7 +134,7 @@ fun AccountsExpensesScreen(
                         item {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 KpiMetricCard("Cash Drawer", formatMoney(cashBalance, company.currencyCode), "Bank: ${formatMoney(bankBalance, company.currencyCode)}", Icons.Default.Payments, stockoraSuccessColor(), Modifier.weight(1f), highlightValue = true)
-                                KpiMetricCard("AR / AP", formatMoney(totalAr, company.currencyCode), "Payable: ${formatMoney(totalAp, company.currencyCode)}", Icons.Default.AccountBalanceWallet, ElectricLavender, Modifier.weight(1f), highlightValue = true)
+                                KpiMetricCard("AR / AP", formatMoney(totalAr, company.currencyCode), "Payable: ${formatMoney(totalAp, company.currencyCode)}", Icons.Default.AccountBalanceWallet, IndigoBlue, Modifier.weight(1f), highlightValue = true)
                             }
                         }
                         if (snapshot.financeAccounts.isEmpty()) {

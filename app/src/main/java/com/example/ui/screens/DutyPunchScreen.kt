@@ -178,10 +178,10 @@ fun DutyPunchScreen(
 
             if (snapshot.isViewOnlyOwner) {
                 item {
-                    Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraInfoBg(), border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                         Text(
                             "Company Owner accounts operate in Monitoring Mode and do not submit staff duty punches.",
-                            color = stockoraLavenderTextColor(),
+                            color = stockoraInfoColor(),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -393,7 +393,7 @@ fun DutyPunchScreen(
                 ListItem(
                     headlineContent = { Text("${PunchType.fromRaw(p.punchType).label} • ${p.localDateYmd} ${AttendanceCalculator.formatDubaiTimeHm(p.deviceCapturedEpochMs)}") },
                     supportingContent = { Text("GPS: ${p.gpsStatus} • Status: ${p.verificationStatus}${p.overtimeMinutes.takeIf { it > 0 }?.let { " • OT ${it}m" } ?: ""}") },
-                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = stockoraLavenderTextColor()) }
+                    leadingContent = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = stockoraAccentSubtextColor()) }
                 )
             }
         }

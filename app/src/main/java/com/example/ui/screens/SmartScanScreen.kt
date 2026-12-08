@@ -295,7 +295,7 @@ fun SmartScanScreen(
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text("${item.itemId} • ${item.productName}", fontWeight = FontWeight.Bold)
-                                            StatusPill(item.status, stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                            StatusPill(item.status, stockoraInfoBg(), stockoraInfoColor())
                                         }
                                         Text("Active QR: ${item.activeQrCode}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                         Text(
@@ -345,7 +345,7 @@ fun SmartScanScreen(
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text("${ver.referenceNo} • ${ver.productName}", fontWeight = FontWeight.Bold)
-                                        StatusPill(st.label, stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                        StatusPill(st.label, stockoraInfoBg(), stockoraInfoColor())
                                     }
                                     Text("System: ${ver.systemStock} | Counted: ${ver.countedStock} | Variance: ${ver.variance}", style = MaterialTheme.typography.bodySmall)
                                     ver.reason?.let { Text("Reason: $it", style = MaterialTheme.typography.bodySmall) }
@@ -478,7 +478,7 @@ private fun ScannedResolutionActionCard(
             val prod = snapshot.products.firstOrNull { it.id == resolution.product.id } ?: resolution.product
             var qtyStr by remember { mutableStateOf("1") }
             var overrideReason by remember { mutableStateOf("") }
-            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, LemonYellow)) {
+            Card(modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.5.dp, SkyCyan)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Scanned Product: ${prod.name}", fontWeight = FontWeight.Bold)
                     Text(

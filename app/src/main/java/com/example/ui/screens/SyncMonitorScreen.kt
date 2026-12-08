@@ -109,8 +109,8 @@ fun SyncMonitorScreen(
                             }
                             StatusPill(
                                 text = TenantStatus.fromRaw(company.status).label,
-                                containerColor = stockoraLavenderChipBg(),
-                                contentColor = stockoraLavenderTextColor()
+                                containerColor = stockoraInfoBg(),
+                                contentColor = stockoraInfoColor()
                             )
                         }
                         Text(
@@ -153,7 +153,7 @@ fun SyncMonitorScreen(
                     QueueStatCard("Pending", pendingTx + pendingPunches + pendingDeliveries, stockoraWarningColor(), Modifier.weight(1f))
                     QueueStatCard("Synced", syncedTx, stockoraSuccessColor(), Modifier.weight(1f))
                     QueueStatCard("Failed", failedTx, stockoraDangerColor(), Modifier.weight(1f))
-                    QueueStatCard("Review", reviewTx, stockoraLavenderTextColor(), Modifier.weight(1f))
+                    QueueStatCard("Review", reviewTx, stockoraInfoColor(), Modifier.weight(1f))
                 }
             }
 

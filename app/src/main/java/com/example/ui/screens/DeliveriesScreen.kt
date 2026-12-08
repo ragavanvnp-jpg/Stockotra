@@ -180,7 +180,7 @@ fun DeliveriesScreen(
                         value = "${snapshot.activeDeliveriesCount}",
                         subtitle = "${snapshot.deliveries.size} total deliveries",
                         icon = Icons.Default.DirectionsCar,
-                        accentColor = ElectricLavender,
+                        accentColor = IndigoBlue,
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -189,7 +189,7 @@ fun DeliveriesScreen(
                         value = "${snapshot.offlineDeliveryUpdates.count { it.syncState == "PENDING" }}",
                         subtitle = "Delivered: ${snapshot.deliveries.count { it.status == DeliveryStatus.DELIVERED.name }}",
                         icon = Icons.Default.CloudSync,
-                        accentColor = EmeraldSuccess,
+                        accentColor = stockoraSuccessColor(),
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -253,13 +253,13 @@ fun DeliveriesScreen(
                                         DeliveryStatus.DELIVERED -> stockoraSuccessBg()
                                         DeliveryStatus.PARTIALLY_DELIVERED -> stockoraWarningBg()
                                         DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> stockoraDangerBg()
-                                        else -> stockoraLavenderChipBg()
+                                        else -> stockoraInfoBg()
                                     },
                                     contentColor = when (st) {
                                         DeliveryStatus.DELIVERED -> stockoraSuccessColor()
                                         DeliveryStatus.PARTIALLY_DELIVERED -> stockoraWarningColor()
                                         DeliveryStatus.FAILED, DeliveryStatus.CANCELLED, DeliveryStatus.RETURNED -> stockoraDangerColor()
-                                        else -> stockoraLavenderTextColor()
+                                        else -> stockoraInfoColor()
                                     }
                                 )
                             }
@@ -274,7 +274,7 @@ fun DeliveriesScreen(
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (del.qrValidated) StatusPill("QR Verified", stockoraSuccessBg(), stockoraSuccessColor())
                                 if (del.podConsentRecorded) StatusPill("PoD Recorded", stockoraSuccessBg(), stockoraSuccessColor())
-                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                if (del.emptyReturnRecorded) StatusPill("Empty Return Logged", stockoraSecondaryChipBg(), stockoraSecondaryAccentColor())
                                 Text(DateFormat.format("yyyy-MM-dd HH:mm", Date(del.scheduledEpochMs)).toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             del.failedReason?.let { Text("Failure Reason: $it", style = MaterialTheme.typography.bodySmall, color = stockoraDangerColor()) }

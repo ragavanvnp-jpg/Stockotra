@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="lemon_yellow">#FFFFF21A</color>
-    <color name="charcoal_black">#FF171717</color>
-    <color name="charcoal_surface">#FF1F1F1F</color>
-    <color name="electric_lavender">#FFA66BFF</color>
+    <!-- Official STOCKORA Royal Indigo Brand Colors -->
+    <color name="royal_navy">#FF20264D</color>
+    <color name="indigo_blue">#FF5367D9</color>
+    <color name="sky_cyan">#FF63C5DA</color>
+
+    <!-- Light & Dark Surfaces -->
+    <color name="royal_light_bg">#FFF3F4FA</color>
+    <color name="royal_light_surface">#FFFFFFFF</color>
+    <color name="royal_dark_bg">#FF171B2E</color>
+    <color name="royal_dark_surface">#FF252B45</color>
+
+    <!-- Standard Base Colors -->
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 </resources>

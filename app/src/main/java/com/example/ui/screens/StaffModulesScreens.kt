@@ -124,14 +124,14 @@ fun StaffPinLoginDialog(
                     onClick = { showForgotPinHelp = !showForgotPinHelp },
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("Forgot PIN or Locked Out?", color = stockoraLavenderTextColor())
+                    Text("Forgot PIN or Locked Out?", color = stockoraAccentSubtextColor())
                 }
                 if (showForgotPinHelp) {
-                    Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraInfoBg(), border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f))) {
                         Text(
                             "For security, PINs are salted & hashed and cannot be recovered. Ask your Company Admin to reset your PIN or unlock your lockout inside Staff Master -> Security.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = stockoraLavenderTextColor(),
+                            color = stockoraInfoColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -502,11 +502,11 @@ fun StaffMasterScreen(
                 ) {
                     if (snapshot.isViewOnlyOwner) {
                         item {
-                            Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                            Surface(shape = MaterialTheme.shapes.small, color = stockoraInfoBg(), border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     "Owner Monitoring Mode: View staff profiles, vehicles & login security history (Company Admin manages creation/PIN resets).",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = stockoraLavenderTextColor(),
+                                    color = stockoraInfoColor(),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -545,7 +545,7 @@ fun StaffMasterScreen(
                                 value = "$activeStaffCount",
                                 subtitle = "${snapshot.members.size} total",
                                 icon = Icons.Default.People,
-                                accentColor = LemonYellow,
+                                accentColor = IndigoBlue,
                                 modifier = Modifier.weight(1f)
                             )
                             KpiMetricCard(
@@ -553,7 +553,7 @@ fun StaffMasterScreen(
                                 value = "$lockedCount",
                                 subtitle = "5-attempt protection",
                                 icon = Icons.Default.LockClock,
-                                accentColor = if (lockedCount > 0) stockoraDangerColor() else ElectricLavender,
+                                accentColor = if (lockedCount > 0) stockoraDangerColor() else SkyCyan,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -633,8 +633,8 @@ fun StaffMasterScreen(
                                             Surface(
                                                 modifier = Modifier.size(48.dp),
                                                 shape = CircleShape,
-                                                color = stockoraLavenderChipBg(),
-                                                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f))
+                                                color = stockoraIndigoBannerBg(),
+                                                border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f))
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
@@ -653,7 +653,7 @@ fun StaffMasterScreen(
                                                 Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                                 val empId = member.employeeId
                                                 if (!empId.isNullOrBlank()) {
-                                                    StatusPill(empId, stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                                    StatusPill(empId, stockoraIndigoBannerBg(), stockoraAccentSubtextColor())
                                                 }
                                             }
                                             Text(
@@ -779,12 +779,12 @@ fun StaffMasterScreen(
                                         containerColor = when {
                                             ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> stockoraDangerBg()
                                             ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> stockoraSuccessBg()
-                                            else -> stockoraLavenderChipBg()
+                                            else -> stockoraInfoBg()
                                         },
                                         contentColor = when {
                                             ev.eventType.contains("LOCK") || ev.eventType.contains("FAIL") || ev.eventType.contains("REVOKE") -> stockoraDangerColor()
                                             ev.eventType.contains("SUCCESS") || ev.eventType.contains("UNLOCK") -> stockoraSuccessColor()
-                                            else -> stockoraLavenderTextColor()
+                                            else -> stockoraInfoColor()
                                         }
                                     )
                                 }

@@ -106,14 +106,14 @@ fun SmartPurchaseScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                    color = stockoraInfoBg(),
+                    border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         "Stock Invariant: Draft & Purchase Order documents never modify stock. Inventory updates only on Partial/Full Receiving or Purchase Return.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = stockoraLavenderTextColor(),
+                        color = stockoraInfoColor(),
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -173,13 +173,13 @@ fun SmartPurchaseScreen(
                                         PurchaseStatus.RECEIVED -> stockoraSuccessBg()
                                         PurchaseStatus.PARTIALLY_RECEIVED -> stockoraWarningBg()
                                         PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> stockoraDangerBg()
-                                        else -> stockoraLavenderChipBg()
+                                        else -> stockoraInfoBg()
                                     },
                                     contentColor = when (st) {
                                         PurchaseStatus.RECEIVED -> stockoraSuccessColor()
                                         PurchaseStatus.PARTIALLY_RECEIVED -> stockoraWarningColor()
                                         PurchaseStatus.RETURNED, PurchaseStatus.CANCELLED -> stockoraDangerColor()
-                                        else -> stockoraLavenderTextColor()
+                                        else -> stockoraInfoColor()
                                     }
                                 )
                             }

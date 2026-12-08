@@ -372,7 +372,7 @@ fun SmartTransferDialog(
                                 "5. Review Summary (${lines.size} SKU(s) • ${lines.sumOf { it.quantity }} units)",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = stockoraLavenderTextColor()
+                                color = stockoraAccentSubtextColor()
                             )
                             lines.forEachIndexed { index, line ->
                                 val avail = availabilityMap[line.productId] ?: 0L

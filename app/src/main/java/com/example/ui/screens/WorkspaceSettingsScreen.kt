@@ -81,7 +81,7 @@ fun WorkspaceSettingsScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f)),
                 shadowElevation = 2.dp
             ) {
                 Column(
@@ -154,12 +154,34 @@ fun WorkspaceSettingsScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { mode ->
+                    Text("Theme Mode", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val themeOptions = listOf(
+                            Triple(ThemeMode.LIGHT, "Light", Icons.Default.LightMode),
+                            Triple(ThemeMode.DARK, "Dark", Icons.Default.DarkMode),
+                            Triple(ThemeMode.SYSTEM, "System", Icons.Default.BrightnessAuto)
+                        )
+                        themeOptions.forEach { (mode, label, icon) ->
+                            val isSelected = selectedTheme == mode
                             FilterChip(
-                                selected = selectedTheme == mode,
+                                selected = isSelected,
                                 onClick = { onThemeChange(mode) },
-                                label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                                leadingIcon = {
+                                    Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = IndigoBlue,
+                                    selectedLabelColor = Color.White,
+                                    selectedLeadingIconColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("theme_chip_${mode.name.lowercase()}")
                             )
                         }
                     }
@@ -292,7 +314,10 @@ fun WorkspaceSettingsScreen(
                 if (isSuperAdmin) {
                     Button(
                         onClick = { showSuperAdminModal = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = ElectricLavender, contentColor = TextWhite),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isStockoraLightTheme()) RoyalNavy else IndigoBlue,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -313,8 +338,8 @@ fun WorkspaceSettingsScreen(
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
                     .testTag("sign_out_button"),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonDanger),
-                border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.5f))
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraDangerColor()),
+                border = BorderStroke(1.dp, stockoraDangerColor().copy(alpha = 0.55f))
             ) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
@@ -445,10 +470,10 @@ private fun CompanyCustomizationDialog(
     var vatNumber by remember { mutableStateOf(company.vatNumber.orEmpty()) }
     var dateFormat by remember { mutableStateOf(company.dateFormat ?: "yyyy-MM-dd") }
     var industry by remember { mutableStateOf(IndustryType.fromRaw(company.industryType)) }
-    var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#FFF21A") }
+    var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#5367D9") }
     val enabledModules = remember { mutableStateListOf<String>().apply { addAll(company.enabledModules) } }
 
-    val colorChoices = listOf("#FFF21A", "#A66BFF", "#34D399", "#38BDF8", "#F472B6")
+    val colorChoices = listOf("#5367D9", "#20264D", "#63C5DA", "#229B72", "#3988D8")
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -499,7 +524,7 @@ private fun CompanyCustomizationDialog(
                                 Icon(
                                     Icons.Default.Check,
                                     contentDescription = null,
-                                    tint = if (swatchColor.luminance() > 0.55f) CharcoalBlack else TextWhite,
+                                    tint = if (swatchColor.luminance() > 0.55f) RoyalNavy else Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }

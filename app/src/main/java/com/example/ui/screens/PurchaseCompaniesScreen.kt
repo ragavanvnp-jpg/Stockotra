@@ -116,14 +116,14 @@ fun PurchaseCompaniesScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = stockoraLavenderChipBg(),
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                        color = stockoraInfoBg(),
+                        border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             "Owner Monitoring Mode: View supplier balances & export statements (Company Admin manages creation/payments).",
                             style = MaterialTheme.typography.bodySmall,
-                            color = stockoraLavenderTextColor(),
+                            color = stockoraInfoColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -137,7 +137,7 @@ fun PurchaseCompaniesScreen(
                         value = "${snapshot.suppliers.size}",
                         subtitle = "${snapshot.suppliers.count { it.active }} active",
                         icon = Icons.Default.Business,
-                        accentColor = ElectricLavender,
+                        accentColor = IndigoBlue,
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -217,15 +217,15 @@ fun PurchaseCompaniesScreen(
                             } else {
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = stockoraLavenderChipBg(),
-                                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                                    color = stockoraIndigoBannerBg(),
+                                    border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.4f)),
                                     modifier = Modifier.size(46.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             supplier.companyName.take(2).uppercase(),
                                             fontWeight = FontWeight.Bold,
-                                            color = stockoraLavenderTextColor()
+                                            color = stockoraHighlightTextColor()
                                         )
                                     }
                                 }

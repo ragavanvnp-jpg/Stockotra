@@ -304,7 +304,7 @@ fun OperationsScreen(
                                             formatMoney(party.balance, company.currencyCode),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (party.balance > 0) AmberWarning else EmeraldSuccess
+                                            color = if (party.balance > 0) stockoraWarningColor() else stockoraSuccessColor()
                                         )
                                         Text(
                                             "Limit: ${formatMoney(party.creditLimit, company.currencyCode)}",
@@ -390,13 +390,13 @@ private fun TransactionCard(
                         TransactionStatus.COMPLETED -> stockoraSuccessBg()
                         TransactionStatus.PENDING_APPROVAL -> stockoraWarningBg()
                         TransactionStatus.CANCELLED -> stockoraDangerBg()
-                        TransactionStatus.DRAFT -> stockoraLavenderChipBg()
+                        TransactionStatus.DRAFT -> stockoraInfoBg()
                     },
                     contentColor = when (status) {
                         TransactionStatus.COMPLETED -> stockoraSuccessColor()
                         TransactionStatus.PENDING_APPROVAL -> stockoraWarningColor()
                         TransactionStatus.CANCELLED -> stockoraDangerColor()
-                        TransactionStatus.DRAFT -> stockoraLavenderTextColor()
+                        TransactionStatus.DRAFT -> stockoraInfoColor()
                     }
                 )
             }
@@ -542,8 +542,8 @@ private fun NewTransactionDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
+                    color = stockoraIndigoBannerBg(),
+                    border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.4f))
                 ) {
                     Column(Modifier.padding(10.dp)) {
                         Text("VAT (${taxRate}%): ${formatMoney(taxAmount, company.currencyCode)}", style = MaterialTheme.typography.bodySmall)

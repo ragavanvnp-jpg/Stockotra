@@ -61,13 +61,13 @@ fun StockoraSplashScreen(onFinished: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(CharcoalBlack)
+            .background(RoyalNavy)
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        ElectricLavender.copy(alpha = 0.22f),
-                        LemonYellow.copy(alpha = 0.06f),
-                        CharcoalBlack
+                        IndigoBlue.copy(alpha = 0.42f),
+                        SkyCyan.copy(alpha = 0.14f),
+                        RoyalNavy
                     )
                 )
             ),
@@ -89,7 +89,7 @@ fun StockoraSplashScreen(onFinished: () -> Unit) {
                         .clip(RoundedCornerShape(26.dp))
                         .border(
                             width = 2.dp,
-                            brush = Brush.linearGradient(listOf(LemonYellow, ElectricLavender)),
+                            brush = Brush.linearGradient(listOf(SkyCyan, IndigoBlue)),
                             shape = RoundedCornerShape(26.dp)
                         )
                 ) {
@@ -104,7 +104,7 @@ fun StockoraSplashScreen(onFinished: () -> Unit) {
                     Text(
                         text = "STOCKORA",
                         style = MaterialTheme.typography.displaySmall,
-                        color = TextWhite,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.width(6.dp))
@@ -112,13 +112,13 @@ fun StockoraSplashScreen(onFinished: () -> Unit) {
                         modifier = Modifier
                             .size(9.dp)
                             .clip(CircleShape)
-                            .background(LemonYellow)
+                            .background(SkyCyan)
                     )
                 }
                 Text(
                     text = "One Platform. Every Business. Complete Control.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextLightGrey,
+                    color = RoyalDarkTextSecondary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -246,7 +246,7 @@ fun AuthScreen(
                             text = strings.tagline,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = stockoraHighlightTextColor()
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "Multi-company inventory, fleet, UAE VAT billing, deliveries, staff PIN security, offline sync, and role-based control in one global platform.",
@@ -304,8 +304,8 @@ fun AuthScreen(
             authFailure?.let { err ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = CrimsonSoft,
-                    border = BorderStroke(1.dp, CrimsonDanger.copy(alpha = 0.55f)),
+                    color = stockoraDangerBg(),
+                    border = BorderStroke(1.dp, StatusError.copy(alpha = 0.55f)),
                     modifier = Modifier.testTag("auth_error_card")
                 ) {
                     Column(
@@ -321,17 +321,17 @@ fun AuthScreen(
                                 text = err.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = CrimsonOnSoft,
+                                color = stockoraDangerColor(),
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = CharcoalBlack.copy(alpha = 0.65f)
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                             ) {
                                 Text(
                                     text = "${err.stage.code} • ${err.errorCode}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CrimsonOnSoft,
+                                    color = stockoraDangerColor(),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -339,7 +339,7 @@ fun AuthScreen(
                         Text(
                             text = err.message,
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextLightGrey
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         if (err.trace.isNotEmpty()) {
                             TextButton(
@@ -349,13 +349,13 @@ fun AuthScreen(
                                 Text(
                                     text = if (showDiagnostics) "Hide Auth Diagnostics" else "Show Auth Diagnostics (${err.trace.size})",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = LemonYellow
+                                    color = stockoraAccentSubtextColor()
                                 )
                             }
                             if (showDiagnostics) {
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = CharcoalBlack.copy(alpha = 0.78f)
+                                    color = MaterialTheme.colorScheme.surface
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(10.dp),
@@ -365,7 +365,7 @@ fun AuthScreen(
                                             Text(
                                                 text = line,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = TextLightGrey
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -407,15 +407,15 @@ fun AuthScreen(
                     .height(54.dp)
                     .testTag("google_sign_in_button"),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = LemonYellow,
-                    contentColor = CharcoalBlack
+                    containerColor = IndigoBlue,
+                    contentColor = Color.White
                 ),
                 shape = MaterialTheme.shapes.medium
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = CharcoalBlack,
+                        color = Color.White,
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(10.dp))
@@ -438,8 +438,8 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .height(50.dp)
                     .testTag("staff_pin_login_button"),
-                border = BorderStroke(1.5.dp, stockoraLavenderTextColor()),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
+                border = BorderStroke(1.5.dp, stockoraAccentSubtextColor()),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraAccentSubtextColor()),
                 shape = MaterialTheme.shapes.medium
             ) {
                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -476,7 +476,7 @@ private fun FeatureHighlightChip(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = title, tint = stockoraLavenderTextColor(), modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = title, tint = stockoraAccentSubtextColor(), modifier = Modifier.size(20.dp))
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -507,11 +507,11 @@ fun CreateWorkspaceDialog(
     var selectedIndustry by remember { mutableStateOf(IndustryType.GENERAL_TRADING) }
     var selectedCurrency by remember { mutableStateOf("AED") }
     var taxRateText by remember { mutableStateOf("5.0") }
-    var selectedColor by remember { mutableStateOf("#FFF21A") }
+    var selectedColor by remember { mutableStateOf("#5367D9") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val currencies = listOf("AED", "USD", "SAR", "INR", "EUR", "GBP", "AFN")
-    val colorChoices = listOf("#FFF21A", "#A66BFF", "#34D399", "#38BDF8", "#F472B6")
+    val colorChoices = listOf("#5367D9", "#20264D", "#63C5DA", "#229B72", "#3988D8")
 
     AlertDialog(
         onDismissRequest = { if (isDismissible && !isBusy) onDismiss() },
@@ -605,7 +605,7 @@ fun CreateWorkspaceDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             if (selectedColor == hex) {
-                                val checkTint = if (color.luminance() > 0.45f) CharcoalBlack else TextWhite
+                                val checkTint = if (color.luminance() > 0.55f) RoyalNavy else Color.White
                                 Icon(Icons.Default.Check, contentDescription = hex, tint = checkTint, modifier = Modifier.size(18.dp))
                             }
                         }
@@ -613,7 +613,7 @@ fun CreateWorkspaceDialog(
                 }
 
                 validationError?.let {
-                    Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall)
+                    Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

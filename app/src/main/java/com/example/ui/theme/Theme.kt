@@ -18,9 +18,12 @@ val StockoraShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val LegacyAccentHexes = setOf("2563EB", "0F2D6B", "FF6B2C", "059669", "7C3AED")
+private val LegacyAccentHexes = setOf(
+    "2563EB", "0F2D6B", "FF6B2C", "059669", "7C3AED",
+    "FFF21A", "A66BFF", "171717"
+)
 
-fun parseBrandAccentOrDefault(hex: String?, fallback: Color = LemonYellow): Color {
+fun parseBrandAccentOrDefault(hex: String?, fallback: Color = IndigoBlue): Color {
     if (hex.isNullOrBlank()) return fallback
     val clean = hex.trim().removePrefix("#").uppercase()
     if (clean in LegacyAccentHexes) return fallback
@@ -42,72 +45,72 @@ fun StockoraTheme(
     companyAccentHex: String? = null,
     content: @Composable () -> Unit
 ) {
-    val accent = parseBrandAccentOrDefault(companyAccentHex, LemonYellow)
-    val onAccent = if (accent.luminance() > 0.45f) CharcoalBlack else TextWhite
+    val accent = parseBrandAccentOrDefault(companyAccentHex, IndigoBlue)
+    val onAccent = if (accent.luminance() > 0.55f) RoyalNavy else Color.White
 
     val colorScheme = if (darkTheme) {
         darkColorScheme(
             primary = accent,
             onPrimary = onAccent,
-            primaryContainer = LemonYellowSoft,
-            onPrimaryContainer = LemonYellow,
-            secondary = ElectricLavender,
-            onSecondary = CharcoalBlack,
-            secondaryContainer = ElectricLavenderSoft,
-            onSecondaryContainer = ElectricLavenderLight,
-            tertiary = EmeraldSuccess,
-            onTertiary = CharcoalBlack,
-            tertiaryContainer = EmeraldSoft,
-            onTertiaryContainer = EmeraldOnSoft,
-            background = CharcoalBlack,
-            onBackground = TextWhite,
-            surface = CharcoalSurface,
-            onSurface = TextWhite,
-            surfaceVariant = CharcoalElevated,
-            onSurfaceVariant = TextLightGrey,
-            surfaceContainerLowest = CharcoalBlack,
-            surfaceContainerLow = CharcoalSurface,
-            surfaceContainer = CharcoalCard,
-            surfaceContainerHigh = CharcoalElevated,
-            surfaceContainerHighest = Color(0xFF333333),
-            outline = CharcoalBorder,
-            outlineVariant = CharcoalBorderSubtle,
-            error = CrimsonDanger,
-            onError = CharcoalBlack,
-            errorContainer = CrimsonSoft,
-            onErrorContainer = CrimsonOnSoft
+            primaryContainer = IndigoContainerDark,
+            onPrimaryContainer = Color(0xFFE3E7FC),
+            secondary = SkyCyan,
+            onSecondary = RoyalNavy,
+            secondaryContainer = SkyCyanContainerDark,
+            onSecondaryContainer = Color(0xFFBFEFF8),
+            tertiary = StatusSuccessDarkText,
+            onTertiary = RoyalDarkBg,
+            tertiaryContainer = StatusSuccessDarkBg,
+            onTertiaryContainer = StatusSuccessDarkText,
+            background = RoyalDarkBg,
+            onBackground = RoyalDarkTextPrimary,
+            surface = RoyalDarkSurface,
+            onSurface = RoyalDarkTextPrimary,
+            surfaceVariant = RoyalDarkCard,
+            onSurfaceVariant = RoyalDarkTextSecondary,
+            surfaceContainerLowest = RoyalDarkBg,
+            surfaceContainerLow = RoyalDarkSurface,
+            surfaceContainer = RoyalDarkCard,
+            surfaceContainerHigh = RoyalDarkElevated,
+            surfaceContainerHighest = Color(0xFF424C7A),
+            outline = RoyalDarkBorder,
+            outlineVariant = RoyalDarkBorderSubtle,
+            error = StatusErrorDarkText,
+            onError = RoyalDarkBg,
+            errorContainer = StatusErrorDarkBg,
+            onErrorContainer = StatusErrorDarkText
         )
     } else {
         lightColorScheme(
             primary = accent,
             onPrimary = onAccent,
-            primaryContainer = LemonSoftOnLight,
-            onPrimaryContainer = CharcoalBlack,
-            secondary = ElectricLavenderDeep,
-            onSecondary = PureWhite,
-            secondaryContainer = LavenderSoftOnLight,
-            onSecondaryContainer = LavenderTextOnLight,
-            tertiary = EmeraldTextOnLight,
-            onTertiary = PureWhite,
-            tertiaryContainer = EmeraldSoftOnLight,
-            onTertiaryContainer = EmeraldTextOnLight,
-            background = LightGreyBg,
-            onBackground = CharcoalTextPrimary,
-            surface = LightGreySurface,
-            onSurface = CharcoalTextPrimary,
-            surfaceVariant = LightGreyElevated,
-            onSurfaceVariant = CharcoalTextSecondary,
-            surfaceContainerLowest = PureWhite,
-            surfaceContainerLow = LightGreyCard,
-            surfaceContainer = PureWhite,
-            surfaceContainerHigh = LightGreyBg,
-            surfaceContainerHighest = LightGreyElevated,
-            outline = LightBorder,
-            outlineVariant = LightBorderSubtle,
-            error = CrimsonTextOnLight,
-            onError = PureWhite,
-            errorContainer = CrimsonSoftOnLight,
-            onErrorContainer = CrimsonTextOnLight
+            primaryContainer = IndigoContainerLight,
+            onPrimaryContainer = RoyalNavy,
+            secondary = SkyCyan,
+            onSecondary = RoyalNavy,
+            secondaryContainer = SkyCyanContainerLight,
+            onSecondaryContainer = SkyCyanTextLight,
+            tertiary = StatusSuccessLightText,
+            onTertiary = Color.White,
+            tertiaryContainer = StatusSuccessLightBg,
+            onTertiaryContainer = StatusSuccessLightText,
+            background = RoyalLightBg,
+            onBackground = RoyalLightTextPrimary,
+            surface = RoyalLightSurface,
+            onSurface = RoyalLightTextPrimary,
+            surfaceVariant = RoyalLightElevated,
+            onSurfaceVariant = RoyalLightTextSecondary,
+            surfaceContainerLowest = RoyalLightSurface,
+            surfaceContainerLow = RoyalLightSurface,
+            surfaceContainer = RoyalLightCard,
+            surfaceContainerHigh = RoyalLightBg,
+            surfaceContainerHighest = RoyalLightElevated,
+            outline = RoyalLightBorder,
+            outlineVariant = RoyalLightBorderSubtle,
+            error = StatusErrorLightText,
+            onError = Color.White,
+            errorContainer = StatusErrorLightBg,
+            onErrorContainer = StatusErrorLightText
         )
     }
 

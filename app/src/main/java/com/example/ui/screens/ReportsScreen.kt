@@ -173,8 +173,8 @@ fun ReportsScreen(
                                 }
                                 .onFailure { onShowMessage(it.localizedMessage ?: "CSV export failed") }
                         },
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
+                        border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraAccentSubtextColor()),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_csv_button")
                     ) {
                         Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -189,8 +189,8 @@ fun ReportsScreen(
                                 }
                                 .onFailure { onShowMessage(it.localizedMessage ?: "Excel export failed") }
                         },
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraLavenderTextColor()),
+                        border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = stockoraAccentSubtextColor()),
                         modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("export_excel_button")
                     ) {
                         Icon(Icons.Default.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -239,7 +239,7 @@ fun ReportsScreen(
                         text = h,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = stockoraLavenderTextColor(),
+                        color = stockoraAccentSubtextColor(),
                         modifier = Modifier.weight(1f)
                     )
                 }

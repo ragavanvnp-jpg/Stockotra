@@ -101,15 +101,15 @@ object ReportExporter {
             var canvas = page.canvas
 
             val headerPaint = Paint().apply {
-                color = Color.parseColor("#171717")
+                color = Color.parseColor("#20264D")
                 style = Paint.Style.FILL
             }
             val accentPaint = Paint().apply {
-                color = Color.parseColor("#FFF21A")
+                color = Color.parseColor("#63C5DA")
                 style = Paint.Style.FILL
             }
-            val lavenderPaint = Paint().apply {
-                color = Color.parseColor("#7D3BF2")
+            val indigoPaint = Paint().apply {
+                color = Color.parseColor("#5367D9")
                 textSize = 10f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
@@ -119,20 +119,20 @@ object ReportExporter {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val subTitlePaint = Paint().apply {
-                color = Color.parseColor("#D4D4D8")
+                color = Color.parseColor("#D5D9EB")
                 textSize = 9.5f
             }
             val bodyBold = Paint().apply {
-                color = Color.parseColor("#171717")
+                color = Color.parseColor("#20264D")
                 textSize = 10.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val bodyRegular = Paint().apply {
-                color = Color.parseColor("#3F3F46")
+                color = Color.parseColor("#596174")
                 textSize = 9.5f
             }
             val linePaint = Paint().apply {
-                color = Color.parseColor("#E4E4E7")
+                color = Color.parseColor("#E1E5F0")
                 strokeWidth = 1f
             }
 
@@ -164,7 +164,7 @@ object ReportExporter {
             canvas.drawText(report.subtitle, 28f, y, bodyRegular)
             y += 16f
             company.invoiceHeaderNote?.takeIf { it.isNotBlank() }?.let { headerNote ->
-                canvas.drawText(headerNote.take(92), 28f, y, lavenderPaint)
+                canvas.drawText(headerNote.take(92), 28f, y, indigoPaint)
                 y += 16f
             }
             y += 4f
@@ -376,24 +376,24 @@ object ReportExporter {
             val margin = 24f
             val cardW = (pageWidth - margin * 3) / 2f
             val cardH = 165f
-            val darkPaint = Paint().apply { color = Color.parseColor("#171717"); style = Paint.Style.FILL }
+            val darkPaint = Paint().apply { color = Color.parseColor("#20264D"); style = Paint.Style.FILL }
             val borderPaint = Paint().apply {
-                color = Color.parseColor("#D4D4D8")
+                color = Color.parseColor("#E1E5F0")
                 style = Paint.Style.STROKE
                 strokeWidth = 1.2f
             }
             val brandPaint = Paint().apply {
-                color = Color.parseColor("#7D3BF2")
+                color = Color.parseColor("#5367D9")
                 textSize = 9.5f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val titlePaint = Paint().apply {
-                color = Color.parseColor("#171717")
+                color = Color.parseColor("#20264D")
                 textSize = 11f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val subPaint = Paint().apply {
-                color = Color.parseColor("#52525B")
+                color = Color.parseColor("#596174")
                 textSize = 8.5f
             }
 

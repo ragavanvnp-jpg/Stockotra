@@ -243,7 +243,7 @@ fun SmartScannerOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp),
-                    border = BorderStroke(2.dp, LemonYellow)
+                    border = BorderStroke(2.5.dp, SkyCyan)
                 ) {
                     val executor = remember { Executors.newSingleThreadExecutor() }
                     DisposableEffect(Unit) {
@@ -323,7 +323,7 @@ fun SmartScannerOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = stockoraHighlightTextColor())
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(32.dp), tint = stockoraAccentSubtextColor())
                         Text("Allow camera permission for live ML Kit QR/Barcode scanning, or enter code manually below.")
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Enable Camera Scanner")
@@ -350,7 +350,7 @@ fun SmartScannerOverlay(
                     is ScanResolution.MatchedProduct ->
                         Triple("Product: ${res.product.name} (${res.product.sku}) • Stock: ${res.product.stockQuantity}", stockoraSuccessBg(), stockoraSuccessColor())
                     is ScanResolution.MatchedTrackedItem ->
-                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                        Triple("Item ${res.item.itemId} (${res.item.productName}) • Status: ${TrackedItemStatus.fromRaw(res.item.status).label}", stockoraInfoBg(), stockoraInfoColor())
                     is ScanResolution.UnknownCode ->
                         Triple(res.reason, stockoraDangerBg(), stockoraDangerColor())
                 }
@@ -395,7 +395,7 @@ fun SmartScannerOverlay(
                         }
                         ListItem(
                             headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
-                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = stockoraLavenderTextColor()) }
+                            leadingContent = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = stockoraAccentSubtextColor()) }
                         )
                     }
                 } else if (products.isNotEmpty()) {

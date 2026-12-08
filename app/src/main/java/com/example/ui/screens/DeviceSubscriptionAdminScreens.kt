@@ -102,7 +102,7 @@ fun DeviceSubscriptionAdminScreen(
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
                                     color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, if (isThis) LemonYellow else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    border = BorderStroke(1.dp, if (isThis) IndigoBlue else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                                     shadowElevation = 2.dp
                                 ) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -181,7 +181,7 @@ fun DeviceSubscriptionAdminScreen(
                                             Surface(
                                                 shape = MaterialTheme.shapes.small,
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                                border = BorderStroke(1.dp, if (active) AmberWarning else MaterialTheme.colorScheme.outline)
+                                                border = BorderStroke(1.dp, if (active) StatusWarning else MaterialTheme.colorScheme.outline)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -249,7 +249,7 @@ fun DeviceSubscriptionAdminScreen(
                                         Text(
                                             "${dom.hostname} • ${dom.verificationStatus} • TXT: ${dom.verificationToken}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = stockoraLavenderTextColor()
+                                            color = stockoraAccentSubtextColor()
                                         )
                                     }
                                 }
@@ -274,8 +274,8 @@ fun DeviceSubscriptionAdminScreen(
                                     saasSnapshot.announcements.take(4).forEach { ann ->
                                         Surface(
                                             shape = MaterialTheme.shapes.small,
-                                            color = stockoraLavenderChipBg(),
-                                            border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.35f))
+                                            color = stockoraIndigoBannerBg(),
+                                            border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.35f))
                                         ) {
                                             Column(Modifier.fillMaxWidth().padding(10.dp)) {
                                                 Text("${ann.title} (${ann.priority})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)

@@ -59,6 +59,7 @@ class MainActivityStartupTest {
             )
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             StockoraDiagnostics.resetForTests()
         }
     }
@@ -78,6 +79,7 @@ class MainActivityStartupTest {
             assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             StockoraDiagnostics.resetForTests()
         }
     }
@@ -98,6 +100,7 @@ class MainActivityStartupTest {
             assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             StockoraDiagnostics.resetForTests()
         }
     }
@@ -117,6 +120,7 @@ class MainActivityStartupTest {
             assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             StockoraDiagnostics.resetForTests()
         }
     }
@@ -209,6 +213,7 @@ class MainActivityStartupTest {
             assertNull(StockoraDiagnostics.report.value.lastFatalCrash)
         } finally {
             controller.pause().stop().destroy()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             StockoraDiagnostics.resetForTests()
         }
     }

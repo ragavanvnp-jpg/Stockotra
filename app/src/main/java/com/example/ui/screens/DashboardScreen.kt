@@ -148,13 +148,13 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Multi-tenant Workspace Header
+        // Premium Royal Navy Multi-tenant Workspace Header
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                shadowElevation = 4.dp
+                color = RoyalNavy,
+                border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.48f)),
+                shadowElevation = 6.dp
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -176,23 +176,24 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Apartment, contentDescription = strings.switchWorkspace, tint = stockoraHighlightTextColor())
+                                Icon(Icons.Default.Apartment, contentDescription = strings.switchWorkspace, tint = SkyCyan)
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
                                         text = company.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
+                                        color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "${IndustryType.fromRaw(company.industryType).label} • ${snapshot.activeRole.label}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = RoyalDarkTextSecondary,
                                         maxLines = 1
                                     )
                                 }
-                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = stockoraHighlightTextColor())
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = SkyCyan)
                             }
                             DropdownMenu(
                                 expanded = showCompanyPicker,
@@ -237,7 +238,7 @@ fun DashboardScreen(
                                 Icon(
                                     Icons.Default.AutoAwesome,
                                     contentDescription = "STOCKORA AI Advisor",
-                                    tint = stockoraLavenderTextColor()
+                                    tint = SkyCyan
                                 )
                             }
                             IconButton(
@@ -250,13 +251,13 @@ fun DashboardScreen(
                                     badge = {
                                         if (snapshot.unreadNotificationsCount > 0) {
                                             Badge(
-                                                containerColor = ElectricLavender,
-                                                contentColor = CharcoalBlack
+                                                containerColor = StatusError,
+                                                contentColor = Color.White
                                             ) { Text("${snapshot.unreadNotificationsCount}") }
                                         }
                                     }
                                 ) {
-                                    Icon(Icons.Default.Notifications, contentDescription = strings.notifications, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Default.Notifications, contentDescription = strings.notifications, tint = Color.White.copy(alpha = 0.9f))
                                 }
                             }
                             IconButton(
@@ -265,7 +266,7 @@ fun DashboardScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("customize_dashboard_button")
                             ) {
-                                Icon(Icons.Default.Tune, contentDescription = strings.customizeDashboard, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.Tune, contentDescription = strings.customizeDashboard, tint = Color.White.copy(alpha = 0.9f))
                             }
                         }
                     }
@@ -282,23 +283,24 @@ fun DashboardScreen(
                                 snapshot.isUsingLocalCacheFallback -> "Local Cache • Syncing"
                                 else -> strings.onlineSynced
                             },
-                            containerColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) stockoraWarningBg() else stockoraSuccessBg(),
-                            contentColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) stockoraWarningColor() else stockoraSuccessColor(),
+                            containerColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) StatusWarningDarkBg else StatusSuccessDarkBg,
+                            contentColor = if (!isNetworkOnline || snapshot.pendingOfflineCount > 0) StatusWarningDarkText else StatusSuccessDarkText,
                             modifier = Modifier.clickable { showQueueDialog = true }
                         )
                         StatusPill(
                             text = TenantStatus.fromRaw(company.status).label,
-                            containerColor = stockoraLavenderChipBg(),
-                            contentColor = stockoraLavenderTextColor()
+                            containerColor = RoyalDarkCard,
+                            contentColor = SkyCyan
                         )
                         if (snapshot.pendingOfflineCount > 0 || !isNetworkOnline || snapshot.cloudSyncError != null) {
                             TextButton(
                                 onClick = if (snapshot.cloudSyncError != null) onRetrySync else onSyncNow,
+                                colors = ButtonDefaults.textButtonColors(contentColor = SkyCyan),
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (snapshot.cloudSyncError != null) "Retry" else strings.syncNow)
+                                Text(if (snapshot.cloudSyncError != null) "Retry" else strings.syncNow, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -311,7 +313,7 @@ fun DashboardScreen(
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     color = stockoraWarningBg(),
-                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f)),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("offline_recovery_banner")
@@ -362,8 +364,8 @@ fun DashboardScreen(
             item {
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                    color = stockoraInfoBg(),
+                    border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("owner_view_only_banner")
@@ -373,9 +375,9 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Visibility, contentDescription = null, tint = stockoraLavenderTextColor())
+                        Icon(Icons.Default.Visibility, contentDescription = null, tint = stockoraInfoColor())
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = stockoraLavenderTextColor())
+                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = stockoraInfoColor())
                             Text("Read-only access enabled for business performance, balances, reports, and audit logs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -395,12 +397,12 @@ fun DashboardScreen(
                 Card(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("staff_scoped_card")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -409,33 +411,91 @@ fun DashboardScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     "${currentStaff.displayName} (${currentStaff.employeeId ?: currentStaff.userId.takeLast(6)})",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     listOfNotNull(
                                         currentStaff.designation,
                                         staffShift?.let { "Shift: ${it.name}" },
-                                        staffVehicle?.let { "Vehicle: ${it.registrationNumber}" },
-                                        "$assignedDeliveryCount active stops"
-                                    ).joinToString(" • "),
+                                        staffVehicle?.let { "Vehicle: ${it.registrationNumber}" }
+                                    ).joinToString(" • ").ifBlank { "Field Operations Staff" },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            StatusPill(
+                                text = "$assignedDeliveryCount Stops",
+                                containerColor = if (assignedDeliveryCount > 0) stockoraInfoBg() else stockoraSuccessBg(),
+                                contentColor = if (assignedDeliveryCount > 0) stockoraInfoColor() else stockoraSuccessColor()
+                            )
+                        }
+
+                        // Large Accessible Staff Primary Actions
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (snapshot.isModuleEnabled(SaasModule.QR_BARCODE)) {
+                                Button(
+                                    onClick = onOpenSmartScan,
+                                    colors = ButtonDefaults.buttonColors(containerColor = IndigoBlue, contentColor = Color.White),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                ) {
+                                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Quick Scan", maxLines = 1, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (snapshot.isModuleEnabled(SaasModule.DELIVERIES)) {
+                                FilledTonalButton(
+                                    onClick = onOpenDeliveries,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = stockoraSecondaryChipBg(),
+                                        contentColor = stockoraSecondaryAccentColor()
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(50.dp)
+                                ) {
+                                    Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Deliveries", maxLines = 1, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
+                                OutlinedButton(
+                                    onClick = onOpenDutyPunch,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Duty Punch", maxLines = 1)
+                                }
+                            }
                             FilledTonalButton(
                                 onClick = onOpenStaffPinSwitcher,
                                 colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = stockoraLavenderChipBg(),
-                                    contentColor = stockoraLavenderTextColor()
+                                    containerColor = stockoraIndigoBannerBg(),
+                                    contentColor = stockoraAccentSubtextColor()
                                 ),
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
+                                    .weight(1f)
+                                    .height(48.dp)
                                     .testTag("dashboard_pin_switch_button")
                             ) {
-                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("PIN Switch")
+                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("PIN Switch", maxLines = 1)
                             }
                         }
                     }
@@ -448,7 +508,7 @@ fun DashboardScreen(
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
                     color = stockoraWarningBg(),
-                    border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -481,7 +541,7 @@ fun DashboardScreen(
                                 value = formatMoney(totalRevenue, currency),
                                 subtitle = "${snapshot.transactions.count { it.txType == TransactionType.SALE.name }} sales",
                                 icon = Icons.AutoMirrored.Filled.TrendingUp,
-                                accentColor = LemonYellow,
+                                accentColor = IndigoBlue,
                                 modifier = Modifier.weight(1f),
                                 testTag = "kpi_revenue_card"
                             )
@@ -490,7 +550,7 @@ fun DashboardScreen(
                                 value = formatMoney(stockValuation, currency),
                                 subtitle = "${snapshot.products.size} ${strings.activeSkus}",
                                 icon = Icons.Default.Inventory2,
-                                accentColor = ElectricLavender,
+                                accentColor = SkyCyan,
                                 modifier = Modifier.weight(1f),
                                 testTag = "kpi_stock_card"
                             )
@@ -504,7 +564,7 @@ fun DashboardScreen(
                                 value = formatMoney(totalExpenses, currency),
                                 subtitle = "${snapshot.locations.size} ${strings.branchesWarehouses}",
                                 icon = Icons.Default.AccountBalanceWallet,
-                                accentColor = ElectricLavender,
+                                accentColor = RoyalNavy,
                                 modifier = Modifier.weight(1f)
                             )
                             KpiMetricCard(
@@ -512,7 +572,7 @@ fun DashboardScreen(
                                 value = "${lowStockProducts.size}",
                                 subtitle = "$expiringCount expiring • ${snapshot.parties.size} parties",
                                 icon = Icons.Default.WarningAmber,
-                                accentColor = if (lowStockProducts.isNotEmpty() || expiringCount > 0) CrimsonDanger else EmeraldSuccess,
+                                accentColor = if (lowStockProducts.isNotEmpty() || expiringCount > 0) StatusError else StatusSuccess,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -525,7 +585,7 @@ fun DashboardScreen(
                                 value = formatMoney(supplierPayable, currency),
                                 subtitle = "${snapshot.suppliers.size} suppliers • ${snapshot.purchaseOrders.size} POs",
                                 icon = Icons.Default.LocalShipping,
-                                accentColor = if (supplierPayable > 0) AmberWarning else EmeraldSuccess,
+                                accentColor = if (supplierPayable > 0) StatusWarning else StatusSuccess,
                                 modifier = Modifier.weight(1f).clickable { onOpenPurchaseCompanies() },
                                 testTag = "kpi_suppliers_card"
                             )
@@ -534,7 +594,7 @@ fun DashboardScreen(
                                 value = "$presentStaffCount / ${snapshot.members.count { it.active }}",
                                 subtitle = "Dubai: $todayDubaiYmd",
                                 icon = Icons.Default.Badge,
-                                accentColor = LemonYellow,
+                                accentColor = IndigoBlue,
                                 modifier = Modifier.weight(1f).clickable {
                                     if (snapshot.canViewAllStaffSelfies) onOpenAttendanceDashboard() else onOpenDutyPunch()
                                 },
@@ -550,7 +610,7 @@ fun DashboardScreen(
                                 value = formatMoney(customerReceivable, currency),
                                 subtitle = "$overdueInvoicesCount overdue • ${snapshot.customers.size} accts",
                                 icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                                accentColor = if (customerReceivable > 0.0) LemonYellow else EmeraldSuccess,
+                                accentColor = if (customerReceivable > 0.0) StatusInfo else StatusSuccess,
                                 modifier = Modifier.weight(1f).clickable { onOpenCustomers() },
                                 testTag = "kpi_customers_card"
                             )
@@ -559,7 +619,7 @@ fun DashboardScreen(
                                 value = "${snapshot.activeDeliveriesCount}",
                                 subtitle = "${snapshot.vehicles.count { it.active }} active vehicles",
                                 icon = Icons.Default.DirectionsCar,
-                                accentColor = ElectricLavender,
+                                accentColor = SkyCyan,
                                 modifier = Modifier.weight(1f).clickable { onOpenDeliveries() },
                                 testTag = "kpi_deliveries_card"
                             )
@@ -666,8 +726,8 @@ fun DashboardScreen(
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                        shadowElevation = 4.dp
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 2.dp
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -693,8 +753,8 @@ fun DashboardScreen(
                         Surface(
                             shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.5f)),
-                            shadowElevation = 4.dp
+                            border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
+                            shadowElevation = 2.dp
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -731,8 +791,8 @@ fun DashboardScreen(
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                        shadowElevation = 4.dp
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 2.dp
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -764,7 +824,7 @@ fun DashboardScreen(
                                             Icon(
                                                 Icons.AutoMirrored.Filled.ReceiptLong,
                                                 contentDescription = null,
-                                                tint = ElectricLavender,
+                                                tint = stockoraAccentSubtextColor(),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Column {
@@ -814,7 +874,7 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = EmeraldSuccess)
+                                Icon(Icons.Default.CloudDone, contentDescription = null, tint = stockoraSuccessColor())
                                 Column {
                                     Text("Offline Queue & Sync Engine", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(
@@ -863,8 +923,8 @@ fun DashboardScreen(
                         snapshot.visibleNotifications.forEach { n ->
                             Surface(
                                 shape = MaterialTheme.shapes.small,
-                                color = if (n.markedRead) MaterialTheme.colorScheme.surfaceVariant else stockoraLavenderChipBg(),
-                                border = if (n.markedRead) null else BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                                color = if (n.markedRead) MaterialTheme.colorScheme.surfaceVariant else stockoraIndigoBannerBg(),
+                                border = if (n.markedRead) null else BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onMarkNotificationRead(n.id) }
@@ -925,7 +985,7 @@ fun DashboardScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text("${q.txType} • ${q.referenceNo}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                                         Text("State: ${q.syncState} (attempts: ${q.attempts})", style = MaterialTheme.typography.bodySmall)
-                                        q.lastError?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.labelSmall) }
+                                        q.lastError?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.labelSmall) }
                                     }
                                     IconButton(onClick = { onDismissQueueItem(q.clientOfflineId) }) {
                                         Icon(Icons.Default.DeleteOutline, contentDescription = "Dismiss queue item")
@@ -962,10 +1022,10 @@ private fun QuickActionChip(
         modifier = Modifier.minimumInteractiveComponentSize(),
         shape = MaterialTheme.shapes.medium,
         colors = ButtonDefaults.elevatedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
-        elevation = ButtonDefaults.elevatedButtonElevation(defaultElevation = 3.dp)
+        elevation = ButtonDefaults.elevatedButtonElevation(defaultElevation = 2.dp)
     ) {
         Icon(icon, contentDescription = null, tint = stockoraHighlightTextColor(), modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))

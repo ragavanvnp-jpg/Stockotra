@@ -112,14 +112,14 @@ fun CustomersScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.small,
-                        color = stockoraLavenderChipBg(),
-                        border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                        color = stockoraInfoBg(),
+                        border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             "Owner Monitoring Mode: View customer TRNs, credit limits, aging buckets & export statements.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = stockoraLavenderTextColor(),
+                            color = stockoraInfoColor(),
                             modifier = Modifier.padding(10.dp)
                         )
                     }
@@ -133,7 +133,7 @@ fun CustomersScreen(
                         value = formatMoney(totalInvoiced, company.currencyCode),
                         subtitle = "${snapshot.customers.size} customer accounts",
                         icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                        accentColor = ElectricLavender,
+                        accentColor = IndigoBlue,
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )

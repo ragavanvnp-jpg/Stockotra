@@ -46,11 +46,11 @@ fun StockoraBrandBadge(
                 .size(if (compact) 34.dp else 44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    Brush.linearGradient(listOf(CharcoalElevated, CharcoalBlack))
+                    Brush.linearGradient(listOf(RoyalNavySoft, RoyalNavy))
                 )
                 .border(
                     width = 1.5.dp,
-                    brush = Brush.linearGradient(listOf(LemonYellow, ElectricLavender)),
+                    brush = Brush.linearGradient(listOf(IndigoBlue, SkyCyan)),
                     shape = RoundedCornerShape(12.dp)
                 ),
             contentAlignment = Alignment.Center
@@ -75,7 +75,7 @@ fun StockoraBrandBadge(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(LemonYellow)
+                        .background(SkyCyan)
                 )
             }
             if (!compact) {
@@ -104,22 +104,22 @@ fun KpiMetricCard(
         modifier = modifier.then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        shadowElevation = 4.dp
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 2.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val resolvedAccent = if (isStockoraLightTheme() && accentColor == LemonYellow) {
-                CharcoalBlack
-            } else {
-                accentColor
+            val isLight = isStockoraLightTheme()
+            val resolvedAccent = when {
+                isLight && accentColor == SkyCyan -> SkyCyanTextLight
+                !isLight && accentColor == RoyalNavy -> SkyCyan
+                else -> accentColor
             }
-            val iconChipBg = if (isStockoraLightTheme() && accentColor == LemonYellow) {
-                LemonYellow.copy(alpha = 0.35f)
-            } else {
-                accentColor.copy(alpha = 0.16f)
+            val iconChipBg = when {
+                isLight && accentColor == SkyCyan -> SkyCyanContainerLight
+                else -> accentColor.copy(alpha = if (isLight) 0.12f else 0.22f)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -153,7 +153,7 @@ fun KpiMetricCard(
                 text = value,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (highlightValue) stockoraHighlightTextColor() else MaterialTheme.colorScheme.onSurface,
+                color = if (highlightValue) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -224,7 +224,7 @@ fun SectionHeader(
             TextButton(
                 onClick = onAction,
                 modifier = Modifier.minimumInteractiveComponentSize(),
-                colors = ButtonDefaults.textButtonColors(contentColor = stockoraLavenderTextColor())
+                colors = ButtonDefaults.textButtonColors(contentColor = stockoraAccentSubtextColor())
             ) {
                 Text(actionLabel, fontWeight = FontWeight.SemiBold)
             }
@@ -292,10 +292,10 @@ fun RevenueExpenseBarChart(
     modifier: Modifier = Modifier
 ) {
     val maxVal = maxOf(salesTotal, purchaseTotal, expenseTotal, 1.0)
-    val expenseBarColor = if (isStockoraLightTheme()) CharcoalBlack.copy(alpha = 0.78f) else ElectricLavenderLight.copy(alpha = 0.85f)
+    val expenseBarColor = if (isStockoraLightTheme()) RoyalNavy else RoyalDarkTextSecondary
     val bars = listOf(
-        Triple("Sales", salesTotal, LemonYellow),
-        Triple("Purchases", purchaseTotal, ElectricLavender),
+        Triple("Sales", salesTotal, IndigoBlue),
+        Triple("Purchases", purchaseTotal, SkyCyan),
         Triple("Expenses", expenseTotal, expenseBarColor)
     )
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)

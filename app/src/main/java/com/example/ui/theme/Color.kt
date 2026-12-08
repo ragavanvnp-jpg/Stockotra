@@ -5,110 +5,123 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 
-// STOCKORA Official Brand Palette — Lemon Yellow, Charcoal Black, Electric Lavender
-val LemonYellow = Color(0xFFFFF21A)
-val LemonYellowPressed = Color(0xFFE0D400)
-val LemonYellowSoft = Color(0xFF2D2A0D)
-val LemonYellowTint = Color(0xFFFFF66B)
+// STOCKORA Official Royal Indigo Brand Palette
+val RoyalNavy = Color(0xFF20264D)
+val RoyalNavySoft = Color(0xFF2A3264)
+val IndigoBlue = Color(0xFF5367D9)
+val IndigoBluePressed = Color(0xFF4254C2)
+val IndigoContainerLight = Color(0xFFE8ECFC)
+val IndigoContainerDark = Color(0xFF2B3569)
+val SkyCyan = Color(0xFF63C5DA)
+val SkyCyanTextLight = Color(0xFF0E687B)
+val SkyCyanContainerLight = Color(0xFFE3F6FA)
+val SkyCyanContainerDark = Color(0xFF1B3B4D)
 
-val CharcoalBlack = Color(0xFF171717)
-val CharcoalSurface = Color(0xFF1E1E1E)
-val CharcoalCard = Color(0xFF242424)
-val CharcoalElevated = Color(0xFF2C2C2C)
-val CharcoalBorder = Color(0xFF383838)
-val CharcoalBorderSubtle = Color(0xFF2E2E2E)
+// Light Mode Surface & Text Hierarchy
+val RoyalLightBg = Color(0xFFF3F4FA)
+val RoyalLightSurface = Color(0xFFFFFFFF)
+val RoyalLightCard = Color(0xFFFFFFFF)
+val RoyalLightElevated = Color(0xFFEBEFF8)
+val RoyalLightTextPrimary = Color(0xFF20264D)
+val RoyalLightTextSecondary = Color(0xFF596174)
+val RoyalLightBorder = Color(0xFFE1E5F0)
+val RoyalLightBorderSubtle = Color(0xFFD4DAE8)
+val RoyalLightDisabled = Color(0xFFA8AEC0)
 
-val ElectricLavender = Color(0xFFA66BFF)
-val ElectricLavenderDeep = Color(0xFF7D3BF2)
-val ElectricLavenderSoft = Color(0xFF291C3D)
-val ElectricLavenderLight = Color(0xFFE5D0FF)
+// Dark Mode Surface & Text Hierarchy
+val RoyalDarkBg = Color(0xFF171B2E)
+val RoyalDarkSurface = Color(0xFF252B45)
+val RoyalDarkCard = Color(0xFF30385E)
+val RoyalDarkElevated = Color(0xFF39426E)
+val RoyalDarkTextPrimary = Color(0xFFFFFFFF)
+val RoyalDarkTextSecondary = Color(0xFFD5D9EB)
+val RoyalDarkBorder = Color(0xFF414A6B)
+val RoyalDarkBorderSubtle = Color(0xFF343C5B)
+val RoyalDarkDisabled = Color(0xFF858DA8)
 
-// Light Theme White & Light-Grey Enterprise Surfaces
-val PureWhite = Color(0xFFFFFFFF)
-val LightGreyBg = Color(0xFFF4F4F5)
-val LightGreySurface = Color(0xFFFFFFFF)
-val LightGreyCard = Color(0xFFFAFAFA)
-val LightGreyElevated = Color(0xFFEEEEF1)
-val LightBorder = Color(0xFFE4E4E7)
-val LightBorderSubtle = Color(0xFFECECF0)
+// Status Colors (Light & Dark accessible variants)
+val StatusSuccess = Color(0xFF229B72)
+val StatusSuccessLightText = Color(0xFF167454)
+val StatusSuccessLightBg = Color(0xFFE8F7F2)
+val StatusSuccessDarkText = Color(0xFF5CE0B3)
+val StatusSuccessDarkBg = Color(0xFF16362F)
 
-// Readable Text Hierarchy (Dark & Light)
-val TextWhite = Color(0xFFFFFFFF)
-val TextLightGrey = Color(0xFFD4D4D8)
-val TextMutedGrey = Color(0xFFA1A1AA)
-val CharcoalTextPrimary = Color(0xFF171717)
-val CharcoalTextSecondary = Color(0xFF52525B)
-val CharcoalTextMuted = Color(0xFF71717A)
+val StatusWarning = Color(0xFFE6A23C)
+val StatusWarningLightText = Color(0xFF9E630B)
+val StatusWarningLightBg = Color(0xFFFDF4E6)
+val StatusWarningDarkText = Color(0xFFF3BE6B)
+val StatusWarningDarkBg = Color(0xFF382B19)
 
-// Light-Safe Semantic & Accent Containers
-val LemonSoftOnLight = Color(0xFFFFFBE6)
-val LemonTextOnLight = Color(0xFF7A6500)
-val LavenderSoftOnLight = Color(0xFFF3EBFF)
-val LavenderTextOnLight = Color(0xFF6D28D9)
+val StatusError = Color(0xFFD9534F)
+val StatusErrorLightText = Color(0xFFB3322E)
+val StatusErrorLightBg = Color(0xFFFBECEB)
+val StatusErrorDarkText = Color(0xFFF18A87)
+val StatusErrorDarkBg = Color(0xFF3B1E24)
 
-// Semantic Status Colors (Dark & Light)
-val EmeraldSuccess = Color(0xFF34D399)
-val EmeraldSoft = Color(0xFF132D23)
-val EmeraldOnSoft = Color(0xFF6EE7B7)
-val EmeraldSoftOnLight = Color(0xFFECFDF5)
-val EmeraldTextOnLight = Color(0xFF047857)
-
-val AmberWarning = Color(0xFFFBBF24)
-val AmberSoft = Color(0xFF2D220D)
-val AmberOnSoft = Color(0xFFFDE68A)
-val AmberSoftOnLight = Color(0xFFFFFBEB)
-val AmberTextOnLight = Color(0xFFB45309)
-
-val CrimsonDanger = Color(0xFFF87171)
-val CrimsonSoft = Color(0xFF35191A)
-val CrimsonOnSoft = Color(0xFFFCA5A5)
-val CrimsonSoftOnLight = Color(0xFFFEF2F2)
-val CrimsonTextOnLight = Color(0xFFB91C1C)
+val StatusInfo = Color(0xFF3988D8)
+val StatusInfoLightText = Color(0xFF1E63A8)
+val StatusInfoLightBg = Color(0xFFEAF3FC)
+val StatusInfoDarkText = Color(0xFF7BB8F5)
+val StatusInfoDarkBg = Color(0xFF1A2E4C)
 
 @Composable
 fun isStockoraLightTheme(): Boolean = MaterialTheme.colorScheme.background.luminance() > 0.5f
 
 @Composable
 fun stockoraHighlightTextColor(): Color =
-    if (isStockoraLightTheme()) CharcoalBlack else LemonYellow
+    if (isStockoraLightTheme()) IndigoBlue else SkyCyan
 
 @Composable
 fun stockoraAccentSubtextColor(): Color =
-    if (isStockoraLightTheme()) LavenderTextOnLight else LemonYellow
+    if (isStockoraLightTheme()) IndigoBluePressed else SkyCyan
 
 @Composable
-fun stockoraLavenderTextColor(): Color =
-    if (isStockoraLightTheme()) LavenderTextOnLight else ElectricLavender
+fun stockoraSecondaryAccentColor(): Color =
+    if (isStockoraLightTheme()) SkyCyanTextLight else SkyCyan
 
 @Composable
-fun stockoraLavenderChipBg(): Color =
-    if (isStockoraLightTheme()) LavenderSoftOnLight else ElectricLavenderSoft
+fun stockoraSecondaryChipBg(): Color =
+    if (isStockoraLightTheme()) SkyCyanContainerLight else SkyCyanContainerDark
 
 @Composable
-fun stockoraLemonBannerBg(): Color =
-    if (isStockoraLightTheme()) LemonSoftOnLight else LemonYellowSoft
+fun stockoraIndigoBannerBg(): Color =
+    if (isStockoraLightTheme()) IndigoContainerLight else IndigoContainerDark
+
+@Composable
+fun stockoraPrimaryActionColor(): Color = IndigoBlue
 
 @Composable
 fun stockoraSuccessColor(): Color =
-    if (isStockoraLightTheme()) EmeraldTextOnLight else EmeraldSuccess
+    if (isStockoraLightTheme()) StatusSuccessLightText else StatusSuccessDarkText
 
 @Composable
 fun stockoraSuccessBg(): Color =
-    if (isStockoraLightTheme()) EmeraldSoftOnLight else EmeraldSoft
+    if (isStockoraLightTheme()) StatusSuccessLightBg else StatusSuccessDarkBg
 
 @Composable
 fun stockoraWarningColor(): Color =
-    if (isStockoraLightTheme()) AmberTextOnLight else AmberWarning
+    if (isStockoraLightTheme()) StatusWarningLightText else StatusWarningDarkText
 
 @Composable
 fun stockoraWarningBg(): Color =
-    if (isStockoraLightTheme()) AmberSoftOnLight else AmberSoft
+    if (isStockoraLightTheme()) StatusWarningLightBg else StatusWarningDarkBg
 
 @Composable
 fun stockoraDangerColor(): Color =
-    if (isStockoraLightTheme()) CrimsonTextOnLight else CrimsonDanger
+    if (isStockoraLightTheme()) StatusErrorLightText else StatusErrorDarkText
 
 @Composable
 fun stockoraDangerBg(): Color =
-    if (isStockoraLightTheme()) CrimsonSoftOnLight else CrimsonSoft
+    if (isStockoraLightTheme()) StatusErrorLightBg else StatusErrorDarkBg
 
+@Composable
+fun stockoraInfoColor(): Color =
+    if (isStockoraLightTheme()) StatusInfoLightText else StatusInfoDarkText
+
+@Composable
+fun stockoraInfoBg(): Color =
+    if (isStockoraLightTheme()) StatusInfoLightBg else StatusInfoDarkBg
+
+@Composable
+fun stockoraDisabledColor(): Color =
+    if (isStockoraLightTheme()) RoyalLightDisabled else RoyalDarkDisabled

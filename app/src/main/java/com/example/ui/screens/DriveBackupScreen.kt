@@ -161,8 +161,8 @@ fun DriveBackupScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f)),
+                    color = stockoraIndigoBannerBg(),
+                    border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f)),
                     shadowElevation = 2.dp
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

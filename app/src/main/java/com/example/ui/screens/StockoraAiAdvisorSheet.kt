@@ -81,7 +81,7 @@ fun StockoraAiAdvisorSheet(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.45f))
+                border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f))
             ) {
                 Row(
                     modifier = Modifier
@@ -89,8 +89,8 @@ fun StockoraAiAdvisorSheet(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    ElectricLavender.copy(alpha = 0.22f),
-                                    LemonYellow.copy(alpha = 0.08f)
+                                    IndigoBlue.copy(alpha = 0.16f),
+                                    SkyCyan.copy(alpha = 0.10f)
                                 )
                             )
                         )
@@ -107,13 +107,13 @@ fun StockoraAiAdvisorSheet(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(ElectricLavender),
+                                .background(IndigoBlue),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.AutoAwesome,
                                 contentDescription = "STOCKORA AI Advisor",
-                                tint = CharcoalBlack,
+                                tint = Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -232,7 +232,7 @@ private fun ExecutiveInsightsTabContent(
                         Icon(
                             Icons.AutoMirrored.Filled.TrendingUp,
                             contentDescription = null,
-                            tint = ElectricLavender,
+                            tint = stockoraAccentSubtextColor(),
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
@@ -413,12 +413,12 @@ private fun ExecutiveInsightsTabContent(
                                                 containerColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
                                                     stockoraDangerBg()
                                                 } else {
-                                                    stockoraLavenderChipBg()
+                                                    stockoraInfoBg()
                                                 },
                                                 contentColor = if (rec.urgency.equals("CRITICAL", ignoreCase = true)) {
                                                     stockoraDangerColor()
                                                 } else {
-                                                    stockoraLavenderTextColor()
+                                                    stockoraInfoColor()
                                                 }
                                             )
                                         }
@@ -571,14 +571,14 @@ private fun AdvisorChatTabContent(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (msg.isUser) ElectricLavender else MaterialTheme.colorScheme.surfaceContainer,
+                            color = if (msg.isUser) IndigoBlue else MaterialTheme.colorScheme.surfaceContainer,
                             border = if (msg.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                             modifier = Modifier.widthIn(max = 520.dp)
                         ) {
                             Text(
                                 text = msg.text,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (msg.isUser) CharcoalBlack else MaterialTheme.colorScheme.onSurface,
+                                color = if (msg.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }

@@ -142,13 +142,13 @@ fun AttendanceDashboardScreen(
                         }
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiMetricCard("Present", "${presentStaffUids.size}", "Out of ${activeMembers.size} active", Icons.Default.HowToReg, LemonYellow, Modifier.weight(1f))
+                                KpiMetricCard("Present", "${presentStaffUids.size}", "Out of ${activeMembers.size} active", Icons.Default.HowToReg, IndigoBlue, Modifier.weight(1f))
                                 KpiMetricCard("Absent", "${(activeMembers.size - presentStaffUids.size).coerceAtLeast(0)}", "Date: $selectedDateYmd", Icons.Default.PersonOff, stockoraDangerColor(), Modifier.weight(1f))
                             }
                         }
                         item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KpiMetricCard("Working / Break", "$workingCount / $onBreakCount", "Completed: $completedCount", Icons.Default.WorkHistory, ElectricLavender, Modifier.weight(1f))
+                                KpiMetricCard("Working / Break", "$workingCount / $onBreakCount", "Completed: $completedCount", Icons.Default.WorkHistory, SkyCyan, Modifier.weight(1f))
                                 KpiMetricCard("Late / Overtime", "$lateCount / ${overtimeTotalMin}m", "Dubai shift rules", Icons.Default.Schedule, stockoraWarningColor(), Modifier.weight(1f))
                             }
                         }
@@ -184,7 +184,7 @@ fun AttendanceDashboardScreen(
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     punch.geofenceOverrideReason?.let { Text("GPS Exception: $it", style = MaterialTheme.typography.bodySmall, color = stockoraWarningColor()) }
-                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = stockoraLavenderTextColor()) }
+                                    punch.correctionReason?.let { Text("Admin Correction (${punch.correctedByName}): $it", style = MaterialTheme.typography.bodySmall, color = stockoraAccentSubtextColor()) }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (!punch.selfieLocalRef.isNullOrBlank() && snapshot.canViewAllStaffSelfies) {
                                             OutlinedButton(onClick = { selfiePreviewPunch = punch }, modifier = Modifier.weight(1f)) {

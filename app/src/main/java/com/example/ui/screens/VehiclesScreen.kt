@@ -143,11 +143,11 @@ fun VehiclesScreen(
                     ) {
                         if (snapshot.isViewOnlyOwner) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.small, color = stockoraLavenderChipBg(), border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
+                                Surface(shape = MaterialTheme.shapes.small, color = stockoraInfoBg(), border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         "Owner Monitoring Mode: View fleet availability, expiry alerts, driver assignments & vehicle stock.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = stockoraLavenderTextColor(),
+                                        color = stockoraInfoColor(),
                                         modifier = Modifier.padding(10.dp)
                                     )
                                 }
@@ -156,7 +156,7 @@ fun VehiclesScreen(
 
                         if (expiringCount > 0) {
                             item {
-                                Surface(shape = MaterialTheme.shapes.medium, color = stockoraWarningBg(), border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.55f))) {
+                                Surface(shape = MaterialTheme.shapes.medium, color = stockoraWarningBg(), border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f))) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -181,7 +181,7 @@ fun VehiclesScreen(
                                     value = "${snapshot.vehicles.count { it.active }}",
                                     subtitle = "${snapshot.vehicles.size} total registered",
                                     icon = Icons.Default.LocalShipping,
-                                    accentColor = LemonYellow,
+                                    accentColor = IndigoBlue,
                                     modifier = Modifier.weight(1f)
                                 )
                                 KpiMetricCard(
@@ -189,7 +189,7 @@ fun VehiclesScreen(
                                     value = "${snapshot.vehicleStock.sumOf { it.loadedQty }}",
                                     subtitle = "Empty returns: ${snapshot.vehicleStock.sumOf { it.emptyReturnQty }}",
                                     icon = Icons.Default.Inventory,
-                                    accentColor = ElectricLavender,
+                                    accentColor = SkyCyan,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -271,8 +271,8 @@ fun VehiclesScreen(
                                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             v.primaryDriverName?.let { AssistChip(onClick = {}, label = { Text("Driver: $it") }) }
                                             AssistChip(onClick = {}, label = { Text("Loaded Qty: $vehUnits") })
-                                            if (insExpiring) StatusPill("Insurance Due <=30d", CrimsonSoft, CrimsonDanger)
-                                            if (regExpiring) StatusPill("Registration Due <=30d", CrimsonSoft, CrimsonDanger)
+                                            if (insExpiring) StatusPill("Insurance Due <=30d", stockoraDangerBg(), stockoraDangerColor())
+                                            if (regExpiring) StatusPill("Registration Due <=30d", stockoraDangerBg(), stockoraDangerColor())
                                         }
 
                                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -282,7 +282,7 @@ fun VehiclesScreen(
                                                 if (v.active) {
                                                     TextButton(onClick = {
                                                         onSaveVehicle(v.copy(active = false, status = VehicleStatus.INACTIVE.name))
-                                                    }) { Text("Deactivate", color = CrimsonDanger) }
+                                                    }) { Text("Deactivate", color = stockoraDangerColor()) }
                                                 }
                                             }
                                             if (canManage || canOperateStock) {
@@ -402,7 +402,7 @@ fun VehiclesScreen(
                                             StatusPill("Loaded: ${bal.loadedQty}", stockoraSuccessBg(), stockoraSuccessColor())
                                             if (bal.emptyReturnQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
-                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", stockoraLavenderChipBg(), stockoraLavenderTextColor())
+                                                StatusPill("Empty Return: ${bal.emptyReturnQty}", stockoraInfoBg(), stockoraInfoColor())
                                             }
                                             if (bal.damagedQty > 0) {
                                                 Spacer(Modifier.height(4.dp))
@@ -629,7 +629,7 @@ private fun VehicleEditDialog(
                     }
                 }
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
-                errorMsg?.let { Text(it, color = CrimsonDanger, style = MaterialTheme.typography.bodySmall) }
+                errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = {
@@ -729,12 +729,12 @@ private fun AssignDriverDialog(
                     }
                 }
                 if (activeConflicts.isNotEmpty()) {
-                    Surface(shape = MaterialTheme.shapes.small, color = AmberSoft) {
+                    Surface(shape = MaterialTheme.shapes.small, color = stockoraWarningBg()) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 "Primary Driver Conflict Detected (${activeConflicts.joinToString { "${it.staffName} on ${it.registrationNumber}" }}).",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = AmberWarning
+                                color = stockoraWarningColor()
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = replaceExistingPrimary, onCheckedChange = { replaceExistingPrimary = it })

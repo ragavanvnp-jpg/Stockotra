@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.ui.theme.LemonYellow
+import com.example.ui.theme.SkyCyan
+import com.example.ui.theme.stockoraAccentSubtextColor
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
@@ -109,7 +110,7 @@ fun SelfieCaptureOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(40.dp), tint = LemonYellow)
+                        Icon(Icons.Default.CameraFront, contentDescription = null, modifier = Modifier.size(40.dp), tint = stockoraAccentSubtextColor())
                         Text("Camera permission is required to capture a live Duty verification selfie.", fontWeight = FontWeight.Medium)
                         Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                             Text("Grant Camera Permission")
@@ -125,7 +126,7 @@ fun SelfieCaptureOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp),
-                    border = BorderStroke(2.dp, LemonYellow)
+                    border = BorderStroke(2.dp, SkyCyan)
                 ) {
                     if (previewBmp != null) {
                         Image(
@@ -163,7 +164,7 @@ fun SelfieCaptureOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp),
-                    border = BorderStroke(2.dp, LemonYellow)
+                    border = BorderStroke(2.dp, SkyCyan)
                 ) {
                     AndroidView(
                         factory = { ctx ->

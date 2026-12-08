@@ -118,14 +118,14 @@ fun SalesBillingScreen(
             item {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f)),
+                    color = stockoraInfoBg(),
+                    border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         "Operational Invoicing & UAE ${company.taxRatePercent}% VAT Tracker (confirm statutory UAE FTA tax compliance independently). Quotations & Orders reserve 0 stock; Invoices/Delivery Orders deduct stock once.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = stockoraLavenderTextColor(),
+                        color = stockoraInfoColor(),
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -138,7 +138,7 @@ fun SalesBillingScreen(
                         value = formatMoney(totalInvoiced, company.currencyCode),
                         subtitle = "VAT: ${formatMoney(totalVat, company.currencyCode)}",
                         icon = Icons.Default.PointOfSale,
-                        accentColor = ElectricLavender,
+                        accentColor = IndigoBlue,
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -147,7 +147,7 @@ fun SalesBillingScreen(
                         value = "${snapshot.countOverdueInvoices()}",
                         subtitle = "${snapshot.payments.size} payment receipts",
                         icon = Icons.Default.Receipt,
-                        accentColor = AmberWarning,
+                        accentColor = stockoraWarningColor(),
                         highlightValue = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -253,13 +253,13 @@ fun SalesBillingScreen(
                                         docEnum == SalesDocType.CANCELLED -> stockoraDangerBg()
                                         order.paymentStatus == "PAID" -> stockoraSuccessBg()
                                         order.paymentStatus == "PARTIAL" -> stockoraWarningBg()
-                                        else -> stockoraLavenderChipBg()
+                                        else -> stockoraInfoBg()
                                     },
                                     contentColor = when {
                                         docEnum == SalesDocType.CANCELLED -> stockoraDangerColor()
                                         order.paymentStatus == "PAID" -> stockoraSuccessColor()
                                         order.paymentStatus == "PARTIAL" -> stockoraWarningColor()
-                                        else -> stockoraLavenderTextColor()
+                                        else -> stockoraInfoColor()
                                     }
                                 )
                             }
@@ -546,8 +546,8 @@ private fun SalesDocBuilderDialog(
 
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = stockoraLavenderChipBg(),
-                    border = BorderStroke(1.dp, ElectricLavender.copy(alpha = 0.4f))
+                    color = stockoraIndigoBannerBg(),
+                    border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.4f))
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
                         Text(
