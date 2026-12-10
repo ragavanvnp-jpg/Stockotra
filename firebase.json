@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "hosting": {

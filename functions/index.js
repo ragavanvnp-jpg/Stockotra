@@ -562,16 +562,33 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
     }
-    await db.collection("userProfiles").doc(memberUid).set({
-      userId: memberUid,
-      displayName: member.displayName || normEmployeeId,
-      email: member.email || null,
-      activeCompanyId: resolvedCompanyId,
-      languageCode: company.languageCode || "en",
-      themeMode: "LIGHT",
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    const profileRef = db.collection("userProfiles").doc(memberUid);
+    const profileSnap = await profileRef.get();
+    if (profileSnap.exists) {
+      const existingProfile = profileSnap.data() || {};
+      const profileUpdate = {
+        activeCompanyId: resolvedCompanyId,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (!existingProfile.displayName) {
+        profileUpdate.displayName = member.displayName || normEmployeeId;
+      }
+      if (!existingProfile.email && member.email) {
+        profileUpdate.email = member.email;
+      }
+      await profileRef.set(profileUpdate, { merge: true });
+    } else {
+      await profileRef.set({
+        userId: memberUid,
+        displayName: member.displayName || normEmployeeId,
+        email: member.email || null,
+        activeCompanyId: resolvedCompanyId,
+        languageCode: company.languageCode || "en",
+        themeMode: "LIGHT",
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
 
     await db.collection(`companies/${resolvedCompanyId}/staffSecurityEvents`).add({
       companyId: resolvedCompanyId,
@@ -920,14 +937,19 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       const cred = generatePinCredential(rawPin);
       const hadPin = Boolean(target.pinHash);
       const eventType = hadPin ? "PIN_RESET" : "PIN_CREATED";
-      await targetRef.update({
+      const pinResetUpdates = {
         pinSalt: cred.salt,
         pinHash: cred.hash,
         failedPinAttempts: 0,
         lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
         forcePinChange: Boolean(payload.forcePinChange),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      };
+      if (hadPin && targetUid !== decoded.uid && target.activeSessionId) {
+        pinResetUpdates.activeSessionId = `revoked_${crypto.randomBytes(6).toString("hex")}`;
+        pinResetUpdates.sessionExpiresAtEpochMs = 0;
+      }
+      await targetRef.update(pinResetUpdates);
       await companyRef.collection("staffSecurityEvents").add({
         companyId,
         memberUid: targetUid,
