@@ -1,9 +1,9 @@
-# STOCKORA — Architecture, Security & Automated Release Guide (v5.0.0)
+# STOCKORA — Architecture, Security & Automated Release Guide (v6.0.0)
 
 ## 1. Independent Product Identity
 - **Product Name:** STOCKORA (*One Platform. Every Business. Complete Control.*)
 - **Application ID (Immutable):** `com.aistudio.stockora.qxkmpz`
-- **Version:** `versionCode = 5`, `versionName = "5.0.0"`
+- **Version:** `versionCode = 6`, `versionName = "6.0.0"`
 - **Firebase Project:** `gen-lang-client-0012111168` (`1:101429291360:android:0923960936011ec75d5605`)
 - **Database Environment:** Dedicated Cloud Firestore Enterprise database (`ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500`) + local Room offline database (`stockora_offline.db`, schema v5 with AES-256-GCM payload encryption).
 - **Brand Theme:** Lemon Yellow (`#FFF21A`), Charcoal Black (`#171717`), Electric Lavender (`#A66BFF`), and Light-mode White/Light-Grey surfaces (`ThemeMode.LIGHT`, `DARK`, `SYSTEM`).
