@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Stockora</string>
     <string name="tagline">ഒരു പ്ലാറ്റ്ഫോം. എല്ലാ ബിസിനസ്സും. പൂർണ്ണ നിയന്ത്രണം.</string>
+    <string name="subscription_billing">സബ്സ്ക്രിപ്ഷനും പ്ലാനും</string>
+    <string name="tax_invoices">നികുതി ഇൻവോയ്‌സുകളും ക്രെഡിറ്റ് നോട്ടുകളും</string>
+    <string name="security_notice">കാർഡ് വിവരങ്ങൾ സൂക്ഷിക്കില്ല. സെർവർ പരിശോധിച്ച ബില്ലിംഗ് മാത്രം.</string>
 </resources>

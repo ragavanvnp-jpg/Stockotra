@@ -1,0 +1,1 @@
+4bedc6df32a10f7b7eb01e1a98ab569e0466f292506a06fa47fbde0049f9d338  stockora_baseline_snapshot.tar.gz

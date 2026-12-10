@@ -382,6 +382,7 @@ private fun AuthenticatedWorkspaceShell(
     val driveBackupFiles by saasViewModel.driveBackupFiles.collectAsStateWithLifecycle()
     val pendingRestorePreview by saasViewModel.pendingRestorePreview.collectAsStateWithLifecycle()
     val activeCheckoutSession by saasViewModel.activeCheckoutSession.collectAsStateWithLifecycle()
+    val superAdminMetrics by saasViewModel.superAdminMetrics.collectAsStateWithLifecycle()
 
     val snapshot = (uiState as? UiState.Success)?.data
     val activeCompany = snapshot?.activeCompany
@@ -947,11 +948,16 @@ private fun AuthenticatedWorkspaceShell(
                                             onActivateFreeTrial = {
                                                 saasViewModel.activateFreeTrial(data.activeCompany, currentUserDisplayName)
                                             },
-                                            onStartCheckout = { plan ->
+                                            onStartCheckout = { req ->
                                                 saasViewModel.startSecureCheckout(
                                                     company = data.activeCompany,
-                                                    plan = plan,
-                                                    actorName = currentUserDisplayName
+                                                    plan = req.plan,
+                                                    actorName = currentUserDisplayName,
+                                                    paymentProvider = req.paymentProvider,
+                                                    promoCode = req.promoCode,
+                                                    billingName = req.billingName,
+                                                    billingAddress = req.billingAddress,
+                                                    customerTaxId = req.customerTaxId
                                                 ) { checkoutUrl ->
                                                     runCatching {
                                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)).apply {
@@ -972,6 +978,9 @@ private fun AuthenticatedWorkspaceShell(
                                             onCancelAutoRenew = { sub ->
                                                 saasViewModel.cancelRecurringAutoRenew(data.activeCompany, sub, currentUserDisplayName)
                                             },
+                                            onCheckRenewalReminders = {
+                                                saasViewModel.checkRenewalReminders(data.activeCompany)
+                                            },
                                             onGrantSupportAccess = { uid, email, reason, hours ->
                                                 saasViewModel.grantSupportAccess(data.activeCompany, uid, email, reason, hours, currentUserDisplayName)
                                             },
@@ -980,6 +989,12 @@ private fun AuthenticatedWorkspaceShell(
                                             },
                                             onSaveCustomDomain = { host ->
                                                 saasViewModel.saveCustomDomain(data.activeCompany, host, currentUserDisplayName)
+                                            },
+                                            onVerifyCustomDomain = { domId ->
+                                                saasViewModel.verifyCustomDomain(data.activeCompany, domId, currentUserDisplayName)
+                                            },
+                                            onRemoveCustomDomain = { dom ->
+                                                saasViewModel.removeCustomDomain(data.activeCompany, dom, currentUserDisplayName)
                                             },
                                             onPostAnnouncement = { title, body, cat, prio ->
                                                 saasViewModel.postAnnouncement(data.activeCompany, title, body, cat, prio, currentUserDisplayName)
@@ -1117,6 +1132,7 @@ private fun AuthenticatedWorkspaceShell(
                                             StockoraTab.WORKSPACE -> WorkspaceSettingsScreen(
                                                 snapshot = data,
                                                 isSuperAdmin = isSuperAdmin,
+                                                superAdminMetrics = superAdminMetrics,
                                                 selectedLanguage = activeLanguage,
                                                 selectedTheme = themeMode,
                                                 onLanguageChange = { lang ->
@@ -1156,6 +1172,9 @@ private fun AuthenticatedWorkspaceShell(
                                                 },
                                                 onOpenDriveBackup = {
                                                     activeSubRoute = StockoraSubRoute.DRIVE_BACKUP
+                                                },
+                                                onRefreshSuperAdminMetrics = {
+                                                    saasViewModel.refreshSuperAdminMetrics(data.superAdminCompanies)
                                                 },
                                                 onUpdateTenantAdmin = { cid, st, pl ->
                                                     viewModel.updateTenantAdminStatus(cid, st, pl)

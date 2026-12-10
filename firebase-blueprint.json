@@ -31,6 +31,10 @@
         "memberUids": { "type": "array" },
         "status": { "type": "string" },
         "subscriptionPlan": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "regionCode": { "type": "string" },
+        "timeZoneId": { "type": "string" },
+        "taxRuleCode": { "type": "string" },
         "currencyCode": { "type": "string" },
         "taxRatePercent": { "type": "number" },
         "vatNumber": { "type": "string" },
@@ -539,28 +543,42 @@
     },
     "CheckoutSession": {
       "title": "CheckoutSession",
-      "description": "Pending subscription checkout session awaiting server-side gateway verification before plan activation.",
+      "description": "Pending international subscription checkout session awaiting server-side gateway verification before plan activation.",
       "type": "object",
       "properties": {
         "companyId": { "type": "string" },
         "requestedByUid": { "type": "string" },
         "billingCycle": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "amount": { "type": "number" },
+        "taxAmount": { "type": "number" },
         "amountAed": { "type": "number" },
         "vatAmountAed": { "type": "number" },
         "currencyCode": { "type": "string" },
+        "taxRuleCode": { "type": "string" },
+        "taxLabel": { "type": "string" },
+        "taxRatePercent": { "type": "number" },
+        "promoCode": { "type": "string" },
+        "discountAmount": { "type": "number" },
         "verificationStatus": { "type": "string" },
         "paymentProvider": { "type": "string" }
       },
-      "required": ["companyId", "requestedByUid", "requestedByName", "billingCycle", "planCode", "amountAed", "vatAmountAed", "currencyCode", "isRecurring", "verificationStatus", "paymentProvider", "proposedExpiryEpochMs", "lifetimeAccess", "memberUids", "createdAt", "updatedAt"]
+      "required": ["companyId", "requestedByUid", "requestedByName", "billingCycle", "planCode", "currencyCode", "isRecurring", "verificationStatus", "paymentProvider", "proposedExpiryEpochMs", "lifetimeAccess", "memberUids", "createdAt", "updatedAt"]
     },
     "SubscriptionInvoice": {
       "title": "SubscriptionInvoice",
-      "description": "Immutable UAE AED subscription tax invoice issued after trial or server-verified payment.",
+      "description": "Immutable multi-country subscription tax invoice and credit note issued after trial, verified payment, or refund.",
       "type": "object",
       "properties": {
         "companyId": { "type": "string" },
         "invoiceNumber": { "type": "string" },
         "billingCycle": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "taxRuleCode": { "type": "string" },
+        "taxLabel": { "type": "string" },
+        "subtotalAmount": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
         "subtotalAed": { "type": "number" },
         "vatAmountAed": { "type": "number" },
         "totalAed": { "type": "number" },
@@ -569,7 +587,22 @@
         "verificationStatus": { "type": "string" },
         "lifetimeAccess": { "type": "boolean" }
       },
-      "required": ["companyId", "companyName", "invoiceNumber", "planCode", "billingCycle", "planTitle", "subtotalAed", "vatRatePercent", "vatAmountAed", "totalAed", "currencyCode", "paymentType", "verificationStatus", "paymentProvider", "issuedAtEpochMs", "periodStartEpochMs", "periodExpiryEpochMs", "lifetimeAccess", "includedFeatures", "memberUids", "createdAt"]
+      "required": ["companyId", "companyName", "invoiceNumber", "planCode", "billingCycle", "planTitle", "vatRatePercent", "currencyCode", "paymentType", "verificationStatus", "paymentProvider", "issuedAtEpochMs", "periodStartEpochMs", "periodExpiryEpochMs", "lifetimeAccess", "includedFeatures", "memberUids", "createdAt"]
+    },
+    "PaymentHistory": {
+      "title": "PaymentHistory",
+      "description": "Immutable payment gateway lifecycle ledger recording verified payments, failures, refunds, and renewal reminders.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "billingCycle": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "amount": { "type": "number" },
+        "paymentProvider": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["companyId", "eventType", "billingCycle", "currencyCode", "amount", "paymentProvider", "status", "recordedAtEpochMs", "memberUids", "createdAt"]
     },
     "SupportAccessGrant": {
       "title": "SupportAccessGrant",

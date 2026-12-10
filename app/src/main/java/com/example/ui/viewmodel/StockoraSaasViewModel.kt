@@ -28,7 +28,11 @@ data class SaasAdminSnapshot(
     val supportGrants: List<SupportAccessGrantDoc> = emptyList(),
     val backupRecords: List<BackupRecordDoc> = emptyList(),
     val customDomains: List<CustomDomainDoc> = emptyList(),
-    val announcements: List<AnnouncementDoc> = emptyList()
+    val announcements: List<AnnouncementDoc> = emptyList(),
+    val paymentHistory: List<PaymentHistoryDoc> = emptyList(),
+    val billingCatalog: GlobalBillingCatalogDoc = GlobalBillingCatalogDoc(),
+    val taxRules: GlobalTaxRulesDoc = GlobalTaxRulesDoc(),
+    val paymentGateways: PaymentGatewayConfigDoc = PaymentGatewayConfigDoc()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,6 +67,9 @@ class StockoraSaasViewModel(
     private val _activeCheckoutSession = MutableStateFlow<CheckoutSessionDoc?>(null)
     val activeCheckoutSession: StateFlow<CheckoutSessionDoc?> = _activeCheckoutSession.asStateFlow()
 
+    private val _superAdminMetrics = MutableStateFlow<SuperAdminPlatformMetrics?>(null)
+    val superAdminMetrics: StateFlow<SuperAdminPlatformMetrics?> = _superAdminMetrics.asStateFlow()
+
     fun setActiveCompany(company: CompanyDoc?, actorName: String) {
         val cid = company?.id
         if (_activeCompanyId.value != cid) {
@@ -77,9 +84,19 @@ class StockoraSaasViewModel(
         }
     }
 
+    private val platformCatalogFlow = saasRepo.observeGlobalBillingCatalog()
+    private val platformTaxRulesFlow = saasRepo.observeGlobalTaxRules()
+    private val platformGatewaysFlow = saasRepo.observePaymentGatewayConfig()
+
     val saasSnapshot: StateFlow<SaasAdminSnapshot> = _activeCompanyId.flatMapLatest { cid ->
         if (cid.isNullOrBlank()) {
-            flowOf(SaasAdminSnapshot())
+            combine(platformCatalogFlow, platformTaxRulesFlow, platformGatewaysFlow) { cat, tax, gw ->
+                SaasAdminSnapshot(
+                    billingCatalog = cat,
+                    taxRules = tax,
+                    paymentGateways = gw
+                )
+            }
         } else {
             val fCursors = coreRepo.observeSyncCursors(cid).catch { emit(emptyList()) }
             val fDevices = saasRepo.observeDevices(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
@@ -90,12 +107,14 @@ class StockoraSaasViewModel(
             val fBackups = saasRepo.observeBackupRecords(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fDomains = saasRepo.observeCustomDomains(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
             val fAnn = saasRepo.observeAnnouncements(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
+            val fPayHist = saasRepo.observePaymentHistory(cid, currentUserId).catch { if (it is CancellationException) throw it; emit(emptyList()) }
 
             combine(
                 combine(fCursors, fDevices, fSubs, fGrants) { c, d, s, g -> QuadA(c, d, s, g) },
                 combine(fBackups, fDomains, fAnn) { b, dm, a -> TripleB(b, dm, a) },
-                combine(fCheckouts, fInvoices) { chk, inv -> PairC(chk, inv) }
-            ) { a, b, c ->
+                combine(fCheckouts, fInvoices, fPayHist) { chk, inv, ph -> TripleC(chk, inv, ph) },
+                combine(platformCatalogFlow, platformTaxRulesFlow, platformGatewaysFlow) { cat, tax, gw -> PlatformCfg(cat, tax, gw) }
+            ) { a, b, c, cfg ->
                 SaasAdminSnapshot(
                     syncCursors = a.cursors,
                     devices = a.devices,
@@ -105,7 +124,11 @@ class StockoraSaasViewModel(
                     supportGrants = a.grants,
                     backupRecords = b.backups,
                     customDomains = b.domains,
-                    announcements = b.announcements
+                    announcements = b.announcements,
+                    paymentHistory = c.payHistory,
+                    billingCatalog = cfg.catalog,
+                    taxRules = cfg.taxRules,
+                    paymentGateways = cfg.gateways
                 )
             }
         }
@@ -124,9 +147,16 @@ class StockoraSaasViewModel(
         val announcements: List<AnnouncementDoc>
     )
 
-    private data class PairC(
+    private data class TripleC(
         val checkouts: List<CheckoutSessionDoc>,
-        val invoices: List<SubscriptionInvoiceDoc>
+        val invoices: List<SubscriptionInvoiceDoc>,
+        val payHistory: List<PaymentHistoryDoc>
+    )
+
+    private data class PlatformCfg(
+        val catalog: GlobalBillingCatalogDoc,
+        val taxRules: GlobalTaxRulesDoc,
+        val gateways: PaymentGatewayConfigDoc
     )
 
     fun clearBanner() { _saasBanner.value = null }
@@ -160,17 +190,25 @@ class StockoraSaasViewModel(
     fun activateFreeTrial(company: CompanyDoc, actorName: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = saasRepo.activateEligibleFreeTrial(company, actorName)
+            val snap = saasSnapshot.value
+            val res = saasRepo.activateEligibleFreeTrial(
+                company = company,
+                actorName = actorName,
+                billingCatalog = snap.billingCatalog,
+                taxRules = snap.taxRules
+            )
             _isBusy.value = false
             res.onSuccess { sub ->
                 val exp = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
                     plan = UaeSubscriptionPlan.FREE_TRIAL,
                     expiryEpochMs = sub.expiryEpochMs,
-                    dateFormat = company.dateFormat
+                    dateFormat = company.dateFormat,
+                    language = AppLanguage.fromCode(company.languageCode),
+                    timeZoneId = company.timeZoneId
                 )
-                _saasBanner.value = "30-day free trial activated (expires $exp)."
+                _saasBanner.value = "Free trial activated (expires $exp)."
             }.onFailure {
-                _saasBanner.value = it.localizedMessage ?: "Unable to activate 30-day free trial."
+                _saasBanner.value = it.localizedMessage ?: "Unable to activate free trial."
             }
         }
     }
@@ -179,19 +217,47 @@ class StockoraSaasViewModel(
         company: CompanyDoc,
         plan: UaeSubscriptionPlan,
         actorName: String,
+        paymentProvider: String = "STRIPE",
+        promoCode: String? = null,
+        billingName: String? = null,
+        billingAddress: String? = null,
+        customerTaxId: String? = null,
         onCheckoutUrlReady: (String) -> Unit
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = saasRepo.startSecureCheckout(company, plan, actorName)
+            val snap = saasSnapshot.value
+            val res = saasRepo.startSecureCheckout(
+                company = company,
+                plan = plan,
+                actorName = actorName,
+                paymentProvider = paymentProvider,
+                promoCode = promoCode,
+                billingName = billingName,
+                billingAddress = billingAddress,
+                customerTaxId = customerTaxId,
+                billingCatalog = snap.billingCatalog,
+                taxRules = snap.taxRules
+            )
             _isBusy.value = false
             res.onSuccess { session ->
                 _activeCheckoutSession.value = session
-                _saasBanner.value = "Checkout created for ${plan.displayName} (${plan.formattedPriceAed()}). Complete payment in browser, then verify."
+                val amtStr = formatMoney(session.effectiveAmount(), session.currencyCode)
+                _saasBanner.value = "Checkout created for ${plan.displayName} ($amtStr via ${session.paymentProvider}). Complete payment in browser, then verify."
                 session.checkoutUrl?.let(onCheckoutUrlReady)
             }.onFailure {
                 _saasBanner.value = it.localizedMessage ?: "Unable to initialize secure payment checkout."
             }
+        }
+    }
+
+    fun checkRenewalReminders(company: CompanyDoc) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.checkSubscriptionRenewals(company)
+            _isBusy.value = false
+            res.onSuccess { msg -> _saasBanner.value = msg }
+                .onFailure { _saasBanner.value = it.localizedMessage ?: "Unable to check renewal reminders." }
         }
     }
 
@@ -271,10 +337,40 @@ class StockoraSaasViewModel(
             val res = saasRepo.saveCustomDomain(company, hostname, actorName)
             _isBusy.value = false
             res.onSuccess { dom ->
-                _saasBanner.value = "Saved ${dom.hostname}. Add TXT record to verify DNS."
+                _saasBanner.value = "Saved ${dom.hostname}. Add CNAME + TXT DNS records, then tap Verify DNS."
             }.onFailure {
                 _saasBanner.value = it.localizedMessage ?: "Invalid domain hostname."
             }
+        }
+    }
+
+    fun verifyCustomDomain(company: CompanyDoc, domainId: String, actorName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.verifyCustomDomain(company, domainId, actorName)
+            _isBusy.value = false
+            res.onSuccess { msg -> _saasBanner.value = msg }
+                .onFailure { _saasBanner.value = it.localizedMessage ?: "DNS verification check failed." }
+        }
+    }
+
+    fun removeCustomDomain(company: CompanyDoc, domain: CustomDomainDoc, actorName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = saasRepo.removeCustomDomain(company, domain, actorName)
+            _isBusy.value = false
+            res.onSuccess { _saasBanner.value = "Removed domain ${domain.hostname}." }
+                .onFailure { _saasBanner.value = it.localizedMessage ?: "Failed to remove custom domain." }
+        }
+    }
+
+    fun refreshSuperAdminMetrics(fallbackCompanies: List<CompanyDoc>) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            saasRepo.fetchSuperAdminMetrics(fallbackCompanies)
+                .onSuccess { _superAdminMetrics.value = it }
+                .onFailure { _saasBanner.value = it.localizedMessage ?: "Unable to load Super Admin telemetry." }
+            _isBusy.value = false
         }
     }
 

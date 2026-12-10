@@ -164,6 +164,10 @@ service cloud.firestore {
         data.subscriptionPlan in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
         data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
         data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4)) &&
+        (!('regionCode' in data) || (data.regionCode is string && data.regionCode.size() <= 64)) &&
+        (!('timeZoneId' in data) || (data.timeZoneId is string && data.timeZoneId.size() <= 64)) &&
+        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
         (!('vatNumber' in data) || (data.vatNumber is string && data.vatNumber.size() <= 40)) &&
         (!('dateFormat' in data) || (data.dateFormat is string && data.dateFormat.size() <= 24)) &&
         isSupportedLanguage(data.languageCode) &&
@@ -710,11 +714,25 @@ service cloud.firestore {
         data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
         data.billingCycle in ['MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'] &&
         data.planCode in ['STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        data.amountAed is number && data.amountAed > 0 &&
-        data.vatAmountAed is number && data.vatAmountAed >= 0 &&
-        data.currencyCode == 'AED' &&
+        (('amount' in data && data.amount is number && data.amount > 0) ||
+          ('amountAed' in data && data.amountAed is number && data.amountAed > 0)) &&
+        (!('amount' in data) || (data.amount is number && data.amount > 0)) &&
+        (!('amountAed' in data) || (data.amountAed is number && data.amountAed > 0)) &&
+        (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+        (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
+        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
+        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
+        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
+        (!('taxRatePercent' in data) || (data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100)) &&
+        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
+        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
+        (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
+        (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
+        (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
+        (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
         data.isRecurring is bool &&
-        data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED', 'FAILED'] &&
+        data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED', 'FAILED', 'REFUNDED'] &&
         data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
         (!('checkoutUrl' in data) || (data.checkoutUrl is string && data.checkoutUrl.size() <= 512)) &&
         (!('gatewaySessionId' in data) || (data.gatewaySessionId is string && data.gatewaySessionId.size() <= 128)) &&
@@ -734,12 +752,27 @@ service cloud.firestore {
         data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
         isValidUaeBillingCycle(data.billingCycle) &&
         data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 80 &&
-        data.subtotalAed is number && data.subtotalAed >= 0 &&
+        (('totalAmount' in data) || ('totalAed' in data)) &&
+        (!('subtotalAed' in data) || (data.subtotalAed is number && data.subtotalAed >= 0)) &&
+        (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
+        (!('totalAed' in data) || (data.totalAed is number && data.totalAed >= 0)) &&
+        (!('subtotalAmount' in data) || (data.subtotalAmount is number && data.subtotalAmount >= 0)) &&
+        (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+        (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0)) &&
+        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
         data.vatRatePercent is number && data.vatRatePercent >= 0 && data.vatRatePercent <= 100 &&
-        data.vatAmountAed is number && data.vatAmountAed >= 0 &&
-        data.totalAed is number && data.totalAed >= 0 &&
-        data.currencyCode == 'AED' &&
-        data.paymentType in ['TRIAL_30D', 'ONE_TIME', 'RECURRING'] &&
+        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
+        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
+        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
+        (!('taxInclusive' in data) || data.taxInclusive is bool) &&
+        (!('taxComponents' in data) || (data.taxComponents is list && data.taxComponents.size() <= 6)) &&
+        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
+        (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
+        (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
+        (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
+        (!('relatedInvoiceId' in data) || (data.relatedInvoiceId is string && data.relatedInvoiceId.size() <= 64)) &&
+        data.paymentType in ['TRIAL_30D', 'ONE_TIME', 'RECURRING', 'REFUND', 'CREDIT_NOTE'] &&
         data.verificationStatus in ['TRIAL', 'VERIFIED', 'REFUNDED'] &&
         data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
         (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
@@ -749,6 +782,23 @@ service cloud.firestore {
         data.lifetimeAccess is bool &&
         (!(data.billingCycle == 'LIFETIME' || data.lifetimeAccess == true) || data.periodExpiryEpochMs == 0) &&
         isBoundedStringList(data.includedFeatures, 12) &&
+        isBoundedStringList(data.memberUids, 50) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPaymentHistoryEntry(data, companyId) {
+      return data.companyId == companyId &&
+        data.eventType in ['CHECKOUT_INITIATED', 'PAYMENT_VERIFIED', 'PAYMENT_FAILED', 'PAYMENT_REFUNDED', 'RENEWAL_REMINDER', 'TRIAL_ACTIVATED'] &&
+        isValidUaeBillingCycle(data.billingCycle) &&
+        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+        data.amount is number && data.amount >= 0 &&
+        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+        data.status in ['PENDING_VERIFICATION', 'VERIFIED', 'FAILED', 'REFUNDED', 'TRIAL'] &&
+        (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
+        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 240)) &&
+        data.recordedAtEpochMs is int && data.recordedAtEpochMs >= 0 &&
         isBoundedStringList(data.memberUids, 50) &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -795,6 +845,11 @@ service cloud.firestore {
         data.verificationToken is string && data.verificationToken.size() >= 8 && data.verificationToken.size() <= 96 &&
         data.verificationStatus in ['PENDING_DNS', 'VERIFIED', 'FAILED'] &&
         data.tlsStatus in ['PENDING_PROVISION', 'ACTIVE', 'ERROR'] &&
+        (!('cnameVerified' in data) || data.cnameVerified is bool) &&
+        (!('txtVerified' in data) || data.txtVerified is bool) &&
+        (!('lastCheckedEpochMs' in data) || (data.lastCheckedEpochMs is int && data.lastCheckedEpochMs >= 0)) &&
+        (!('verifiedAtEpochMs' in data) || data.verifiedAtEpochMs == null || (data.verifiedAtEpochMs is int && data.verifiedAtEpochMs >= 0)) &&
+        (!('sslProvider' in data) || (data.sslProvider is string && data.sslProvider.size() <= 48)) &&
         data.primaryDomain is bool &&
         data.redirectToPrimary is bool &&
         data.configuredByUid is string && data.configuredByUid.size() >= 1 && data.configuredByUid.size() <= 128 &&
@@ -823,8 +878,25 @@ service cloud.firestore {
     }
 
     match /platformConfig/{docId} {
-      allow get, list: if isSignedIn() && isValidId(docId);
+      allow get: if isValidId(docId) && (docId in ['billingCatalog', 'taxRules', 'paymentGateways', 'androidRelease'] || isSuperAdmin());
+      allow list: if isSuperAdminList();
       allow create, update, delete: if isSuperAdmin() && isValidId(docId);
+    }
+
+    match /_securityRateLimits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    match /_securityAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdminList();
+      allow create, update, delete: if false;
+    }
+
+    match /platformTelemetry/{docId} {
+      allow get: if isValidId(docId) && isSuperAdmin();
+      allow list: if isSuperAdminList();
+      allow create, update, delete: if false;
     }
 
     match /userProfiles/{userId} {
@@ -866,6 +938,7 @@ service cloud.firestore {
         incoming().keys().hasAll(['name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan', 'currencyCode', 'taxRatePercent', 'languageCode', 'enabledModules', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly([
           'name', 'industryType', 'ownerId', 'memberUids', 'status', 'subscriptionPlan',
+          'countryCode', 'regionCode', 'timeZoneId', 'taxRuleCode',
           'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
           'primaryColorHex', 'tagline', 'enabledModules',
           'subscriptionExpiresAtEpochMs', 'billingCycle', 'lifetimeAccess', 'lastVerifiedPaymentId',
@@ -907,6 +980,7 @@ service cloud.firestore {
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'name', 'industryType', 'memberUids',
+                'countryCode', 'regionCode', 'timeZoneId', 'taxRuleCode',
                 'currencyCode', 'taxRatePercent', 'vatNumber', 'dateFormat', 'languageCode',
                 'primaryColorHex', 'tagline', 'enabledModules', 'customDomainHost',
                 'driveBackupSchedule', 'lastSyncEpochMs', 'activeSupportGrantId',
@@ -1571,7 +1645,9 @@ service cloud.firestore {
             (
               (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
               incoming().billingCycle == existing().billingCycle &&
-              incoming().amountAed == existing().amountAed &&
+              incoming().currencyCode == existing().currencyCode &&
+              (!('amountAed' in existing()) || incoming().amountAed == existing().amountAed) &&
+              (!('amount' in existing()) || incoming().amount == existing().amount) &&
               incoming().verificationStatus in ['PENDING_VERIFICATION', 'CANCELLED'] &&
               incoming().diff(existing()).affectedKeys().hasOnly(['verificationStatus', 'failureReason', 'updatedAt'])
             )
@@ -1590,11 +1666,20 @@ service cloud.firestore {
               (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
               invoiceId == 'inv_trial_30d' &&
               incoming().billingCycle == 'TRIAL_30D' &&
-              incoming().totalAed == 0 &&
+              incoming().get('totalAmount', incoming().get('totalAed', 0)) == 0 &&
               incoming().verificationStatus == 'TRIAL' &&
               !hasUsedFreeTrial(request.auth.uid)
             )
           );
+        allow update, delete: if false;
+      }
+
+      match /paymentHistory/{historyId} {
+        allow get: if isValidId(historyId) && (isCompanyMember(companyId) || isSuperAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
+        allow create: if isSignedIn() && isValidId(historyId) &&
+          isValidPaymentHistoryEntry(incoming(), companyId) &&
+          isSuperAdmin();
         allow update, delete: if false;
       }
 
@@ -1640,10 +1725,33 @@ service cloud.firestore {
       match /customDomains/{domainId} {
         allow get: if isValidId(domainId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
-        allow create, update: if isSignedIn() && isValidId(domainId) &&
+        allow create: if isSignedIn() && isValidId(domainId) &&
           isValidCustomDomain(incoming(), companyId) &&
-          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
-        allow delete: if isSignedIn() && isValidId(domainId) && isV2CompanyAdmin(companyId);
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              incoming().configuredByUid == request.auth.uid &&
+              incoming().verificationStatus == 'PENDING_DNS' &&
+              incoming().tlsStatus == 'PENDING_PROVISION' &&
+              (!('cnameVerified' in incoming()) || incoming().cnameVerified == false) &&
+              (!('txtVerified' in incoming()) || incoming().txtVerified == false)
+            )
+          );
+        allow update: if isSignedIn() && isValidId(domainId) &&
+          isValidCustomDomain(incoming(), companyId) &&
+          incoming().companyId == existing().companyId &&
+          (
+            isSuperAdmin() ||
+            (
+              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
+              incoming().verificationStatus == 'PENDING_DNS' &&
+              incoming().tlsStatus == 'PENDING_PROVISION' &&
+              (!('cnameVerified' in incoming()) || incoming().cnameVerified == false) &&
+              (!('txtVerified' in incoming()) || incoming().txtVerified == false)
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(domainId) && (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS') || isSuperAdmin());
       }
 
       match /announcements/{announcementId} {

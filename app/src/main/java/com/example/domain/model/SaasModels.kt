@@ -748,13 +748,41 @@ fun formatMoney(amount: Double, currencyCode: String = "AED", language: AppLangu
     }
 }
 
-fun formatCompanyDate(epochMs: Long, pattern: String? = "yyyy-MM-dd", language: AppLanguage = AppLanguage.EN): String {
+fun formatCompanyDate(
+    epochMs: Long,
+    pattern: String? = "yyyy-MM-dd",
+    language: AppLanguage = AppLanguage.EN,
+    timeZoneId: String? = null
+): String {
     return try {
         val safePattern = pattern?.takeIf { it.isNotBlank() } ?: "yyyy-MM-dd"
         val locale = Locale.forLanguageTag(language.code).takeIf { it.language.isNotBlank() } ?: Locale.US
         val sdf = java.text.SimpleDateFormat(safePattern, locale)
+        timeZoneId?.trim()?.takeIf { it.isNotBlank() }?.let { tzId ->
+            sdf.timeZone = java.util.TimeZone.getTimeZone(tzId)
+        }
         sdf.format(java.util.Date(epochMs))
     } catch (_: Exception) {
         java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(epochMs))
     }
 }
+
+fun formatCompanyDateTime(
+    epochMs: Long,
+    pattern: String? = "yyyy-MM-dd",
+    language: AppLanguage = AppLanguage.EN,
+    timeZoneId: String? = null
+): String {
+    return try {
+        val safePattern = pattern?.takeIf { it.isNotBlank() } ?: "yyyy-MM-dd"
+        val locale = Locale.forLanguageTag(language.code).takeIf { it.language.isNotBlank() } ?: Locale.US
+        val sdf = java.text.SimpleDateFormat("$safePattern HH:mm", locale)
+        timeZoneId?.trim()?.takeIf { it.isNotBlank() }?.let { tzId ->
+            sdf.timeZone = java.util.TimeZone.getTimeZone(tzId)
+        }
+        sdf.format(java.util.Date(epochMs))
+    } catch (_: Exception) {
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(java.util.Date(epochMs))
+    }
+}
+

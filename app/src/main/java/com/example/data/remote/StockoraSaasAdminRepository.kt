@@ -98,6 +98,47 @@ class StockoraSaasAdminRepository(
             list.sortedByDescending { it.createdAt?.seconds ?: 0L }
         }
 
+    fun observePaymentHistory(companyId: String, userId: String): Flow<List<PaymentHistoryDoc>> =
+        observeSubcollection<PaymentHistoryDoc>(companyId, "paymentHistory", userId).map { list ->
+            list.sortedByDescending { it.recordedAtEpochMs }
+        }
+
+    fun observeGlobalBillingCatalog(): Flow<GlobalBillingCatalogDoc> =
+        db.collection("platformConfig").document("billingCatalog")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(GlobalBillingCatalogDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: GlobalBillingCatalogDoc()
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(GlobalBillingCatalogDoc())
+            }
+
+    fun observeGlobalTaxRules(): Flow<GlobalTaxRulesDoc> =
+        db.collection("platformConfig").document("taxRules")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(GlobalTaxRulesDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: GlobalTaxRulesDoc()
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(GlobalTaxRulesDoc())
+            }
+
+    fun observePaymentGatewayConfig(): Flow<PaymentGatewayConfigDoc> =
+        db.collection("platformConfig").document("paymentGateways")
+            .snapshots()
+            .map { snap ->
+                snap.toObject(PaymentGatewayConfigDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: PaymentGatewayConfigDoc()
+            }
+            .catch { err ->
+                if (err is CancellationException) throw err
+                emit(PaymentGatewayConfigDoc())
+            }
+
     suspend fun registerOrHeartbeatCurrentDevice(
         company: CompanyDoc,
         actorName: String,
@@ -184,14 +225,25 @@ class StockoraSaasAdminRepository(
         }
     }
 
+    private suspend fun resolveBillingApiBaseUrl(): String {
+        val remoteUrl = runCatching {
+            db.collection("platformConfig").document("paymentGateways").get().await()
+                .getString("billingApiBaseUrl")
+        }.getOrNull()?.trim()?.trimEnd('/')
+        if (!remoteUrl.isNullOrBlank()) return remoteUrl
+        return BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+    }
+
     suspend fun activateEligibleFreeTrial(
         company: CompanyDoc,
-        actorName: String
+        actorName: String,
+        billingCatalog: GlobalBillingCatalogDoc? = null,
+        taxRules: GlobalTaxRulesDoc? = null
     ): Result<SubscriptionDoc> {
         val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = currentUser.uid
         return try {
-            val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+            val baseUrl = resolveBillingApiBaseUrl()
             if (baseUrl.isNotBlank()) {
                 val idToken = currentUser.getIdToken(false).await().token
                     ?: return Result.failure(IllegalStateException("Unable to verify Google/Firebase ID token."))
@@ -215,7 +267,7 @@ class StockoraSaasAdminRepository(
                         lifetimeAccess = false,
                         oneTimePayment = true,
                         priceAmount = 0.0,
-                        currencyCode = "AED",
+                        currencyCode = res.optString("currencyCode", company.currencyCode.ifBlank { "AED" }),
                         verificationStatus = "TRIAL",
                         invoiceNumber = res.optString("invoiceNumber")
                     )
@@ -227,7 +279,7 @@ class StockoraSaasAdminRepository(
             val profileSnap = userRef.get().await()
             val profile = profileSnap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             if (profile?.freeTrialUsed == true || !profile?.freeTrialCompanyId.isNullOrBlank()) {
-                return Result.failure(IllegalStateException("30-day free trial is only available to eligible new customers."))
+                return Result.failure(IllegalStateException("Free trial is only available to eligible new customers."))
             }
             val ownedSnap = db.collection("companies").whereEqualTo("ownerId", uid).get().await()
             val priorHistory = ownedSnap.documents.any { doc ->
@@ -238,12 +290,22 @@ class StockoraSaasAdminRepository(
                     )
             }
             if (priorHistory) {
-                return Result.failure(IllegalStateException("30-day free trial is only available to eligible new customers."))
+                return Result.failure(IllegalStateException("Free trial is only available to eligible new customers."))
             }
 
             val now = System.currentTimeMillis()
+            val cc = company.countryCode.orEmpty().ifBlank { "AE" }.uppercase()
+            val countryCfg = billingCatalog?.countries?.get(cc)
+            val trialDays = (countryCfg?.trialDays ?: 30).coerceIn(1, 90)
+            val currencyCode = (countryCfg?.currencyCode ?: company.currencyCode).ifBlank { "AED" }.take(6).uppercase()
+            val taxRule = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryTaxRule(company, taxRules)
             val trialPlan = UaeSubscriptionPlan.FREE_TRIAL
-            val trialExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(trialPlan, now)
+            val trialExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryInTimeZone(
+                plan = trialPlan,
+                startEpochMs = now,
+                timeZoneId = company.timeZoneId,
+                customTrialDays = trialDays
+            )
             val memberUids = company.memberUids.ifEmpty { listOf(uid) }
             val mergedModules = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(company.enabledModules)
             val invoiceNumber = "INV-TRIAL-${company.id.takeLast(6).uppercase()}"
@@ -256,12 +318,12 @@ class StockoraSaasAdminRepository(
                 status = TenantStatus.TRIAL.name,
                 startEpochMs = now,
                 expiryEpochMs = trialExpiry,
-                gracePeriodDays = 7,
+                gracePeriodDays = (countryCfg?.gracePeriodDays ?: 7),
                 autoRenew = false,
                 lifetimeAccess = false,
                 oneTimePayment = true,
                 priceAmount = 0.0,
-                currencyCode = "AED",
+                currencyCode = currencyCode,
                 paymentProvider = "STOCKORA_TRIAL",
                 verificationStatus = "TRIAL",
                 paymentReference = invoiceNumber,
@@ -277,15 +339,23 @@ class StockoraSaasAdminRepository(
                 id = "inv_trial_30d",
                 companyId = company.id,
                 companyName = company.name,
+                countryCode = cc,
                 invoiceNumber = invoiceNumber,
                 planCode = SubscriptionPlan.FREE_TRIAL.name,
                 billingCycle = trialPlan.billingCycleCode,
-                planTitle = "STOCKORA UAE 30-Day Free Trial",
+                planTitle = "STOCKORA $trialDays-Day Free Trial",
+                taxRuleCode = taxRule.taxRuleCode,
+                taxLabel = taxRule.taxLabel,
+                taxInclusive = taxRule.taxInclusive,
+                taxComponents = taxRule.components.map { it.copy(amount = 0.0) },
                 subtotalAed = 0.0,
-                vatRatePercent = 5.0,
+                vatRatePercent = taxRule.ratePercent,
                 vatAmountAed = 0.0,
                 totalAed = 0.0,
-                currencyCode = "AED",
+                subtotalAmount = 0.0,
+                taxAmount = 0.0,
+                totalAmount = 0.0,
+                currencyCode = currencyCode,
                 paymentType = "TRIAL_30D",
                 verificationStatus = "TRIAL",
                 paymentProvider = "STOCKORA_TRIAL",
@@ -327,7 +397,7 @@ class StockoraSaasAdminRepository(
             appendAudit(
                 company.id, memberUids, actorName,
                 "FREE_TRIAL_ACTIVATED", "Subscription", company.id,
-                "Activated 30-day UAE free trial for eligible customer ($invoiceNumber)"
+                "Activated $trialDays-day free trial for $cc ($currencyCode • $invoiceNumber)"
             )
             Result.success(subDoc)
         } catch (e: CancellationException) {
@@ -340,33 +410,66 @@ class StockoraSaasAdminRepository(
     suspend fun startSecureCheckout(
         company: CompanyDoc,
         plan: UaeSubscriptionPlan,
-        actorName: String
+        actorName: String,
+        paymentProvider: String = "STRIPE",
+        promoCode: String? = null,
+        billingName: String? = null,
+        billingAddress: String? = null,
+        customerTaxId: String? = null,
+        billingCatalog: GlobalBillingCatalogDoc? = null,
+        taxRules: GlobalTaxRulesDoc? = null
     ): Result<CheckoutSessionDoc> {
         val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = currentUser.uid
         if (plan.isTrial) {
-            return Result.failure(IllegalArgumentException("Use activateEligibleFreeTrial for the 30-day free trial."))
+            return Result.failure(IllegalArgumentException("Use activateEligibleFreeTrial for the free trial."))
         }
         return try {
+            val taxRule = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryTaxRule(company, taxRules)
+            val offer = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryPlanOffer(
+                plan = plan,
+                countryCode = company.countryCode.orEmpty().ifBlank { "AE" },
+                billingCatalog = billingCatalog,
+                taxRule = taxRule,
+                promoCode = promoCode
+            ) ?: return Result.failure(
+                IllegalStateException("Pricing is not configured for country ${company.countryCode} yet. Configure dynamic pricing without hardcoded exchange rates.")
+            )
+
             val memberUids = company.memberUids.ifEmpty { listOf(uid) }
             val sessionId = "chk_${UUID.randomUUID().toString().replace("-", "").take(14)}"
             val now = System.currentTimeMillis()
-            val vat = com.example.domain.logic.SubscriptionPricingCalculator.computeUaeVatBreakdown(plan.priceAed)
-            val proposedExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryEpochMs(plan, now)
+            val cleanProvider = paymentProvider.ifBlank { "STRIPE" }.uppercase()
+            val proposedExpiry = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryInTimeZone(
+                plan = plan,
+                startEpochMs = now,
+                timeZoneId = company.timeZoneId
+            )
 
             val pendingSession = CheckoutSessionDoc(
                 id = sessionId,
                 companyId = company.id,
                 requestedByUid = uid,
                 requestedByName = actorName,
+                countryCode = offer.countryCode,
                 billingCycle = plan.billingCycleCode,
                 planCode = plan.firestorePlanCode.name,
-                amountAed = vat.totalAed,
-                vatAmountAed = vat.vatAmountAed,
-                currencyCode = "AED",
-                isRecurring = plan.isRecurring,
+                amountAed = offer.taxBreakdown.totalAmount,
+                vatAmountAed = offer.taxBreakdown.taxAmount,
+                amount = offer.taxBreakdown.totalAmount,
+                taxAmount = offer.taxBreakdown.taxAmount,
+                currencyCode = offer.currencyCode,
+                taxRuleCode = offer.taxBreakdown.taxRuleCode,
+                taxLabel = offer.taxBreakdown.taxLabel,
+                taxRatePercent = offer.taxBreakdown.taxRatePercent,
+                discountAmount = offer.discountAmount,
+                promoCode = offer.promoCode,
+                billingName = billingName ?: company.name,
+                billingAddress = billingAddress ?: company.companyAddress,
+                customerTaxId = customerTaxId ?: company.vatNumber,
+                isRecurring = offer.recurringAllowed,
                 verificationStatus = "PENDING_VERIFICATION",
-                paymentProvider = "STRIPE",
+                paymentProvider = cleanProvider,
                 proposedExpiryEpochMs = proposedExpiry,
                 lifetimeAccess = plan.isLifetime,
                 memberUids = memberUids
@@ -375,9 +478,9 @@ class StockoraSaasAdminRepository(
                 .collection("checkoutSessions").document(sessionId)
                 .set(pendingSession.toCreateMap()).await()
 
-            val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+            val baseUrl = resolveBillingApiBaseUrl()
             if (baseUrl.isBlank()) {
-                val msg = "Payment gateway URL (BILLING_API_BASE_URL) is not configured. Order $sessionId saved as Pending Verification; server payment verification is required before activating ${plan.displayName} (${plan.formattedPriceAed()})."
+                val msg = "Payment gateway URL (BILLING_API_BASE_URL) is not configured. Order $sessionId saved as Pending Verification; server verification with $cleanProvider is required before activating ${plan.displayName}."
                 db.collection("companies").document(company.id)
                     .collection("checkoutSessions").document(sessionId)
                     .update(
@@ -398,6 +501,11 @@ class StockoraSaasAdminRepository(
                     .put("companyId", company.id)
                     .put("billingCycle", plan.billingCycleCode)
                     .put("sessionId", sessionId)
+                    .put("paymentProvider", cleanProvider)
+                    .put("promoCode", offer.promoCode ?: "")
+                    .put("billingName", billingName ?: company.name)
+                    .put("billingAddress", billingAddress ?: company.companyAddress ?: "")
+                    .put("customerTaxId", customerTaxId ?: company.vatNumber ?: "")
             )
             val checkoutUrl = json.optString("checkoutUrl").takeIf { it.isNotBlank() }
                 ?: return Result.failure(IllegalStateException("Gateway did not return a checkout URL."))
@@ -423,7 +531,7 @@ class StockoraSaasAdminRepository(
         actorName: String
     ): Result<String> {
         val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
-        val baseUrl = BuildConfig.BILLING_API_BASE_URL.trim().trimEnd('/')
+        val baseUrl = resolveBillingApiBaseUrl()
         if (baseUrl.isBlank()) {
             return Result.failure(
                 IllegalStateException(
@@ -509,6 +617,82 @@ class StockoraSaasAdminRepository(
                 "SUBSCRIPTION_AUTORENEW_CANCELLED", "Subscription", company.id,
                 "Disabled recurring renewal for ${uaePlan.displayName}; access continues until expiry"
             )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkSubscriptionRenewals(company: CompanyDoc): Result<String> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val baseUrl = resolveBillingApiBaseUrl()
+        if (baseUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Billing API URL not configured for renewal notifications."))
+        }
+        return try {
+            val idToken = currentUser.getIdToken(false).await().token
+                ?: return Result.failure(IllegalStateException("Unable to verify user token."))
+            val res = postJsonWithBearer(
+                endpoint = "$baseUrl/checkSubscriptionRenewals",
+                bearerToken = idToken,
+                payload = JSONObject().put("companyId", company.id)
+            )
+            val msg = if (res.optBoolean("reminded", false)) {
+                "Renewal reminder generated (${res.optInt("daysRemaining", 0)} day(s) remaining)."
+            } else {
+                res.optString("reason", "No renewal reminder needed yet.")
+            }
+            Result.success(msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCountryBillingCatalog(
+        countryCode: String,
+        config: CountryBillingCatalogConfig
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            val cc = countryCode.trim().uppercase()
+            val ref = db.collection("platformConfig").document("billingCatalog")
+            val existing = ref.get().await().toObject(GlobalBillingCatalogDoc::class.java) ?: GlobalBillingCatalogDoc()
+            val merged = existing.countries.toMutableMap().apply { put(cc, config) }
+            ref.set(
+                mapOf(
+                    "defaultCountryCode" to existing.defaultCountryCode,
+                    "countries" to merged,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCountryTaxRule(
+        countryCode: String,
+        rule: CountryTaxRuleConfig
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            val cc = countryCode.trim().uppercase()
+            val ref = db.collection("platformConfig").document("taxRules")
+            val existing = ref.get().await().toObject(GlobalTaxRulesDoc::class.java) ?: GlobalTaxRulesDoc()
+            val merged = existing.countries.toMutableMap().apply { put(cc, rule) }
+            ref.set(
+                mapOf(
+                    "countries" to merged,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -661,6 +845,8 @@ class StockoraSaasAdminRepository(
                 verificationToken = token,
                 verificationStatus = "PENDING_DNS",
                 tlsStatus = "PENDING_PROVISION",
+                cnameVerified = false,
+                txtVerified = false,
                 primaryDomain = true,
                 redirectToPrimary = true,
                 configuredByUid = uid,
@@ -669,16 +855,10 @@ class StockoraSaasAdminRepository(
             db.collection("companies").document(company.id)
                 .collection("customDomains").document(domId)
                 .set(doc.toCreateMap()).await()
-            db.collection("companies").document(company.id).update(
-                mapOf(
-                    "customDomainHost" to cleanHost,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
             appendAudit(
                 company.id, memberUids, actorName,
                 "CUSTOM_DOMAIN_SAVED", "CustomDomain", domId,
-                "Configured web domain $cleanHost (pending DNS TXT verification)"
+                "Added domain $cleanHost (locked pending DNS TXT & CNAME verification)"
             )
             Result.success(doc)
         } catch (e: CancellationException) {
@@ -686,6 +866,197 @@ class StockoraSaasAdminRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun verifyCustomDomain(
+        company: CompanyDoc,
+        domainId: String,
+        actorName: String
+    ): Result<String> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val baseUrl = resolveBillingApiBaseUrl()
+        if (baseUrl.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Cloud verification URL (BILLING_API_BASE_URL) is not configured yet. Configure CNAME + TXT DNS records before server verification.")
+            )
+        }
+        return try {
+            val idToken = currentUser.getIdToken(false).await().token
+                ?: return Result.failure(IllegalStateException("Unable to verify user ID token."))
+            val json = postJsonWithBearer(
+                endpoint = "$baseUrl/verifyCustomDomainTxt",
+                bearerToken = idToken,
+                payload = JSONObject()
+                    .put("companyId", company.id)
+                    .put("domainId", domainId)
+            )
+            val verified = json.optBoolean("verified", false)
+            val host = json.optString("hostname", domainId)
+            val msg = json.optString("message").takeIf { it.isNotBlank() }
+                ?: if (verified) "Domain $host verified (TXT + CNAME) & SSL active." else "DNS TXT or CNAME still pending for $host."
+            if (verified) {
+                appendAudit(
+                    company.id, company.memberUids.ifEmpty { listOf(currentUser.uid) }, actorName,
+                    "CUSTOM_DOMAIN_VERIFIED", "CustomDomain", domainId,
+                    "Verified DNS TXT & CNAME + TLS for $host"
+                )
+            }
+            Result.success(msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeCustomDomain(
+        company: CompanyDoc,
+        domain: CustomDomainDoc,
+        actorName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            val domId = domain.id.ifBlank { "dom_${DeviceIdentityHelper.sha256Hex(domain.hostname).take(12)}" }
+            db.collection("companies").document(company.id)
+                .collection("customDomains").document(domId)
+                .delete().await()
+            if (company.customDomainHost == domain.hostname) {
+                db.collection("companies").document(company.id)
+                    .update(mapOf("customDomainHost" to "", "updatedAt" to FieldValue.serverTimestamp()))
+                    .await()
+            }
+            appendAudit(
+                company.id, company.memberUids.ifEmpty { listOf(uid) }, actorName,
+                "CUSTOM_DOMAIN_REMOVED", "CustomDomain", domId,
+                "Removed custom domain ${domain.hostname}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchSuperAdminMetrics(
+        fallbackCompanies: List<CompanyDoc>
+    ): Result<SuperAdminPlatformMetrics> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val baseUrl = resolveBillingApiBaseUrl()
+        if (baseUrl.isNotBlank()) {
+            val serverResult = runCatching {
+                val idToken = currentUser.getIdToken(false).await().token
+                    ?: throw IllegalStateException("Missing auth token")
+                val json = postJsonWithBearer(
+                    endpoint = "$baseUrl/getSuperAdminDashboardMetrics",
+                    bearerToken = idToken,
+                    payload = JSONObject()
+                )
+                val subs = json.optJSONObject("subscriptionsSummary") ?: JSONObject()
+                val pay = json.optJSONObject("paymentStatus") ?: JSONObject()
+                val portal = json.optJSONObject("portalHealth") ?: JSONObject()
+                val grantsObj = json.optJSONObject("supportGrants") ?: JSONObject()
+
+                val countriesArr = json.optJSONArray("companiesByCountry")
+                val countries = buildList {
+                    if (countriesArr != null) {
+                        for (i in 0 until countriesArr.length()) {
+                            val item = countriesArr.getJSONObject(i)
+                            add(
+                                CountryCompanyStats(
+                                    countryCode = item.optString("countryCode", "AE"),
+                                    total = item.optInt("total", 0),
+                                    active = item.optInt("active", 0),
+                                    trial = item.optInt("trial", 0),
+                                    expired = item.optInt("expired", 0)
+                                )
+                            )
+                        }
+                    }
+                }
+                val revArr = json.optJSONArray("revenueByCurrency")
+                val revList = buildList {
+                    if (revArr != null) {
+                        for (i in 0 until revArr.length()) {
+                            val item = revArr.getJSONObject(i)
+                            add(
+                                CurrencyRevenueStats(
+                                    currencyCode = item.optString("currencyCode", "AED"),
+                                    grossRevenue = item.optDouble("grossRevenue", 0.0),
+                                    taxCollected = item.optDouble("taxCollected", 0.0),
+                                    paidInvoices = item.optInt("paidInvoices", 0),
+                                    refundedCount = item.optInt("refundedCount", 0)
+                                )
+                            )
+                        }
+                    }
+                }
+                val verArr = json.optJSONArray("appVersions")
+                val verList = buildList {
+                    if (verArr != null) {
+                        for (i in 0 until verArr.length()) {
+                            val item = verArr.getJSONObject(i)
+                            add(
+                                AppVersionStats(
+                                    appVersion = item.optString("appVersion", BuildConfig.VERSION_NAME),
+                                    deviceCount = item.optInt("deviceCount", 0),
+                                    activeDevices = item.optInt("activeDevices", 0)
+                                )
+                            )
+                        }
+                    }
+                }
+                val grantsArr = grantsObj.optJSONArray("recent")
+                val grantsList = buildList {
+                    if (grantsArr != null) {
+                        for (i in 0 until grantsArr.length()) {
+                            val item = grantsArr.getJSONObject(i)
+                            add(
+                                SupportGrantSummaryItem(
+                                    id = item.optString("id"),
+                                    companyId = item.optString("companyId"),
+                                    reason = item.optString("reason"),
+                                    status = item.optString("status"),
+                                    expiresAtEpochMs = item.optLong("expiresAtEpochMs", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+                SuperAdminPlatformMetrics(
+                    generatedAtEpochMs = json.optLong("generatedAtEpochMs", System.currentTimeMillis()),
+                    zeroLedgerAccessEnforced = json.optBoolean("zeroLedgerAccessEnforced", true),
+                    totalCompanies = json.optInt("totalCompanies", fallbackCompanies.size),
+                    activeSubscriptions = subs.optInt("activeSubscriptions", 0),
+                    trialAccounts = subs.optInt("trialAccounts", 0),
+                    expiredAccounts = subs.optInt("expiredAccounts", 0),
+                    lifetimeSubscriptions = subs.optInt("lifetimeSubscriptions", 0),
+                    verifiedPayments = pay.optInt("VERIFIED", 0),
+                    pendingPayments = pay.optInt("PENDING_VERIFICATION", 0),
+                    failedPayments = pay.optInt("FAILED", 0),
+                    refundedPayments = pay.optInt("REFUNDED", 0),
+                    portalStatus = portal.optString("status", "ONLINE"),
+                    portalVersion = portal.optString("version", "6.0.0-global-saas"),
+                    queryLatencyMs = portal.optLong("queryLatencyMs", 0L),
+                    verifiedCustomDomains = portal.optInt("verifiedDomains", 0),
+                    pendingCustomDomains = portal.optInt("pendingDomains", 0),
+                    totalRegisteredDevices = json.optInt("totalRegisteredDevices", 0),
+                    activeSupportGrants = grantsObj.optInt("activeCount", 0),
+                    countries = countries,
+                    revenueByCurrency = revList,
+                    appVersions = verList,
+                    recentGrants = grantsList,
+                    fromServerEndpoint = true
+                )
+            }
+            if (serverResult.isSuccess) return serverResult
+        }
+        return Result.success(
+            SuperAdminPlatformMetrics.buildMetadataFallback(
+                companies = fallbackCompanies,
+                appVersionName = BuildConfig.VERSION_NAME
+            )
+        )
     }
 
     suspend fun recordBackupMetadata(

@@ -3,297 +3,727 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>STOCKORA — Smart Inventory & Business Intelligence Portal</title>
+  <title>STOCKORA — Global SaaS Business &amp; Inventory Portal</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("stockora_web_theme");
+        if (t === "dark" || (!t && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.style.backgroundColor = "#171B2E";
+        } else {
+          document.documentElement.style.backgroundColor = "#F3F4FA";
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app" class="shell">
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-badge">S</div>
-        <div>
-          <div class="brand-name">STOCKORA</div>
-          <div class="brand-sub" data-i18n="tagline">One Platform. Every Business. Complete Control.</div>
+      <div class="brand-group">
+        <button id="mobileMenuBtn" type="button" class="btn btn-outline menu-btn hidden" aria-label="Toggle Menu">&#9776;</button>
+        <div class="brand">
+          <div id="portalBrandBadge" class="brand-badge">S</div>
+          <div>
+            <div id="portalBrandName" class="brand-name">STOCKORA</div>
+            <div id="portalBrandSub" class="brand-sub" data-i18n="tagline">One Platform. Every Business. Complete Control.</div>
+          </div>
         </div>
       </div>
 
       <div class="topbar-controls">
-        <button id="themeToggleBtn" type="button" class="btn btn-outline">Charcoal Dark</button>
+        <button id="themeToggleBtn" type="button" class="btn btn-outline">Dark Mode</button>
         <select id="languageSelect" aria-label="Language Selector" class="select"></select>
-        <div id="tenantSwitcherWrap" class="hidden">
+        <div id="tenantSwitcherWrap" class="hidden" style="display:flex; gap:8px; align-items:center;">
           <select id="companySelect" aria-label="Active Company" class="select"></select>
+          <button id="newWorkspaceTopBtn" type="button" class="btn btn-cyan btn-sm">+ Workspace</button>
         </div>
-        <button id="signInBtn" class="btn btn-primary">Sign in with Google</button>
-        <button id="signOutBtn" class="btn btn-outline hidden">Sign Out</button>
+        <button id="signOutBtn" type="button" class="btn btn-outline hidden" data-i18n="sign_out">Sign Out</button>
       </div>
     </header>
 
-    <div id="readonlyBanner" class="banner banner-warning hidden">
-      <strong id="readonlyBannerTitle">Workspace Read-Only Mode:</strong>
-      <span id="readonlyBannerMsg">Your workspace records are safely preserved. Contact your workspace administrator to restore operational writes.</span>
+    <div id="customDomainLockBanner" class="banner banner-error hidden">
+      <strong>Custom Domain Locked:</strong>
+      <span id="customDomainLockMsg">This custom domain has not completed DNS verification and SSL provisioning yet.</span>
     </div>
 
-    <main class="main-grid">
-      <section id="configSection" class="card">
-        <div class="card-header">
-          <h2>Firebase Cloud Connection</h2>
-          <span class="pill pill-lavender">gen-lang-client-0012111168</span>
-        </div>
-        <p class="muted">
-          Connects directly to STOCKORA's named Firestore Enterprise database
-          (<code>ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500</code>).
-          Paste your Firebase Web App credentials from Firebase Console (or deploy via Firebase Hosting auto-init).
-        </p>
-        <form id="firebaseConfigForm" class="form-grid">
-          <label>
-            <span>Web API Key</span>
-            <input id="cfgApiKey" type="password" placeholder="AIza..." required />
-          </label>
-          <label>
-            <span>Auth Domain</span>
-            <input id="cfgAuthDomain" type="text" value="gen-lang-client-0012111168.firebaseapp.com" required />
-          </label>
-          <label>
-            <span>Web App ID</span>
-            <input id="cfgAppId" type="text" placeholder="1:101429291360:web:..." required />
-          </label>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">Save & Connect</button>
-            <button type="button" id="toggleConfigBtn" class="btn btn-ghost">Hide</button>
-          </div>
-        </form>
-        <div id="authStatus" class="status-line muted">Not connected yet.</div>
-      </section>
+    <div id="readonlyBanner" class="banner banner-warning hidden">
+      <strong id="readonlyBannerTitle">Workspace Read-Only Mode:</strong>
+      <span id="readonlyBannerMsg">Your workspace records are safely preserved. Operational writes are locked until reactivated or owner access is updated.</span>
+    </div>
 
-      <nav id="portalNav" class="tabs hidden">
-        <button class="tab active" data-tab="overview" data-i18n="nav_overview">Overview</button>
-        <button class="tab" data-tab="inventory" data-i18n="nav_inventory">Inventory & Warehouses</button>
-        <button class="tab" data-tab="operations" data-i18n="nav_operations">Purchases, Sales & Transfers</button>
-        <button class="tab" data-tab="devices" data-i18n="nav_devices">Devices & Sync</button>
-        <button class="tab" data-tab="security" data-i18n="nav_security">Support & Domains</button>
-        <button class="tab" data-tab="backup" data-i18n="nav_backup">Backup Decrypt</button>
-        <button class="tab hidden" id="superAdminTabBtn" data-tab="superadmin">Super Admin</button>
-      </nav>
-
-      <section id="tab-overview" class="tab-panel card hidden">
-        <div class="card-header">
-          <div>
-            <h2 id="companyTitle">Workspace Overview</h2>
-            <div id="companyMeta" class="muted">Select a workspace</div>
-          </div>
-          <div class="badge-row">
-            <span id="planBadge" class="pill pill-lavender">UAE PLAN</span>
-            <span id="roleBadge" class="pill pill-lemon">ROLE</span>
-            <span id="statusBadge" class="pill pill-lavender">ACTIVE</span>
-          </div>
-        </div>
-        <div class="kpi-grid">
-          <div class="kpi-card"><div class="kpi-label">Products</div><div id="kpiProducts" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Stock Valuation</div><div id="kpiValuation" class="kpi-val highlight">0.00</div></div>
-          <div class="kpi-card"><div class="kpi-label">Low Stock Alerts</div><div id="kpiLowStock" class="kpi-val highlight">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Warehouse Balances</div><div id="kpiWarehouseBalances" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Sales Documents</div><div id="kpiSales" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Purchase Orders</div><div id="kpiPurchases" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Customers</div><div id="kpiCustomers" class="kpi-val">0</div></div>
-          <div class="kpi-card"><div class="kpi-label">Active Deliveries</div><div id="kpiDeliveries" class="kpi-val">0</div></div>
-        </div>
-        <div class="subgrid" style="margin-bottom: 16px;">
-          <div class="subcard">
-            <h3>Active UAE Subscription &amp; Expiry</h3>
-            <div id="subscriptionSummary" class="muted">Loading subscription...</div>
-            <div class="chip-wrap" id="coreFeaturesList" style="margin-top: 10px;"></div>
-          </div>
-          <div class="subcard">
-            <h3>UAE Launch Pricing (AED)</h3>
-            <ul id="uaePricingList" class="clean-list"></ul>
-          </div>
-        </div>
-        <div class="subcard" style="margin-bottom: 16px;">
-          <h3>Subscription Invoices (AED • 5% VAT Inclusive)</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Invoice #</th>
-                  <th>Plan</th>
-                  <th>Billing</th>
-                  <th>Total</th>
-                  <th>Expiry</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="subscriptionInvoicesTbody"></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="subgrid">
-          <div class="subcard">
-            <h3>Enabled Workspace Modules</h3>
-            <div id="modulesList" class="chip-wrap"></div>
-          </div>
-          <div class="subcard">
-            <h3>Announcements</h3>
-            <ul id="announcementsList" class="clean-list"></ul>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-inventory" class="tab-panel card hidden">
-        <div class="card-header">
-          <h2>Products & Category Master</h2>
-          <input id="productSearch" type="search" class="input-sm" placeholder="Search SKU, name, barcode..." />
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>SKU / Barcode</th>
-                <th>Name</th>
-                <th>Category</th>
-                <th>Stock</th>
-                <th>Reorder</th>
-                <th>Cost</th>
-                <th>Selling</th>
-              </tr>
-            </thead>
-            <tbody id="productsTbody"></tbody>
-          </table>
-        </div>
-        <div style="margin-top: 20px;">
-          <h3>Warehouse-Wise Stock Balances</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Warehouse</th>
-                  <th>SKU</th>
-                  <th>Product</th>
-                  <th>Available Qty</th>
-                </tr>
-              </thead>
-              <tbody id="warehouseStockTbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-operations" class="tab-panel card hidden">
-        <div class="subgrid">
-          <div>
-            <h3>Recent Sales Invoices & Orders</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Doc #</th><th>Customer</th><th>Type</th><th>Total</th></tr></thead>
-                <tbody id="salesTbody"></tbody>
-              </table>
+    <!-- Signed-Out Auth & Worldwide Registration Landing -->
+    <main id="authPortalMain" class="workspace-shell no-sidebar">
+      <div class="main-col">
+        <section class="hero-auth">
+          <div class="hero-banner">
+            <div class="badge-row" style="margin-bottom: 12px;">
+              <span class="pill pill-cyan" style="background:rgba(99,197,218,0.22);color:#FFFFFF;">Global Multi-Country SaaS</span>
+              <span class="pill pill-cyan" style="background:rgba(83,103,217,0.35);color:#FFFFFF;">Real-Time Mobile &amp; Web Sync</span>
+            </div>
+            <h1 data-i18n="welcome_title">Worldwide SaaS Business &amp; Inventory Control</h1>
+            <p data-i18n="welcome_subtitle">
+              Real-time cloud synchronization between your Android field devices and global web workspace.
+            </p>
+            <div class="feature-pills">
+              <span>Multi-Country Tax &amp; Currency</span>
+              <span>Strict Tenant Isolation</span>
+              <span>Warehouses &amp; Stock Ledger</span>
+              <span>Purchases &amp; Sales Billing</span>
+              <span>21 Languages &amp; RTL</span>
+              <span>AES-256-GCM Encrypted Backups</span>
             </div>
           </div>
-          <div>
-            <h3>Recent Purchase Orders</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>PO #</th><th>Supplier</th><th>Status</th><th>Total</th></tr></thead>
-                <tbody id="poTbody"></tbody>
-              </table>
+
+          <section class="card">
+            <div class="card-header">
+              <h2 data-i18n="auth_title">Sign In or Create Account</h2>
+              <span id="firebaseConnPill" class="pill pill-indigo">Connecting...</span>
+            </div>
+
+            <div class="auth-tabs" role="tablist">
+              <button type="button" class="auth-tab active" data-auth-tab="google">Google Sign-In</button>
+              <button type="button" class="auth-tab" data-auth-tab="email">Email Sign In / Register</button>
+              <button type="button" class="auth-tab" data-auth-tab="pin">Staff PIN Login</button>
+              <button type="button" class="auth-tab" data-auth-tab="config">Connection Setup</button>
+            </div>
+
+            <div id="authPane-google" class="stack-form">
+              <p class="muted" style="margin:0;">
+                Sign in instantly with your Google Business or Personal account to access synced mobile workspaces or onboard a new company worldwide.
+              </p>
+              <button id="signInGoogleBtn" type="button" class="btn btn-primary" data-i18n="google_btn">Continue with Google</button>
+            </div>
+
+            <form id="authPane-email" class="stack-form hidden">
+              <label>
+                <span>Display Name (for new registration)</span>
+                <input id="emailDisplayName" type="text" placeholder="e.g., Sara Al Mansoori" />
+              </label>
+              <label>
+                <span>Work Email</span>
+                <input id="emailInput" type="email" placeholder="owner@company.com" required />
+              </label>
+              <label>
+                <span>Password (min 6 chars)</span>
+                <input id="passwordInput" type="password" placeholder="Enter password" required />
+              </label>
+              <div class="form-actions">
+                <button id="emailSignInBtn" type="submit" class="btn btn-primary">Sign In</button>
+                <button id="emailRegisterBtn" type="button" class="btn btn-cyan">Register New Account</button>
+                <button id="emailResetBtn" type="button" class="btn btn-ghost">Reset Password</button>
+              </div>
+            </form>
+
+            <form id="authPane-pin" class="stack-form hidden">
+              <label>
+                <span>Company ID</span>
+                <input id="pinCompanyId" type="text" placeholder="cmp_..." required />
+              </label>
+              <label>
+                <span>Employee ID</span>
+                <input id="pinEmployeeId" type="text" placeholder="EMP-001" required />
+              </label>
+              <label>
+                <span>Staff PIN</span>
+                <input id="pinSecret" type="password" placeholder="4–8 digit PIN" required />
+              </label>
+              <label>
+                <span>Staff Auth Function URL</span>
+                <input id="pinFunctionUrl" type="text" value="https://us-central1-gen-lang-client-0012111168.cloudfunctions.net/staffPinLogin" required />
+              </label>
+              <button type="submit" class="btn btn-primary">Verify Staff PIN</button>
+            </form>
+
+            <form id="authPane-config" class="stack-form hidden">
+              <p class="muted" style="margin:0;">
+                Auto-configured when hosted on Firebase Hosting (<code>/__/firebase/init.json</code>). For external previews, enter your Firebase Web App credentials once (saved only in your browser).
+              </p>
+              <label>
+                <span>Web API Key</span>
+                <input id="cfgApiKey" type="password" placeholder="AIza..." required />
+              </label>
+              <label>
+                <span>Auth Domain</span>
+                <input id="cfgAuthDomain" type="text" value="gen-lang-client-0012111168.firebaseapp.com" required />
+              </label>
+              <label>
+                <span>Web App ID</span>
+                <input id="cfgAppId" type="text" placeholder="1:101429291360:web:..." required />
+              </label>
+              <button type="submit" class="btn btn-primary">Save &amp; Connect Firebase</button>
+            </form>
+
+            <div id="authStatus" class="status-line muted" style="margin-top:12px;">Initializing cloud connection...</div>
+          </section>
+        </section>
+
+        <!-- Offline Backup Inspector stays available even before sign-in -->
+        <section class="card">
+          <div class="card-header">
+            <h2>Offline Encrypted Backup Inspector (<code>.stkbkp</code> AES-256-GCM)</h2>
+            <span class="pill pill-cyan">Zero-Knowledge Client WebCrypto</span>
+          </div>
+          <p class="muted" style="margin-top:0;">
+            Decrypt and verify SHA-256 integrity of any STOCKORA <code>.stkbkp</code> backup locally in your browser without uploading passphrases.
+          </p>
+          <div class="form-grid">
+            <label>
+              <span>Select <code>.stkbkp</code> File</span>
+              <input id="publicBackupFileInput" type="file" accept=".stkbkp,application/octet-stream,application/json" />
+            </label>
+            <label>
+              <span>Decryption Passphrase</span>
+              <input id="publicBackupPassphrase" type="password" placeholder="Enter backup passphrase" />
+            </label>
+            <div class="form-actions">
+              <button id="publicDecryptBackupBtn" type="button" class="btn btn-primary">Decrypt &amp; Verify</button>
             </div>
           </div>
-        </div>
-        <div style="margin-top: 20px;">
-          <h3>Smart Transfer & Stock Movement Ledger</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Ref #</th>
-                  <th>Type</th>
-                  <th>Product</th>
-                  <th>Qty In / Out</th>
-                  <th>Notes</th>
-                </tr>
-              </thead>
-              <tbody id="movementsTbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-devices" class="tab-panel card hidden">
-        <div class="card-header">
-          <h2>Registered Company Devices & Sync Telemetry</h2>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Device</th>
-                <th>User</th>
-                <th>OS / App</th>
-                <th>Status</th>
-                <th>Pending Queue</th>
-                <th>Last Sync</th>
-              </tr>
-            </thead>
-            <tbody id="devicesTbody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="tab-security" class="tab-panel card hidden">
-        <div class="subgrid">
-          <div class="subcard">
-            <h3>Zero-Trust Support Access Grants</h3>
-            <p class="muted">Super Admin has zero access to private company subcollections unless a time-bounded grant below is ACTIVE.</p>
-            <ul id="grantsList" class="clean-list"></ul>
-          </div>
-          <div class="subcard">
-            <h3>Custom White-Label Web Domains</h3>
-            <p class="muted">Point a CNAME record to your STOCKORA web host and add the TXT verification record below.</p>
-            <ul id="domainsList" class="clean-list"></ul>
-          </div>
-        </div>
-      </section>
-
-      <section id="tab-backup" class="tab-panel card">
-        <div class="card-header">
-          <h2>Encrypted Backup Inspector (<code>.stkbkp</code> AES-256-GCM)</h2>
-          <span class="pill pill-lavender">Client-Side WebCrypto</span>
-        </div>
-        <p class="muted">
-          Decrypt and verify SHA-256 integrity of any STOCKORA <code>.stkbkp</code> archive directly in your browser.
-          Passphrases never leave your device.
-        </p>
-        <div class="form-grid">
-          <label>
-            <span>Select <code>.stkbkp</code> File</span>
-            <input id="backupFileInput" type="file" accept=".stkbkp,application/octet-stream,application/json" />
-          </label>
-          <label>
-            <span>Decryption Passphrase</span>
-            <input id="backupPassphrase" type="password" placeholder="Enter backup passphrase" />
-          </label>
-          <div class="form-actions">
-            <button id="decryptBackupBtn" type="button" class="btn btn-lavender">Decrypt & Verify SHA-256</button>
-          </div>
-        </div>
-        <pre id="backupPreview" class="code-box hidden"></pre>
-      </section>
-
-      <section id="tab-superadmin" class="tab-panel card hidden">
-        <div class="card-header">
-          <h2>STOCKORA Platform Super Admin Registry</h2>
-          <span class="pill pill-lemon">Metadata Only (Privacy Protected)</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Company ID</th><th>Name</th><th>Industry</th><th>Status</th><th>Action</th></tr>
-            </thead>
-            <tbody id="superAdminCompaniesTbody"></tbody>
-          </table>
-        </div>
-      </section>
+          <pre id="publicBackupPreview" class="code-box hidden"></pre>
+        </section>
+      </div>
     </main>
+
+    <!-- Authenticated Multi-Tenant SaaS Workspace Shell -->
+    <div id="appPortalShell" class="workspace-shell hidden">
+      <aside id="portalSidebar" class="sidebar mobile-closed" aria-label="Workspace Navigation">
+        <button class="nav-item active" data-tab="overview" data-i18n="nav_overview">Overview</button>
+        <button class="nav-item" data-tab="billing" data-i18n="nav_billing">Billing &amp; Plans</button>
+        <button class="nav-item" data-tab="inventory" data-i18n="nav_inventory">Inventory &amp; Stock</button>
+        <button class="nav-item" data-tab="purchases" data-i18n="nav_purchases">Purchases &amp; Suppliers</button>
+        <button class="nav-item" data-tab="sales" data-i18n="nav_sales">Sales &amp; Customers</button>
+        <button class="nav-item" data-tab="reports" data-i18n="nav_reports">Business Reports</button>
+        <button class="nav-item" data-tab="settings" data-i18n="nav_settings">Company Profile</button>
+        <button class="nav-item" data-tab="devices" data-i18n="nav_devices">Devices &amp; Security</button>
+        <button class="nav-item" data-tab="backup" data-i18n="nav_backup">Backup Decrypt</button>
+        <button class="nav-item hidden" id="superAdminTabBtn" data-tab="superadmin" data-i18n="nav_superadmin">Super Admin</button>
+      </aside>
+
+      <main class="main-col">
+        <!-- Empty Onboarding Prompt when user has 0 workspaces -->
+        <section id="noCompanyCard" class="card hidden">
+          <div class="card-header">
+            <h2>Welcome to STOCKORA Global SaaS</h2>
+            <span class="pill pill-cyan">International Onboarding</span>
+          </div>
+          <p class="muted">
+            Your account is signed in, and no company workspace is attached yet. Create your worldwide business workspace with country, currency, time zone, and local tax configuration in under a minute.
+          </p>
+          <button id="openOnboardingEmptyBtn" type="button" class="btn btn-primary">Create Your Company Workspace</button>
+        </section>
+
+        <!-- TAB 1: OVERVIEW -->
+        <section id="tab-overview" class="tab-panel card hidden">
+          <div class="card-header">
+            <div>
+              <h2 id="companyTitle">Workspace Overview</h2>
+              <div id="companyMeta" class="muted">Select a workspace</div>
+            </div>
+            <div class="badge-row">
+              <span id="countryBadge" class="pill pill-cyan">AE • Asia/Dubai</span>
+              <span id="planBadge" class="pill pill-indigo">PLAN</span>
+              <span id="roleBadge" class="pill pill-indigo">ROLE</span>
+              <span id="statusBadge" class="pill pill-success">ACTIVE</span>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_skus">Active SKUs</div><div id="kpiProducts" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_valuation">Stock Valuation</div><div id="kpiValuation" class="kpi-val highlight">0.00</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_low_stock">Low Stock Alerts</div><div id="kpiLowStock" class="kpi-val highlight">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_warehouses">Warehouse Balances</div><div id="kpiWarehouseBalances" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_sales">Sales Documents</div><div id="kpiSales" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_purchases">Purchase Orders</div><div id="kpiPurchases" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_customers">Customers</div><div id="kpiCustomers" class="kpi-val">0</div></div>
+            <div class="kpi-card"><div class="kpi-label" data-i18n="kpi_deliveries">Active Deliveries</div><div id="kpiDeliveries" class="kpi-val">0</div></div>
+          </div>
+
+          <div class="subgrid" style="margin-bottom: 16px;">
+            <div class="subcard">
+              <h3>Active Subscription &amp; Plan</h3>
+              <div id="subscriptionSummary" class="muted">Loading subscription...</div>
+              <div class="chip-wrap" id="coreFeaturesList" style="margin-top: 10px;"></div>
+            </div>
+            <div class="subcard">
+              <h3>Recent Workspace Invoices</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Invoice</th><th>Plan</th><th>Total</th><th>Expiry</th><th>Status</th><th>PDF</th></tr></thead>
+                  <tbody id="subscriptionInvoicesTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="subgrid">
+            <div class="subcard">
+              <h3>Enabled Workspace Modules</h3>
+              <div id="modulesList" class="chip-wrap"></div>
+            </div>
+            <div class="subcard">
+              <h3>Announcements &amp; Live Sync Feed</h3>
+              <ul id="announcementsList" class="clean-list"></ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 1B: INTERNATIONAL BILLING, CHECKOUT & TAX INVOICES -->
+        <section id="tab-billing" class="tab-panel card hidden">
+          <div class="card-header">
+            <div>
+              <h2 data-i18n="billing_title">Subscription Plans, Billing &amp; Tax Invoices</h2>
+              <div id="billingCountrySubtitle" class="muted">Dynamic country pricing, configured taxes &amp; verified payments</div>
+            </div>
+            <div class="form-actions">
+              <button id="checkRenewalsBtn" type="button" class="btn btn-ghost admin-only-gated">Check Renewal Reminders</button>
+              <button id="cancelAutoRenewWebBtn" type="button" class="btn btn-ghost admin-only-gated hidden">Pause Auto-Renewal</button>
+            </div>
+          </div>
+
+          <div id="billingSummaryBanner" class="subcard" style="margin-bottom:16px;">
+            <div id="billingActiveSummary" class="muted">Loading subscription status...</div>
+            <div id="billingTrialActionWrap" style="margin-top:10px;"></div>
+          </div>
+
+          <div class="subcard" style="margin-bottom:16px;">
+            <h3>Checkout Configuration &amp; Tax Details</h3>
+            <div class="form-grid">
+              <label>
+                <span>Payment Gateway</span>
+                <select id="billGatewaySelect" class="select"></select>
+              </label>
+              <label>
+                <span>Promo Code (Optional)</span>
+                <input id="billPromoInput" type="text" placeholder="Enter promo code" maxlength="40" />
+              </label>
+              <label>
+                <span>Billing Legal Name</span>
+                <input id="billLegalName" type="text" maxlength="100" placeholder="Company Legal Name" />
+              </label>
+              <label>
+                <span>Customer VAT / GST / Tax ID</span>
+                <input id="billCustomerTaxId" type="text" maxlength="48" placeholder="TRN / GSTIN / VAT #" />
+              </label>
+              <label style="grid-column: 1 / -1;">
+                <span>Billing Address</span>
+                <input id="billAddressInput" type="text" maxlength="240" placeholder="Street, City, Country" />
+              </label>
+            </div>
+            <div class="muted" style="margin-top:8px;">
+              Never stores raw card details. Subscriptions activate only after server payment gateway verification.
+            </div>
+          </div>
+
+          <div id="billingCatalogUnconfigured" class="banner banner-warning hidden">
+            <strong>Pricing Not Configured for Country:</strong>
+            <span>Ask your Super Admin to configure dynamic pricing for this country without hardcoded exchange rates.</span>
+          </div>
+
+          <div id="billingPlansGrid" class="kpi-grid"></div>
+
+          <div id="pendingCheckoutsCard" class="subcard hidden" style="margin-bottom:16px;">
+            <h3>Pending Payment Verifications</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Session</th><th>Plan</th><th>Provider</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
+                <tbody id="pendingCheckoutsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="subgrid">
+            <div class="subcard">
+              <h3 data-i18n="billing_invoices_title">Country-Specific Tax Invoices &amp; Credit Notes</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Invoice #</th><th>Plan</th><th>Tax</th><th>Total</th><th>Status</th><th>PDF</th></tr></thead>
+                  <tbody id="billingInvoicesTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3 data-i18n="payment_history_title">Payment Gateway History Ledger</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Event</th><th>Provider</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+                  <tbody id="paymentHistoryTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: INVENTORY & WAREHOUSES -->
+        <section id="tab-inventory" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2>Inventory, Products &amp; Warehouses</h2>
+            <div class="form-actions">
+              <input id="productSearch" type="search" class="input-sm" placeholder="Search SKU, name, barcode..." />
+              <button id="openAddProductBtn" type="button" class="btn btn-primary write-gated">+ Add Product</button>
+              <button id="openStockAdjustBtn" type="button" class="btn btn-cyan write-gated">Adjust / Transfer Stock</button>
+              <button id="openAddLocationBtn" type="button" class="btn btn-ghost write-gated">+ Warehouse / Branch</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU / Barcode</th>
+                  <th>Name</th>
+                  <th>Category</th>
+                  <th>Stock</th>
+                  <th>Reorder</th>
+                  <th>Cost</th>
+                  <th>Selling</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="productsTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="subgrid" style="margin-top: 20px;">
+            <div class="subcard">
+              <h3>Warehouse-Wise Stock Balances</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Location</th><th>SKU</th><th>Product</th><th>Qty</th></tr></thead>
+                  <tbody id="warehouseStockTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>Recent Stock Movements</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Ref #</th><th>Type</th><th>Product</th><th>In / Out</th></tr></thead>
+                  <tbody id="movementsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: PURCHASES & SUPPLIERS -->
+        <section id="tab-purchases" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2>Purchases &amp; Supplier Management</h2>
+            <div class="form-actions">
+              <button id="openNewPoBtn" type="button" class="btn btn-primary write-gated">+ New Purchase Order</button>
+              <button id="openNewSupplierBtn" type="button" class="btn btn-cyan write-gated">+ Add Supplier</button>
+            </div>
+          </div>
+          <div class="subgrid">
+            <div class="subcard">
+              <h3>Purchase Orders</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>PO #</th><th>Supplier</th><th>Status</th><th>Grand Total</th><th>Action</th></tr></thead>
+                  <tbody id="poTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>Suppliers Directory</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Code</th><th>Company</th><th>Terms</th><th>Balance</th></tr></thead>
+                  <tbody id="suppliersTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SALES & CUSTOMERS -->
+        <section id="tab-sales" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2>Sales Invoicing &amp; Customer Directory</h2>
+            <div class="form-actions">
+              <button id="openNewSaleBtn" type="button" class="btn btn-primary write-gated">+ New Sales Invoice / Order</button>
+              <button id="openNewCustomerBtn" type="button" class="btn btn-cyan write-gated">+ Add Customer</button>
+            </div>
+          </div>
+          <div class="subgrid">
+            <div class="subcard">
+              <h3>Sales Documents</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Doc #</th><th>Customer</th><th>Type</th><th>Total</th><th>Status</th></tr></thead>
+                  <tbody id="salesTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>Customers</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Code</th><th>Name</th><th>Mobile</th><th>Balance</th></tr></thead>
+                  <tbody id="customersTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: REPORTS -->
+        <section id="tab-reports" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2>Live Business Intelligence &amp; Exports</h2>
+            <div class="form-actions">
+              <button id="exportProductsCsvBtn" type="button" class="btn btn-ghost">Export Inventory CSV</button>
+              <button id="exportSalesCsvBtn" type="button" class="btn btn-ghost">Export Sales CSV</button>
+              <button id="exportPurchasesCsvBtn" type="button" class="btn btn-ghost">Export Purchases CSV</button>
+              <button id="exportMovementsCsvBtn" type="button" class="btn btn-ghost">Export Stock Ledger CSV</button>
+            </div>
+          </div>
+          <div id="reportsSummaryGrid" class="kpi-grid"></div>
+          <div class="subcard">
+            <h3>Low Stock Replenishment Report</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>SKU</th><th>Product</th><th>Current Qty</th><th>Reorder Level</th><th>Shortfall</th></tr></thead>
+                <tbody id="lowStockReportTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 6: COMPANY PROFILE & BUSINESS CONFIGURATION -->
+        <section id="tab-settings" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2 data-i18n="settings_title">Company Profile &amp; Regional Configuration</h2>
+            <button id="createAnotherCompanyBtn" type="button" class="btn btn-cyan">+ Create Another Workspace</button>
+          </div>
+          <form id="companySettingsForm" class="form-grid">
+            <label><span>Company Name</span><input id="setCompanyName" type="text" required /></label>
+            <label><span>Industry Type</span><select id="setIndustry" class="select"></select></label>
+            <label><span>Country</span><select id="setCountry" class="select"></select></label>
+            <label><span>Region / State / Emirate</span><input id="setRegion" type="text" /></label>
+            <label><span>Time Zone (IANA)</span><input id="setTimeZone" type="text" required /></label>
+            <label><span>Currency Code</span><input id="setCurrency" type="text" maxlength="6" required /></label>
+            <label><span>Tax Rule Code</span><input id="setTaxRule" type="text" maxlength="40" /></label>
+            <label><span>Tax Rate (%)</span><input id="setTaxRate" type="number" step="0.01" min="0" max="100" required /></label>
+            <label><span>VAT / GST / Tax Number</span><input id="setVatNumber" type="text" maxlength="40" /></label>
+            <label><span>Date Format</span><input id="setDateFormat" type="text" maxlength="24" /></label>
+            <label><span>Workspace Language</span><select id="setLanguage" class="select"></select></label>
+            <label><span>Company Phone</span><input id="setPhone" type="text" maxlength="40" /></label>
+            <label style="grid-column: 1 / -1;"><span>Business Address</span><input id="setAddress" type="text" maxlength="240" /></label>
+            <label><span>Invoice Header Note</span><input id="setInvoiceHeader" type="text" maxlength="200" /></label>
+            <label><span>Invoice Footer Note</span><input id="setInvoiceFooter" type="text" maxlength="200" /></label>
+            <div class="form-actions" style="grid-column: 1 / -1;">
+              <button type="submit" class="btn btn-primary write-gated" data-i18n="save_company_btn">Save Company Configuration</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- TAB 7: DEVICES, SUPPORT GRANTS & DOMAINS -->
+        <section id="tab-devices" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2 data-i18n="devices_title">Devices, Support Grants &amp; Custom Domains</h2>
+          </div>
+          <div class="subcard" style="margin-bottom: 16px;">
+            <h3>Registered Mobile &amp; Sync Devices</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Device</th><th>User</th><th>OS / App</th><th>Status</th><th>Queue</th><th>Last Sync</th></tr></thead>
+                <tbody id="devicesTbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="subgrid">
+            <div class="subcard">
+              <h3>Zero-Trust Support Access Grants</h3>
+              <p class="muted">Super Admin cannot read private ledgers unless an explicit time-bounded grant is ACTIVE.</p>
+              <form id="supportGrantForm" class="stack-form" style="margin-bottom:12px;">
+                <label><span>Support Agent UID</span><input id="grantAgentUid" type="text" placeholder="Super Admin UID" required /></label>
+                <label><span>Reason</span><input id="grantReason" type="text" placeholder="Billing / Sync troubleshooting" minlength="5" required /></label>
+                <label><span>Duration (Hours)</span><input id="grantHours" type="number" min="1" max="72" value="12" required /></label>
+                <button type="submit" class="btn btn-primary btn-sm admin-only-gated">Grant Temporary Support Access</button>
+              </form>
+              <ul id="grantsList" class="clean-list"></ul>
+            </div>
+            <div class="subcard">
+              <h3>Custom White-Label Web Domains</h3>
+              <p class="muted">Connect a branded domain. Unverified domains stay locked until both <strong>CNAME</strong> and <strong>DNS TXT</strong> checks pass and HTTPS/SSL provisions.</p>
+              <form id="customDomainForm" class="stack-form" style="margin-bottom:12px;">
+                <label><span>Custom Domain Hostname</span><input id="domainHostnameInput" type="text" placeholder="erp.yourcompany.com" required /></label>
+                <label style="flex-direction:row;align-items:center;gap:8px;">
+                  <input id="domainRedirectPrimary" type="checkbox" checked style="width:auto;" />
+                  <span>Enforce HTTPS &amp; route primary tenant workspace automatically</span>
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm admin-only-gated">Add Custom Domain &amp; Generate DNS Token</button>
+              </form>
+              <div class="banner banner-info" style="margin:0 0 12px 0;font-size:12px;">
+                <strong>DNS Target (CNAME):</strong> <code>gen-lang-client-0012111168.web.app</code><br/>
+                <strong>Ownership Check (TXT):</strong> Add the generated <code>stockora-verify=...</code> TXT record on the hostname before clicking Verify DNS.
+              </div>
+              <ul id="domainsList" class="clean-list"></ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 8: BACKUP DECRYPT -->
+        <section id="tab-backup" class="tab-panel card hidden">
+          <div class="card-header">
+            <h2>Encrypted Backup Inspector (<code>.stkbkp</code> AES-256-GCM)</h2>
+            <span class="pill pill-cyan">Client-Side WebCrypto</span>
+          </div>
+          <p class="muted">Decrypt and verify SHA-256 integrity of any STOCKORA <code>.stkbkp</code> archive directly in your browser.</p>
+          <div class="form-grid">
+            <label><span>Select <code>.stkbkp</code> File</span><input id="backupFileInput" type="file" accept=".stkbkp,application/octet-stream,application/json" /></label>
+            <label><span>Decryption Passphrase</span><input id="backupPassphrase" type="password" placeholder="Enter backup passphrase" /></label>
+            <div class="form-actions"><button id="decryptBackupBtn" type="button" class="btn btn-primary">Decrypt &amp; Verify SHA-256</button></div>
+          </div>
+          <pre id="backupPreview" class="code-box hidden"></pre>
+        </section>
+
+        <!-- TAB 9: SUPER ADMIN -->
+        <section id="tab-superadmin" class="tab-panel card hidden">
+          <div class="card-header">
+            <div>
+              <h2>STOCKORA Global Super Admin Control Center</h2>
+              <p class="muted" style="margin:4px 0 0;">Worldwide SaaS platform telemetry &amp; configuration. Private tenant business ledgers remain strictly isolated unless a customer-approved Support Access Grant is active.</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <span class="pill pill-cyan">Zero-Ledger-Access Enforced</span>
+              <button id="refreshSuperAdminMetricsBtn" type="button" class="btn btn-primary btn-sm">Refresh Telemetry</button>
+            </div>
+          </div>
+
+          <div id="saKpiGrid" class="kpi-grid" style="margin-bottom:16px;"></div>
+
+          <div class="subgrid" style="margin-bottom:16px;">
+            <div class="subcard">
+              <h3>Companies by Country</h3>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Country</th><th>Total</th><th>Active</th><th>Trial</th><th>Expired / Susp.</th></tr></thead>
+                  <tbody id="saCountriesTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>SaaS Subscription Revenue by Currency</h3>
+              <p class="muted" style="font-size:12px;margin-top:0;">Computed strictly from verified SaaS billing invoices (never private tenant customer sales).</p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Currency</th><th>Gross Billed</th><th>Tax Collected</th><th>Paid</th><th>Refunded</th></tr></thead>
+                  <tbody id="saRevenueTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="subgrid" style="margin-bottom:16px;">
+            <div class="subcard">
+              <h3>Application Versions &amp; Device Footprint</h3>
+              <p id="saReleaseBanner" class="muted" style="font-size:12px;margin-top:0;">Loading release metadata...</p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>App Version</th><th>Devices</th><th>Active</th></tr></thead>
+                  <tbody id="saVersionsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>Payment Status, Portal Health &amp; Custom Domains</h3>
+              <div id="saHealthBreakdown" class="stack-form"></div>
+            </div>
+          </div>
+
+          <div class="subgrid" style="margin-bottom:18px;">
+            <div class="subcard">
+              <h3>Customer-Approved Support Access Grants</h3>
+              <p class="muted" style="font-size:12px;margin-top:0;">Time-bounded tenant approvals required before temporary diagnostic access.</p>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Company</th><th>Reason</th><th>Status</th><th>Expires</th></tr></thead>
+                  <tbody id="saSupportGrantsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="subcard">
+              <h3>Platform Security Audit Trail</h3>
+              <ul id="saAuditLogsList" class="clean-list" style="max-height:240px;overflow-y:auto;"></ul>
+            </div>
+          </div>
+
+          <h3 style="margin-bottom:8px;">Worldwide Companies Registry</h3>
+          <div class="table-wrap" style="margin-bottom:18px;">
+            <table>
+              <thead><tr><th>Company ID</th><th>Name</th><th>Country / Currency</th><th>Plan</th><th>Custom Domain</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody id="superAdminCompaniesTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="subgrid">
+            <div class="subcard">
+              <h3>Dynamic Country Pricing, Promos &amp; Trial Rules</h3>
+              <p class="muted">Configure exact plan prices per country/currency (no hardcoded exchange rates).</p>
+              <form id="saCountryPricingForm" class="form-grid">
+                <label><span>Country</span><select id="saPricingCountry" class="select"></select></label>
+                <label><span>Currency Code</span><input id="saPricingCurrency" type="text" maxlength="6" required /></label>
+                <label><span>Trial Days</span><input id="saTrialDays" type="number" min="1" max="90" value="30" required /></label>
+                <label><span>Grace Days</span><input id="saGraceDays" type="number" min="0" max="60" value="7" required /></label>
+                <label><span>Reminder Days Before</span><input id="saReminderDays" type="number" min="1" max="30" value="7" required /></label>
+                <label><span>Allow Recurring (M/Y)</span><select id="saRecurringEnabled" class="select"><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+                <label><span>Monthly Price</span><input id="saPriceMonthly" type="number" step="0.01" min="0" required /></label>
+                <label><span>Yearly Price</span><input id="saPriceYearly" type="number" step="0.01" min="0" required /></label>
+                <label><span>5 Years (One-Time)</span><input id="saPrice5Y" type="number" step="0.01" min="0" required /></label>
+                <label><span>7 Years (One-Time)</span><input id="saPrice7Y" type="number" step="0.01" min="0" required /></label>
+                <label><span>Lifetime (Never Expires)</span><input id="saPriceLifetime" type="number" step="0.01" min="0" required /></label>
+                <label><span>Promo Code (Optional)</span><input id="saPromoCode" type="text" maxlength="40" placeholder="LAUNCH20" /></label>
+                <label><span>Promo Discount (%)</span><input id="saPromoPct" type="number" step="0.5" min="0" max="90" value="0" /></label>
+                <div class="form-actions" style="grid-column:1 / -1;">
+                  <button type="submit" class="btn btn-primary">Save Country Pricing Catalog</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="subcard">
+              <h3>Country Tax Rules &amp; Payment Gateways</h3>
+              <form id="saTaxRuleForm" class="form-grid" style="margin-bottom:16px;">
+                <label><span>Tax Country</span><select id="saTaxCountry" class="select"></select></label>
+                <label><span>Tax Rule Code</span><input id="saTaxCode" type="text" maxlength="40" required /></label>
+                <label><span>Tax Label</span><input id="saTaxLabel" type="text" maxlength="64" required /></label>
+                <label><span>Total Rate (%)</span><input id="saTaxRate" type="number" step="0.01" min="0" max="100" required /></label>
+                <label><span>Mode</span><select id="saTaxInclusive" class="select"><option value="true">Tax Inclusive</option><option value="false">Tax Exclusive</option></select></label>
+                <label style="grid-column:1 / -1;"><span>Components JSON (e.g. CGST 9%, SGST 9%)</span><input id="saTaxComponents" type="text" placeholder='[{"name":"CGST","ratePercent":9},{"name":"SGST","ratePercent":9}]' /></label>
+                <div class="form-actions" style="grid-column:1 / -1;">
+                  <button type="submit" class="btn btn-cyan">Save Country Tax Rule</button>
+                </div>
+              </form>
+
+              <form id="saGatewaysForm" class="form-grid">
+                <label><span>Enabled Gateways</span><input id="saEnabledGateways" type="text" value="STRIPE,RAZORPAY,PAYPAL" required /></label>
+                <label><span>Default Billing API URL</span><input id="saBillingApiUrl" type="text" placeholder="https://us-central1-gen-lang-client-0012111168.cloudfunctions.net" /></label>
+                <div class="form-actions" style="grid-column:1 / -1;">
+                  <button type="submit" class="btn btn-primary">Save Payment Gateways Config</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
   </div>
+
+  <!-- Reusable Action Modal -->
+  <div id="actionModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="card-header">
+        <h2 id="actionModalTitle">Action</h2>
+        <button id="closeModalBtn" type="button" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div id="actionModalBody"></div>
+    </div>
+  </div>
+
+  <div id="toastBanner" class="toast hidden"></div>
 
   <script type="module" src="app.js"></script>
 </body>

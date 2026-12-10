@@ -24,32 +24,48 @@ data class ShiftSummaryMetrics(
 object AttendanceCalculator {
     val dubaiTimeZone: TimeZone = TimeZone.getTimeZone("Asia/Dubai")
 
-    fun formatDubaiDateYmd(epochMs: Long): String {
+    fun resolveTimeZone(timeZoneId: String?): TimeZone {
+        val clean = timeZoneId?.trim()?.takeIf { it.isNotBlank() } ?: return dubaiTimeZone
+        return try {
+            TimeZone.getTimeZone(clean)
+        } catch (_: Exception) {
+            dubaiTimeZone
+        }
+    }
+
+    fun formatDateYmd(epochMs: Long, timeZoneId: String? = null): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        fmt.timeZone = dubaiTimeZone
+        fmt.timeZone = resolveTimeZone(timeZoneId)
         return fmt.format(Date(epochMs))
     }
 
-    fun formatDubaiTimeHm(epochMs: Long): String {
+    fun formatTimeHm(epochMs: Long, timeZoneId: String? = null): String {
         val fmt = SimpleDateFormat("HH:mm", Locale.US)
-        fmt.timeZone = dubaiTimeZone
+        fmt.timeZone = resolveTimeZone(timeZoneId)
         return fmt.format(Date(epochMs))
     }
 
-    fun dubaiMinuteOfDay(epochMs: Long): Int {
-        val cal = Calendar.getInstance(dubaiTimeZone)
+    fun minuteOfDay(epochMs: Long, timeZoneId: String? = null): Int {
+        val cal = Calendar.getInstance(resolveTimeZone(timeZoneId))
         cal.timeInMillis = epochMs
         return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
     }
 
+    fun formatDubaiDateYmd(epochMs: Long): String = formatDateYmd(epochMs, null)
+
+    fun formatDubaiTimeHm(epochMs: Long): String = formatTimeHm(epochMs, null)
+
+    fun dubaiMinuteOfDay(epochMs: Long): Int = minuteOfDay(epochMs, null)
+
     fun isWeeklyOffOrHoliday(
         epochMs: Long,
         shift: ShiftConfigDoc?,
-        policy: AttendancePolicyDoc?
+        policy: AttendancePolicyDoc?,
+        timeZoneId: String? = null
     ): Boolean {
-        val ymd = formatDubaiDateYmd(epochMs)
+        val ymd = formatDateYmd(epochMs, timeZoneId)
         if (policy?.holidayDatesYmd?.contains(ymd) == true) return true
-        val cal = Calendar.getInstance(dubaiTimeZone)
+        val cal = Calendar.getInstance(resolveTimeZone(timeZoneId))
         cal.timeInMillis = epochMs
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         return shift?.weeklyOffDays?.contains(dow) == true

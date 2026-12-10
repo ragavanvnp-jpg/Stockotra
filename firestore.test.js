@@ -1559,6 +1559,861 @@ test("UAE Launch Pricing: single-use 30-day trial, server-verified billing, 5Y/7
   );
 });
 
+test("Global SaaS Phase 3: International company metadata, onboarding flow, and Web Portal CRUD comply with security rules", async () => {
+  const INTL_UID = "intl_founder_1";
+  const OTHER_UID = "intl_intruder_2";
+  const intlDb = testEnv.authenticatedContext(INTL_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const t = pastTime();
 
+  // 1. User registers profile and rejects invalid countryCode length
+  await assertSucceeds(
+    intlDb.collection("userProfiles").doc(INTL_UID).set({
+      userId: INTL_UID,
+      displayName: "Aarav Mehta",
+      email: "aarav@horizon.in",
+      languageCode: "hi",
+      themeMode: "DARK",
+      dashboardWidgets: ["KPI_OVERVIEW", "STOCK_ALERTS"],
+      freeTrialUsed: false,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  await assertFails(
+    intlDb.collection("companies").doc("cmp_bad_cc").set({
+      name: "Bad Country Co",
+      industryType: "RETAIL",
+      ownerId: INTL_UID,
+      memberUids: [INTL_UID],
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      countryCode: "X",
+      currencyCode: "INR",
+      taxRatePercent: 18.0,
+      languageCode: "hi",
+      enabledModules: ["PRODUCT_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // 2. Onboarding creates company + admin member + default locations + category + trial sub + invoice
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").set({
+      name: "Horizon Exports Pvt Ltd",
+      industryType: "GENERAL_TRADING",
+      ownerId: INTL_UID,
+      memberUids: [INTL_UID],
+      status: "TRIAL",
+      subscriptionPlan: "FREE_TRIAL",
+      countryCode: "IN",
+      regionCode: "Maharashtra",
+      timeZoneId: "Asia/Kolkata",
+      taxRuleCode: "INDIA_GST_18",
+      currencyCode: "INR",
+      taxRatePercent: 18.0,
+      dateFormat: "dd/MM/yyyy",
+      languageCode: "hi",
+      primaryColorHex: "#5367D9",
+      enabledModules: ["PRODUCT_MASTER", "INVENTORY", "WAREHOUSES", "SALES", "PURCHASES", "SUPPLIERS", "CUSTOMERS", "REPORTS"],
+      billingCycle: "TRIAL_30D",
+      lifetimeAccess: false,
+      subscriptionExpiresAtEpochMs: Date.now() + 30 * 86400000,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("members").doc(INTL_UID).set({
+      companyId: "cmp_intl_in",
+      userId: INTL_UID,
+      email: "aarav@horizon.in",
+      displayName: "Aarav Mehta",
+      role: "COMPANY_ADMIN",
+      permissions: ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "EXPORT", "PRINT", "CONFIGURE", "MANAGE_USERS", "MANAGE_SETTINGS", "MANAGE_INVENTORY"],
+      active: true,
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("locations").doc("loc_wh").set({
+      companyId: "cmp_intl_in",
+      code: "WH-01",
+      name: "Main Warehouse",
+      locationType: "WAREHOUSE",
+      active: true,
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("categories").doc("cat_default").set({
+      companyId: "cmp_intl_in",
+      name: "General Merchandise",
+      description: "Default product group",
+      colorHex: "#5367D9",
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("subscriptions").doc("current").set({
+      companyId: "cmp_intl_in",
+      planCode: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      status: "TRIAL",
+      startEpochMs: Date.now() - 1000,
+      expiryEpochMs: Date.now() + 30 * 86400000,
+      gracePeriodDays: 7,
+      autoRenew: false,
+      lifetimeAccess: false,
+      oneTimePayment: true,
+      priceAmount: 0,
+      currencyCode: "AED",
+      paymentProvider: "STOCKORA_TRIAL",
+      verificationStatus: "TRIAL",
+      maxUsers: 50,
+      maxBranches: 15,
+      maxDevices: 25,
+      maxStorageMb: 10240,
+      renewalReminderSent: false,
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("subscriptionInvoices").doc("inv_trial_30d").set({
+      companyId: "cmp_intl_in",
+      companyName: "Horizon Exports Pvt Ltd",
+      invoiceNumber: "INV-TRIAL-IN001",
+      planCode: "FREE_TRIAL",
+      billingCycle: "TRIAL_30D",
+      planTitle: "STOCKORA 30-Day Free Trial",
+      subtotalAed: 0,
+      vatRatePercent: 18,
+      vatAmountAed: 0,
+      totalAed: 0,
+      currencyCode: "AED",
+      paymentType: "TRIAL_30D",
+      verificationStatus: "TRIAL",
+      paymentProvider: "STOCKORA_TRIAL",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: Date.now() + 30 * 86400000,
+      lifetimeAccess: false,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning"],
+      memberUids: [INTL_UID],
+      createdAt: t,
+    })
+  );
+
+  // 3. Regional settings update & Web Portal inventory/purchase/sales CRUD succeed while cross-tenant user fails
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").update({
+      countryCode: "GB",
+      regionCode: "London",
+      timeZoneId: "Europe/London",
+      taxRuleCode: "UK_VAT_20",
+      currencyCode: "GBP",
+      taxRatePercent: 20,
+      languageCode: "en",
+      updatedAt: pastTime(500),
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("locations").doc("loc_web_1").set({
+      companyId: "cmp_intl_in",
+      code: "WH-02",
+      name: "Manchester Hub",
+      locationType: "WAREHOUSE",
+      active: true,
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("products").doc("prd_web_1").set({
+      companyId: "cmp_intl_in",
+      sku: "UK-500",
+      name: "Industrial Valve",
+      categoryName: "General Merchandise",
+      unitOfMeasure: "PCS",
+      costPrice: 40,
+      sellingPrice: 75,
+      taxRatePercent: 20,
+      stockQuantity: 100,
+      reorderLevel: 10,
+      warehouseId: "loc_wh",
+      trackBatch: false,
+      trackSerial: false,
+      active: true,
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("stockMovements").doc("mov_web_1").set({
+      companyId: "cmp_intl_in",
+      movementType: "MANUAL_ADJUSTMENT",
+      productId: "prd_web_1",
+      productSku: "UK-500",
+      productName: "Industrial Valve",
+      qtyIn: 10,
+      qtyOut: 0,
+      previousStock: 100,
+      newStock: 110,
+      unitCost: 40,
+      fromLocationId: "loc_wh",
+      referenceType: "ADJUSTMENT",
+      referenceId: "MOV-001",
+      referenceNo: "MOV-001",
+      idempotencyKey: "idem_web_1",
+      createdByUid: INTL_UID,
+      memberUids: [INTL_UID],
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("salesOrders").doc("so_web_1").set({
+      companyId: "cmp_intl_in",
+      docNumber: "INV-0001",
+      docType: "SALES_INVOICE",
+      customerName: "Walk-In Customer",
+      paymentMethod: "CARD",
+      paymentTermsDays: 0,
+      issueEpochMs: Date.now() - 1000,
+      dueEpochMs: Date.now() + 86400000,
+      subtotal: 75,
+      discountTotal: 0,
+      taxableAmount: 75,
+      vatPercent: 20,
+      vatAmount: 15,
+      grandTotal: 90,
+      paidAmount: 90,
+      paymentStatus: "PAID",
+      stockDeducted: true,
+      items: [{ productId: "prd_web_1", productSku: "UK-500", productName: "Industrial Valve", quantity: 1, unitPrice: 75, discountAmount: 0, vatPercent: 20, vatAmount: 15, lineTotal: 90 }],
+      createdByUid: INTL_UID,
+      createdByName: "Aarav Mehta",
+      memberUids: [INTL_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    intlDb.collection("companies").doc("cmp_intl_in").collection("payments").doc("pay_web_1").set({
+      companyId: "cmp_intl_in",
+      receiptNumber: "RCP-0001",
+      entryKind: "RECEIPT",
+      method: "CARD",
+      customerName: "Walk-In Customer",
+      salesOrderId: "so_web_1",
+      salesDocNumber: "INV-0001",
+      amount: 90,
+      paymentEpochMs: Date.now() - 500,
+      createdByUid: INTL_UID,
+      memberUids: [INTL_UID],
+      createdAt: t,
+    })
+  );
+  await assertFails(otherDb.collection("companies").doc("cmp_intl_in").get());
+  await assertFails(otherDb.collection("companies").doc("cmp_intl_in").collection("products").doc("prd_web_1").get());
+});
+
+test("Phase 4 International SaaS Billing: multi-currency catalog/tax config, INR/GBP/USD checkout & GST/VAT invoices, credit notes, and paymentHistory immutability", async () => {
+  const ADMIN_UID = "p4_in_admin";
+  const OTHER_UID = "p4_outsider";
+  const SA_UID = "p4_super_admin";
+  const t = pastTime();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(SA_UID).set({ role: "SUPER_ADMIN", createdAt: t });
+    await db.collection("companies").doc("cmp_p4_in").set({
+      name: "Bharat Distributors Pvt Ltd",
+      industryType: "WHOLESALE",
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID],
+      status: "EXPIRED",
+      subscriptionPlan: "ENTERPRISE",
+      countryCode: "IN",
+      regionCode: "Maharashtra",
+      timeZoneId: "Asia/Kolkata",
+      taxRuleCode: "INDIA_GST_18",
+      currencyCode: "INR",
+      taxRatePercent: 18.0,
+      languageCode: "en",
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_p4_in").collection("members").doc(ADMIN_UID).set({
+      companyId: "cmp_p4_in",
+      userId: ADMIN_UID,
+      displayName: "Vikram",
+      role: "COMPANY_ADMIN",
+      permissions: ["VIEW", "CREATE", "EDIT", "CONFIGURE"],
+      active: true,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const saDb = testEnv.authenticatedContext(SA_UID, { superAdmin: true }).firestore();
+
+  // 1. Only Super Admin can configure platform billing catalog & tax rules; anyone signed-in or web visitor can read public catalog/tax/gateways
+  await assertFails(
+    adminDb.collection("platformConfig").doc("billingCatalog").set({
+      defaultCountryCode: "AE",
+      countries: { IN: { currencyCode: "INR", plans: { MONTHLY: 199 } } },
+    })
+  );
+  await assertSucceeds(
+    saDb.collection("platformConfig").doc("billingCatalog").set({
+      defaultCountryCode: "AE",
+      countries: {
+        IN: {
+          currencyCode: "INR",
+          trialDays: 30,
+          gracePeriodDays: 7,
+          recurringEnabled: true,
+          reminderDaysBefore: 7,
+          plans: { MONTHLY: 199, YEARLY: 1799, FIVE_YEAR: 5499, SEVEN_YEAR: 7499, LIFETIME: 9999 },
+          promos: [{ code: "FESTIVAL20", discountPercent: 20, active: true }],
+        },
+      },
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    saDb.collection("platformConfig").doc("taxRules").set({
+      countries: {
+        IN: {
+          taxRuleCode: "INDIA_GST_18",
+          taxLabel: "India GST (18% • CGST + SGST)",
+          ratePercent: 18,
+          taxInclusive: true,
+          components: [{ name: "CGST", ratePercent: 9 }, { name: "SGST", ratePercent: 9 }],
+        },
+      },
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(otherDb.collection("platformConfig").doc("billingCatalog").get());
+  await assertSucceeds(otherDb.collection("platformConfig").doc("taxRules").get());
+  await assertFails(otherDb.collection("platformConfig").doc("secretInternalConfig").get());
+
+  // 2. Multi-currency (INR) checkout session can be created by company admin, and price/currency cannot be tampered afterwards
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p4_in").collection("checkoutSessions").doc("chk_in_1").set({
+      companyId: "cmp_p4_in",
+      requestedByUid: ADMIN_UID,
+      requestedByName: "Vikram",
+      countryCode: "IN",
+      billingCycle: "YEARLY",
+      planCode: "ENTERPRISE",
+      amountAed: 1799,
+      vatAmountAed: 274.42,
+      amount: 1799,
+      taxAmount: 274.42,
+      currencyCode: "INR",
+      taxRuleCode: "INDIA_GST_18",
+      taxLabel: "India GST (18% • CGST + SGST)",
+      taxRatePercent: 18,
+      isRecurring: true,
+      verificationStatus: "PENDING_VERIFICATION",
+      paymentProvider: "RAZORPAY",
+      proposedExpiryEpochMs: Date.now() + 365 * 86400000,
+      lifetimeAccess: false,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p4_in").collection("checkoutSessions").doc("chk_in_1").update({
+      currencyCode: "USD",
+      amount: 1,
+      updatedAt: pastTime(500),
+    })
+  );
+  // Fake client verification must still fail
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p4_in").collection("checkoutSessions").doc("chk_in_1").update({
+      verificationStatus: "VERIFIED",
+      updatedAt: pastTime(500),
+    })
+  );
+
+  // 3. Verified server/SuperAdmin INR Tax Invoice with CGST+SGST & Credit Note refund invoice; member cannot spoof paid invoice or mutate/delete
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p4_in").collection("subscriptionInvoices").doc("inv_fake").set({
+      companyId: "cmp_p4_in",
+      companyName: "Bharat Distributors Pvt Ltd",
+      invoiceNumber: "INV-FAKE",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      planTitle: "Yearly",
+      subtotalAmount: 1524.58,
+      taxAmount: 274.42,
+      totalAmount: 1799,
+      vatRatePercent: 18,
+      currencyCode: "INR",
+      paymentType: "RECURRING",
+      verificationStatus: "VERIFIED",
+      paymentProvider: "RAZORPAY",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: Date.now() + 365 * 86400000,
+      lifetimeAccess: false,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning"],
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    saDb.collection("companies").doc("cmp_p4_in").collection("subscriptionInvoices").doc("inv_in_1").set({
+      companyId: "cmp_p4_in",
+      companyName: "Bharat Distributors Pvt Ltd",
+      countryCode: "IN",
+      invoiceNumber: "INV-IN-001",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      planTitle: "STOCKORA Yearly Plan",
+      taxRuleCode: "INDIA_GST_18",
+      taxLabel: "India GST (18% • CGST + SGST)",
+      taxInclusive: true,
+      taxComponents: [
+        { name: "CGST", ratePercent: 9, amount: 137.21 },
+        { name: "SGST", ratePercent: 9, amount: 137.21 },
+      ],
+      subtotalAed: 1524.58,
+      vatRatePercent: 18,
+      vatAmountAed: 274.42,
+      totalAed: 1799,
+      subtotalAmount: 1524.58,
+      taxAmount: 274.42,
+      totalAmount: 1799,
+      currencyCode: "INR",
+      paymentType: "RECURRING",
+      verificationStatus: "VERIFIED",
+      paymentProvider: "RAZORPAY",
+      paymentReference: "rzp_pay_123456",
+      issuedAtEpochMs: Date.now() - 500,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: Date.now() + 365 * 86400000,
+      lifetimeAccess: false,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning"],
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    saDb.collection("companies").doc("cmp_p4_in").collection("subscriptionInvoices").doc("cn_in_1").set({
+      companyId: "cmp_p4_in",
+      companyName: "Bharat Distributors Pvt Ltd",
+      countryCode: "IN",
+      invoiceNumber: "CN-IN-001",
+      relatedInvoiceId: "inv_in_1",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      planTitle: "REFUND CREDIT NOTE - Yearly",
+      taxRuleCode: "INDIA_GST_18",
+      taxLabel: "India GST (18% • CGST + SGST)",
+      vatRatePercent: 18,
+      subtotalAmount: 1524.58,
+      taxAmount: 274.42,
+      totalAmount: 1799,
+      currencyCode: "INR",
+      paymentType: "CREDIT_NOTE",
+      verificationStatus: "REFUNDED",
+      paymentProvider: "RAZORPAY",
+      paymentReference: "rfnd_123456",
+      issuedAtEpochMs: Date.now() - 200,
+      periodStartEpochMs: Date.now() - 500,
+      periodExpiryEpochMs: Date.now() - 200,
+      lifetimeAccess: false,
+      includedFeatures: ["Manual Stock Entry", "QR Code Scanning"],
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+    })
+  );
+  await assertFails(
+    saDb.collection("companies").doc("cmp_p4_in").collection("subscriptionInvoices").doc("inv_in_1").update({
+      totalAmount: 1,
+    })
+  );
+  await assertFails(
+    saDb.collection("companies").doc("cmp_p4_in").collection("subscriptionInvoices").doc("inv_in_1").delete()
+  );
+
+  // 4. paymentHistory immutable ledger: member reads, client cannot forge/delete, outsider blocked
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p4_in").collection("paymentHistory").doc("ph_forged").set({
+      companyId: "cmp_p4_in",
+      eventType: "PAYMENT_VERIFIED",
+      billingCycle: "YEARLY",
+      paymentProvider: "RAZORPAY",
+      status: "VERIFIED",
+      currencyCode: "INR",
+      amount: 1799,
+      recordedAtEpochMs: Date.now() - 200,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(
+    saDb.collection("companies").doc("cmp_p4_in").collection("paymentHistory").doc("ph_1").set({
+      companyId: "cmp_p4_in",
+      eventType: "PAYMENT_VERIFIED",
+      billingCycle: "YEARLY",
+      paymentProvider: "RAZORPAY",
+      status: "VERIFIED",
+      currencyCode: "INR",
+      amount: 1799,
+      invoiceNumber: "INV-IN-001",
+      recordedAtEpochMs: Date.now() - 200,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+    })
+  );
+  await assertSucceeds(adminDb.collection("companies").doc("cmp_p4_in").collection("paymentHistory").doc("ph_1").get());
+  await assertFails(otherDb.collection("companies").doc("cmp_p4_in").collection("paymentHistory").doc("ph_1").get());
+  await assertFails(saDb.collection("companies").doc("cmp_p4_in").collection("paymentHistory").doc("ph_1").delete());
+});
+
+test("Phase 5 Cloud & Security: rate limits locked, immutable audit logs, and custom domain self-verification blocked", async () => {
+  const ADMIN_UID = "admin_p5";
+  const OTHER_UID = "other_p5";
+  const SA_UID = "sa_p5";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const t = pastTime(100);
+    await db.collection("admins").doc(SA_UID).set({ role: "SUPER_ADMIN", createdAt: t });
+    await db.collection("companies").doc("cmp_p5").set({
+      name: "Secure Tenant LLC",
+      industryType: "RETAIL",
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID],
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5,
+      languageCode: "ar",
+      enabledModules: ["INVENTORY"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_p5").collection("members").doc(ADMIN_UID).set({
+      companyId: "cmp_p5",
+      userId: ADMIN_UID,
+      displayName: "Admin P5",
+      role: "COMPANY_ADMIN",
+      permissions: ["VIEW", "CREATE", "EDIT", "MANAGE_SETTINGS"],
+      active: true,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("_securityRateLimits").doc("rl_1").set({ scope: "staffPinLogin", count: 5, windowStartMs: Date.now() });
+    await db.collection("_securityAuditLogs").doc("secaud_1").set({
+      companyId: "cmp_p5",
+      action: "TEST_AUDIT",
+      outcome: "DENIED",
+      severity: "WARNING",
+      recordedAtEpochMs: Date.now(),
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const saDb = testEnv.authenticatedContext(SA_UID, { superAdmin: true }).firestore();
+  const t = pastTime(100);
+
+  // Rate limits are strictly server-only (blocked even for Super Admin clients)
+  await assertFails(adminDb.collection("_securityRateLimits").doc("rl_1").get());
+  await assertFails(saDb.collection("_securityRateLimits").doc("rl_1").get());
+  await assertFails(saDb.collection("_securityRateLimits").doc("rl_fake").set({ count: 0 }));
+
+  // _securityAuditLogs readable by Super Admin only, completely immutable from clients
+  await assertSucceeds(saDb.collection("_securityAuditLogs").doc("secaud_1").get());
+  await assertFails(adminDb.collection("_securityAuditLogs").doc("secaud_1").get());
+  await assertFails(otherDb.collection("_securityAuditLogs").doc("secaud_1").get());
+  await assertFails(saDb.collection("_securityAuditLogs").doc("secaud_fake").set({ action: "FORGED" }));
+  await assertFails(saDb.collection("_securityAuditLogs").doc("secaud_1").delete());
+
+  // Admin CANNOT self-verify custom domain (VERIFIED / ACTIVE blocked from client SDK); PENDING_DNS allowed
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p5").collection("customDomains").doc("dom_forged").set({
+      companyId: "cmp_p5",
+      hostname: "erp.forged.example",
+      verificationToken: "stockora-verify=abc12345",
+      verificationStatus: "VERIFIED",
+      tlsStatus: "ACTIVE",
+      primaryDomain: true,
+      redirectToPrimary: true,
+      configuredByUid: ADMIN_UID,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p5").collection("customDomains").doc("dom_pending").set({
+      companyId: "cmp_p5",
+      hostname: "erp.riyadh-secure.example",
+      verificationToken: "stockora-verify=abc12345",
+      verificationStatus: "PENDING_DNS",
+      tlsStatus: "PENDING_PROVISION",
+      primaryDomain: true,
+      redirectToPrimary: true,
+      configuredByUid: ADMIN_UID,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  // Admin cannot update pending domain to VERIFIED either
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_p5").collection("customDomains").doc("dom_pending").update({
+      verificationStatus: "VERIFIED",
+      tlsStatus: "ACTIVE",
+      updatedAt: pastTime(50),
+    })
+  );
+});
+
+test("Phase 6 Super Admin Privacy: zero automatic ledger access, bounded Support Grant elevation, and immediate revoke lock", async () => {
+  const ADMIN_UID = "admin_p6";
+  const SA_UID = "sa_p6";
+  const OTHER_UID = "other_p6";
+  const t = pastTime(100);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(SA_UID).set({ role: "SUPER_ADMIN", createdAt: t });
+    await db.collection("companies").doc("cmp_p6").set({
+      name: "Emirates Alpha Logistics",
+      industryType: "DISTRIBUTION",
+      ownerId: ADMIN_UID,
+      memberUids: [ADMIN_UID],
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      countryCode: "AE",
+      currencyCode: "AED",
+      taxRatePercent: 5,
+      languageCode: "en",
+      enabledModules: ["INVENTORY", "SALES", "PURCHASES"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_p6").collection("members").doc(ADMIN_UID).set({
+      companyId: "cmp_p6",
+      userId: ADMIN_UID,
+      displayName: "Admin P6",
+      role: "COMPANY_ADMIN",
+      permissions: ["VIEW", "CREATE", "EDIT", "MANAGE_SETTINGS"],
+      active: true,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_p6").collection("products").doc("prod_p6").set({
+      companyId: "cmp_p6",
+      sku: "SKU-CONFIDENTIAL",
+      name: "Private Ledger Product",
+      unitOfMeasure: "PCS",
+      stockQuantity: 40,
+      reorderLevel: 5,
+      costPrice: 50,
+      sellingPrice: 80,
+      vatPercent: 5,
+      active: true,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_p6").collection("subscriptions").doc("current").set({
+      companyId: "cmp_p6",
+      planCode: "ENTERPRISE",
+      billingCycle: "YEARLY",
+      status: "ACTIVE",
+      startEpochMs: Date.now() - 86400000,
+      expiryEpochMs: Date.now() + 86400000 * 364,
+      gracePeriodDays: 7,
+      autoRenew: true,
+      priceAmount: 79,
+      currencyCode: "AED",
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const saDb = testEnv.authenticatedContext(SA_UID, { superAdmin: true }).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+
+  // Super Admin CAN read company registry & subscription metadata, CANNOT read private ledgers
+  await assertSucceeds(saDb.collection("companies").doc("cmp_p6").get());
+  await assertSucceeds(saDb.collection("companies").doc("cmp_p6").collection("subscriptions").doc("current").get());
+  await assertFails(saDb.collection("companies").doc("cmp_p6").collection("products").doc("prod_p6").get());
+
+  // Super Admin CANNOT self-issue a support grant or write platformTelemetry directly
+  await assertFails(
+    saDb.collection("companies").doc("cmp_p6").collection("supportGrants").doc("grant_forged").set({
+      companyId: "cmp_p6",
+      supportAgentUid: SA_UID,
+      authorizedByUid: SA_UID,
+      authorizedByName: "Forged Agent",
+      reason: "Self elevation",
+      status: "ACTIVE",
+      grantedAtEpochMs: Date.now() - 1000,
+      expiresAtEpochMs: Date.now() + 3600000,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(saDb.collection("platformTelemetry").doc("global").set({ totalCompanies: 999 }));
+
+  // Customer Admin explicitly approves time-bounded SupportAccessGrant -> Super Admin CAN now read ledger
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p6").collection("supportGrants").doc("grant_p6").set({
+      companyId: "cmp_p6",
+      supportAgentUid: SA_UID,
+      authorizedByUid: ADMIN_UID,
+      authorizedByName: "Admin P6",
+      reason: "Verify inventory discrepancy with support",
+      status: "ACTIVE",
+      grantedAtEpochMs: Date.now() - 1000,
+      expiresAtEpochMs: Date.now() + 3600000,
+      memberUids: [ADMIN_UID],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p6").update({
+      activeSupportGrantId: "grant_p6",
+      updatedAt: pastTime(50),
+    })
+  );
+  await assertSucceeds(saDb.collection("companies").doc("cmp_p6").collection("products").doc("prod_p6").get());
+  await assertFails(otherDb.collection("companies").doc("cmp_p6").collection("products").doc("prod_p6").get());
+
+  // Customer Admin revokes the grant -> Super Admin access is immediately revoked
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p6").collection("supportGrants").doc("grant_p6").update({
+      status: "REVOKED",
+      revokedAtEpochMs: Date.now(),
+      updatedAt: pastTime(20),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_p6").update({
+      activeSupportGrantId: "",
+      updatedAt: pastTime(10),
+    })
+  );
+  await assertFails(saDb.collection("companies").doc("cmp_p6").collection("products").doc("prod_p6").get());
+});
+
+test("Phase 6 Custom Domains: CNAME/TXT boolean spoofing blocked and cross-tenant isolation enforced", async () => {
+  const ADMIN_A = "dom_admin_a";
+  const ADMIN_B = "dom_admin_b";
+  const t = pastTime(100);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [cid, uid] of [["cmp_dom_a", ADMIN_A], ["cmp_dom_b", ADMIN_B]]) {
+      await db.collection("companies").doc(cid).set({
+        name: `Company ${cid}`,
+        industryType: "RETAIL",
+        ownerId: uid,
+        memberUids: [uid],
+        status: "ACTIVE",
+        subscriptionPlan: "ENTERPRISE",
+        currencyCode: "USD",
+        taxRatePercent: 8.25,
+        languageCode: "en",
+        enabledModules: ["INVENTORY"],
+        createdAt: t,
+        updatedAt: t,
+      });
+      await db.collection("companies").doc(cid).collection("members").doc(uid).set({
+        companyId: cid,
+        userId: uid,
+        displayName: uid,
+        role: "COMPANY_ADMIN",
+        permissions: ["VIEW", "CREATE", "EDIT", "MANAGE_SETTINGS"],
+        active: true,
+        memberUids: [uid],
+        createdAt: t,
+        updatedAt: t,
+      });
+    }
+  });
+
+  const dbA = testEnv.authenticatedContext(ADMIN_A).firestore();
+  const dbB = testEnv.authenticatedContext(ADMIN_B).firestore();
+
+  // Client CANNOT set cnameVerified: true or txtVerified: true directly
+  await assertFails(
+    dbA.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_spoof").set({
+      companyId: "cmp_dom_a",
+      hostname: "erp.tenant-a.example",
+      verificationToken: "stockora-verify=11223344",
+      verificationStatus: "PENDING_DNS",
+      tlsStatus: "PENDING_PROVISION",
+      cnameVerified: true,
+      txtVerified: true,
+      primaryDomain: true,
+      redirectToPrimary: true,
+      configuredByUid: ADMIN_A,
+      memberUids: [ADMIN_A],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Valid PENDING_DNS creation succeeds
+  await assertSucceeds(
+    dbA.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_ok").set({
+      companyId: "cmp_dom_a",
+      hostname: "erp.tenant-a.example",
+      verificationToken: "stockora-verify=11223344",
+      verificationStatus: "PENDING_DNS",
+      tlsStatus: "PENDING_PROVISION",
+      cnameVerified: false,
+      txtVerified: false,
+      primaryDomain: true,
+      redirectToPrimary: true,
+      configuredByUid: ADMIN_A,
+      memberUids: [ADMIN_A],
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Tenant B cannot read or delete Tenant A's custom domain
+  await assertFails(dbB.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_ok").get());
+  await assertFails(dbB.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_ok").delete());
+
+  // Tenant A admin CAN remove their own pending custom domain
+  await assertSucceeds(dbA.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_ok").delete());
+});
 
 

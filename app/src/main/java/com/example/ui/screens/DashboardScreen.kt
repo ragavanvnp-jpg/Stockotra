@@ -77,7 +77,9 @@ fun DashboardScreen(
         expiryEpochMs = company.subscriptionExpiresAtEpochMs,
         lifetimeAccess = effectiveLifetime,
         dateFormat = company.dateFormat,
-        language = activeLang
+        language = activeLang,
+        timeZoneId = company.timeZoneId,
+        neverExpiresLabel = strings.accessNeverExpires
     )
     val planDaysLeft = com.example.domain.logic.SubscriptionPricingCalculator.daysRemaining(
         plan = currentUaePlan,
@@ -152,10 +154,12 @@ fun DashboardScreen(
     }
     val expiringVehiclesCount = remember(snapshot.vehicles) { snapshot.countExpiringVehicles() }
     val overdueInvoicesCount = remember(snapshot.salesOrders) { snapshot.countOverdueInvoices() }
-    val todayDubaiYmd = remember { AttendanceCalculator.formatDubaiDateYmd(System.currentTimeMillis()) }
-    val presentStaffCount = remember(snapshot.attendancePunches, todayDubaiYmd) {
+    val todayCompanyYmd = remember(company.timeZoneId) {
+        AttendanceCalculator.formatDateYmd(System.currentTimeMillis(), company.timeZoneId)
+    }
+    val presentStaffCount = remember(snapshot.attendancePunches, todayCompanyYmd) {
         snapshot.attendancePunches
-            .filter { it.localDateYmd == todayDubaiYmd && it.punchType == PunchType.DUTY_IN.name }
+            .filter { it.localDateYmd == todayCompanyYmd && it.punchType == PunchType.DUTY_IN.name }
             .map { it.staffUid }
             .distinct()
             .size
@@ -377,9 +381,9 @@ fun DashboardScreen(
                             )
                             Text(
                                 text = if (danger) {
-                                    "All existing records remain safe. Choose Monthly (AED 9), Yearly (AED 79), 5Y (AED 249), 7Y (AED 349), or Lifetime (AED 499)."
+                                    "All existing records remain safe (${company.countryCode.orEmpty().ifBlank { "AE" }} • ${company.currencyCode}). Upgrade to Monthly, Yearly, 5Y, 7Y, or Lifetime."
                                 } else {
-                                    "Upgrade anytime with Monthly, Yearly, or one-time 5-Year, 7-Year, or Lifetime UAE plans."
+                                    "Upgrade anytime with Monthly, Yearly, or one-time 5-Year, 7-Year, or Lifetime plans."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -684,7 +688,7 @@ fun DashboardScreen(
                             KpiMetricCard(
                                 title = "Staff Present",
                                 value = "$presentStaffCount / ${snapshot.members.count { it.active }}",
-                                subtitle = "Dubai: $todayDubaiYmd",
+                                subtitle = "${company.timeZoneId.orEmpty().ifBlank { "Asia/Dubai" }}: $todayCompanyYmd",
                                 icon = Icons.Default.Badge,
                                 accentColor = IndigoBlue,
                                 modifier = Modifier.weight(1f).clickable {

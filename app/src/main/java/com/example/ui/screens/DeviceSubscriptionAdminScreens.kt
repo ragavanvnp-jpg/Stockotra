@@ -39,13 +39,16 @@ fun DeviceSubscriptionAdminScreen(
     onBack: () -> Unit,
     onUpdateDeviceStatus: (CompanyDeviceDoc, DeviceApprovalStatus) -> Unit,
     onActivateFreeTrial: () -> Unit,
-    onStartCheckout: (UaeSubscriptionPlan) -> Unit,
+    onStartCheckout: (CheckoutRequestPayload) -> Unit,
     onVerifyPayment: (String) -> Unit,
     onCancelCheckout: (String) -> Unit,
     onCancelAutoRenew: (SubscriptionDoc) -> Unit,
+    onCheckRenewalReminders: () -> Unit = {},
     onGrantSupportAccess: (String, String?, String, Int) -> Unit,
     onRevokeSupportAccess: (SupportAccessGrantDoc) -> Unit,
     onSaveCustomDomain: (String) -> Unit,
+    onVerifyCustomDomain: (String) -> Unit = {},
+    onRemoveCustomDomain: (CustomDomainDoc) -> Unit = {},
     onPostAnnouncement: (String, String, String, String) -> Unit,
     onCheckAppUpdates: () -> Unit,
     onShowMessage: (String) -> Unit
@@ -94,6 +97,7 @@ fun DeviceSubscriptionAdminScreen(
                     onVerifyPayment = onVerifyPayment,
                     onCancelCheckout = onCancelCheckout,
                     onCancelAutoRenew = onCancelAutoRenew,
+                    onCheckRenewalReminders = onCheckRenewalReminders,
                     onShowMessage = onShowMessage
                 )
 
@@ -152,7 +156,7 @@ fun DeviceSubscriptionAdminScreen(
                                             )
                                         }
                                         Text(
-                                            "Last Sync: ${if (dev.lastSyncEpochMs > 0) formatCompanyDate(dev.lastSyncEpochMs, "yyyy-MM-dd HH:mm", activeLang) else "Never"} • Pending: ${dev.pendingQueueCount} • Failed: ${dev.failedQueueCount}",
+                                            "Last Sync: ${if (dev.lastSyncEpochMs > 0) formatCompanyDate(dev.lastSyncEpochMs, "${company.dateFormat ?: "yyyy-MM-dd"} HH:mm", activeLang, company.timeZoneId) else "Never"} • Pending: ${dev.pendingQueueCount} • Failed: ${dev.failedQueueCount}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -214,7 +218,7 @@ fun DeviceSubscriptionAdminScreen(
                                                         Text("Agent: ${grant.supportAgentEmail ?: grant.supportAgentUid}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                                                         Text("Reason: ${grant.reason}", style = MaterialTheme.typography.bodySmall)
                                                         Text(
-                                                            "Expires: ${formatCompanyDate(grant.expiresAtEpochMs, "yyyy-MM-dd HH:mm", activeLang)}",
+                                                            "Expires: ${formatCompanyDate(grant.expiresAtEpochMs, "${company.dateFormat ?: "yyyy-MM-dd"} HH:mm", activeLang, company.timeZoneId)}",
                                                             style = MaterialTheme.typography.labelSmall
                                                         )
                                                     }
@@ -248,8 +252,19 @@ fun DeviceSubscriptionAdminScreen(
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SectionHeader(
                                         title = "Web Portal & Custom Domain",
-                                        subtitle = "Configure a custom domain (CNAME web.stockora.app + DNS TXT)"
+                                        subtitle = "Unverified domains remain locked until DNS CNAME + TXT & HTTPS/SSL pass"
                                     )
+                                    Surface(
+                                        shape = MaterialTheme.shapes.small,
+                                        color = stockoraIndigoBannerBg(),
+                                        border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.35f))
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("DNS Setup Instructions", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                            Text("1. CNAME: Point hostname -> gen-lang-client-0012111168.web.app", style = MaterialTheme.typography.labelSmall)
+                                            Text("2. TXT: Add the generated stockora-verify token below, then tap Verify DNS.", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                     OutlinedTextField(
                                         value = domainInput,
                                         onValueChange = { domainInput = it },
@@ -262,17 +277,66 @@ fun DeviceSubscriptionAdminScreen(
                                         Button(
                                             onClick = { onSaveCustomDomain(domainInput) },
                                             enabled = !isBusy && domainInput.contains('.'),
-                                            modifier = Modifier.fillMaxWidth()
+                                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("save_custom_domain_button")
                                         ) {
-                                            Text("Save Custom Domain & Generate TXT Token")
+                                            Text("Save Custom Domain & Generate DNS Token")
                                         }
                                     }
                                     saasSnapshot.customDomains.forEach { dom ->
-                                        Text(
-                                            "${dom.hostname} • ${dom.verificationStatus} • TXT: ${dom.verificationToken}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = stockoraAccentSubtextColor()
-                                        )
+                                        val isVerified = dom.verificationStatus == "VERIFIED"
+                                        val isTlsActive = dom.tlsStatus == "ACTIVE"
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (dom.isFullyActive()) stockoraSuccessColor().copy(alpha = 0.6f)
+                                                else MaterialTheme.colorScheme.outline
+                                            )
+                                        ) {
+                                            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(dom.hostname, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                                    StatusPill(
+                                                        text = if (isVerified) "VERIFIED" else dom.verificationStatus,
+                                                        containerColor = if (isVerified) stockoraSuccessBg() else stockoraWarningBg(),
+                                                        contentColor = if (isVerified) stockoraSuccessColor() else stockoraWarningColor()
+                                                    )
+                                                }
+                                                Text(
+                                                    "SSL/TLS: ${dom.tlsStatus} • TXT: ${if (dom.txtVerified) "OK" else "Pending"} • CNAME: ${if (dom.cnameVerified) "OK" else "Pending"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isTlsActive) stockoraSuccessColor() else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    "TXT Token: ${dom.verificationToken}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = stockoraAccentSubtextColor()
+                                                )
+                                                if (isAdmin) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        OutlinedButton(
+                                                            onClick = { onVerifyCustomDomain(dom.id) },
+                                                            enabled = !isBusy,
+                                                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("verify_custom_domain_button")
+                                                        ) {
+                                                            Text("Verify DNS (TXT & CNAME)")
+                                                        }
+                                                        TextButton(
+                                                            onClick = { onRemoveCustomDomain(dom) },
+                                                            enabled = !isBusy,
+                                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                                        ) {
+                                                            Text("Remove", color = stockoraDangerColor())
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

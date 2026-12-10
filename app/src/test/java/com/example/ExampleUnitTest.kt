@@ -880,4 +880,223 @@ class ExampleUnitTest {
         assertEquals(true, fiveYearSubMap["oneTimePayment"])
         assertEquals(false, fiveYearSubMap["lifetimeAccess"])
     }
+
+    @Test
+    fun internationalSaaSBillingAndTaxEngine_verifiesMultiCountryCurrencyTaxComponentsPromosAndZeroHardcodedFx() {
+        // 1. Dynamic catalog without hardcoded FX rates: unconfigured country returns null
+        val customCatalog = GlobalBillingCatalogDoc(
+            defaultCountryCode = "AE",
+            countries = mapOf(
+                "AE" to CountryBillingCatalogConfig(
+                    currencyCode = "AED",
+                    trialDays = 30,
+                    plans = mapOf("MONTHLY" to 9.0, "YEARLY" to 79.0, "FIVE_YEAR" to 249.0, "SEVEN_YEAR" to 349.0, "LIFETIME" to 499.0)
+                ),
+                "IN" to CountryBillingCatalogConfig(
+                    currencyCode = "INR",
+                    trialDays = 14,
+                    recurringEnabled = true,
+                    plans = mapOf("MONTHLY" to 199.0, "YEARLY" to 1799.0, "FIVE_YEAR" to 5499.0, "SEVEN_YEAR" to 7499.0, "LIFETIME" to 9999.0),
+                    promos = listOf(PromoOfferConfig(code = "DIWALI20", discountPercent = 20.0, active = true))
+                ),
+                "US" to CountryBillingCatalogConfig(
+                    currencyCode = "USD",
+                    trialDays = 30,
+                    plans = mapOf("MONTHLY" to 5.0, "YEARLY" to 49.0, "FIVE_YEAR" to 149.0, "SEVEN_YEAR" to 199.0, "LIFETIME" to 299.0)
+                )
+            )
+        )
+        val taxRules = GlobalTaxRulesDoc()
+
+        // JP is not in customCatalog -> must return null instead of guessing FX rates
+        val jpOffer = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryPlanOffer(
+            plan = UaeSubscriptionPlan.MONTHLY,
+            countryCode = "JP",
+            billingCatalog = customCatalog,
+            taxRule = CountryTaxRuleConfig(taxRuleCode = "JP_CT", taxLabel = "Consumption Tax", ratePercent = 10.0)
+        )
+        assertNull(jpOffer)
+
+        // 2. India GST 18% inclusive splits cleanly into CGST 9% + SGST 9% and applies active promo
+        val inOffer = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryPlanOffer(
+            plan = UaeSubscriptionPlan.YEARLY,
+            countryCode = "IN",
+            billingCatalog = customCatalog,
+            taxRule = taxRules.countries.getValue("IN"),
+            promoCode = "DIWALI20"
+        )!!
+        assertEquals("INR", inOffer.currencyCode)
+        assertEquals(359.80, inOffer.discountAmount, 0.01)
+        assertEquals(1439.20, inOffer.taxBreakdown.totalAmount, 0.01)
+        assertEquals(1219.66, inOffer.taxBreakdown.subtotalAmount, 0.01)
+        assertEquals(219.54, inOffer.taxBreakdown.taxAmount, 0.01)
+        assertEquals(2, inOffer.taxBreakdown.components.size)
+        assertEquals("CGST", inOffer.taxBreakdown.components[0].name)
+        assertEquals("SGST", inOffer.taxBreakdown.components[1].name)
+        assertEquals(
+            inOffer.taxBreakdown.taxAmount,
+            inOffer.taxBreakdown.components.sumOf { it.amount },
+            0.01
+        )
+        assertEquals(14, inOffer.trialDays)
+
+        // 3. US exclusive Sales Tax adds tax on top of subtotal
+        val usOffer = com.example.domain.logic.SubscriptionPricingCalculator.resolveCountryPlanOffer(
+            plan = UaeSubscriptionPlan.FIVE_YEAR,
+            countryCode = "US",
+            billingCatalog = customCatalog,
+            taxRule = taxRules.countries.getValue("US")
+        )!!
+        assertEquals("USD", usOffer.currencyCode)
+        assertFalse(usOffer.recurringAllowed) // 5-year plan is strictly one-time
+        assertEquals(149.00, usOffer.taxBreakdown.subtotalAmount, 0.01)
+        assertEquals(12.29, usOffer.taxBreakdown.taxAmount, 0.01)
+        assertEquals(161.29, usOffer.taxBreakdown.totalAmount, 0.01)
+
+        // 4. CheckoutSessionDoc and SubscriptionInvoiceDoc preserve multi-currency codes (never overwrite INR/USD -> AED)
+        val chkMap = CheckoutSessionDoc(
+            companyId = "cmp_in_1",
+            requestedByUid = "u1",
+            requestedByName = "Aarav",
+            countryCode = "IN",
+            billingCycle = "YEARLY",
+            planCode = SubscriptionPlan.ENTERPRISE.name,
+            amount = 1439.20,
+            taxAmount = 219.54,
+            currencyCode = "INR",
+            taxRuleCode = "INDIA_GST_18",
+            paymentProvider = "RAZORPAY",
+            memberUids = listOf("u1")
+        ).toCreateMap()
+        assertEquals("INR", chkMap["currencyCode"])
+        assertEquals("RAZORPAY", chkMap["paymentProvider"])
+        assertEquals(1439.20, chkMap["amount"] as Double, 0.01)
+
+        val invMap = SubscriptionInvoiceDoc(
+            companyId = "cmp_us_1",
+            companyName = "Apex Trading Inc",
+            countryCode = "US",
+            invoiceNumber = "INV-US-001",
+            billingCycle = "FIVE_YEAR",
+            planTitle = "5 Years",
+            taxRuleCode = "US_SALES_TAX",
+            subtotalAmount = 149.00,
+            taxAmount = 12.29,
+            totalAmount = 161.29,
+            currencyCode = "USD",
+            paymentProvider = "STRIPE",
+            memberUids = listOf("u1")
+        ).toCreateMap()
+        assertEquals("USD", invMap["currencyCode"])
+        assertEquals(161.29, invMap["totalAmount"] as Double, 0.01)
+
+        // 5. Custom timezone trial expiry calculation respects customTrialDays & LIFETIME = 0L
+        val start = 1_767_225_600_000L
+        val exp14 = com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryInTimeZone(
+            plan = UaeSubscriptionPlan.FREE_TRIAL,
+            startEpochMs = start,
+            timeZoneId = "Asia/Kolkata",
+            customTrialDays = 14
+        )
+        assertEquals(14L * 86_400_000L, exp14 - start)
+        assertEquals(
+            0L,
+            com.example.domain.logic.SubscriptionPricingCalculator.calculateExpiryInTimeZone(
+                plan = UaeSubscriptionPlan.LIFETIME,
+                startEpochMs = start,
+                timeZoneId = "America/New_York"
+            )
+        )
+    }
+
+    @Test
+    fun phase5LocalizationTimeZoneAndRtl_verifiesAllSixLanguagesAndTimezoneFormatting() {
+        // 2026-06-15T22:30:00Z:
+        // - UTC: 2026-06-15
+        // - Asia/Dubai (UTC+4): 2026-06-16
+        // - Asia/Kolkata (UTC+5:30): 2026-06-16
+        // - America/New_York (EDT UTC-4): 2026-06-15
+        val utcNightMs = 1_781_562_600_000L
+        assertEquals("2026-06-15", formatCompanyDate(utcNightMs, "yyyy-MM-dd", AppLanguage.EN, "UTC"))
+        assertEquals("2026-06-16", formatCompanyDate(utcNightMs, "yyyy-MM-dd", AppLanguage.EN, "Asia/Dubai"))
+        assertEquals("16/06/2026", formatCompanyDate(utcNightMs, "dd/MM/yyyy", AppLanguage.EN, "Asia/Kolkata"))
+        assertEquals("06/15/2026", formatCompanyDate(utcNightMs, "MM/dd/yyyy", AppLanguage.EN, "America/New_York"))
+        assertEquals("2026-06-16", com.example.domain.logic.AttendanceCalculator.formatDateYmd(utcNightMs, "Asia/Dubai"))
+        assertEquals("2026-06-15", com.example.domain.logic.AttendanceCalculator.formatDateYmd(utcNightMs, "America/New_York"))
+        assertTrue(formatCompanyDateTime(utcNightMs, "yyyy-MM-dd", AppLanguage.EN, "Asia/Dubai").startsWith("2026-06-16 02:30"))
+
+        val coreSix = listOf(
+            AppLanguage.EN,
+            AppLanguage.AR,
+            AppLanguage.HI,
+            AppLanguage.TA,
+            AppLanguage.ML,
+            AppLanguage.PS
+        )
+        coreSix.forEach { lang ->
+            val s = StockoraLocalization.stringsFor(lang)
+            assertTrue("${lang.code} missing planExpiryDateLabel", s.planExpiryDateLabel.isNotBlank())
+            assertTrue("${lang.code} missing accessNeverExpires", s.accessNeverExpires.isNotBlank())
+            assertTrue("${lang.code} missing taxInvoicesTitle", s.taxInvoicesTitle.isNotBlank())
+            assertTrue("${lang.code} missing securityNoticeNoRawCards", s.securityNoticeNoRawCards.isNotBlank())
+            if (lang != AppLanguage.EN) {
+                assertNotEquals("${lang.code} should translate planExpiryDateLabel", "Plan Expiry Date", s.planExpiryDateLabel)
+                assertNotEquals("${lang.code} should translate taxInvoicesTitle", "Tax Invoices & Credit Notes", s.taxInvoicesTitle)
+            }
+        }
+        assertTrue(AppLanguage.AR.isRtl)
+        assertTrue(AppLanguage.PS.isRtl)
+        assertFalse(AppLanguage.EN.isRtl)
+        assertFalse(AppLanguage.HI.isRtl)
+        assertFalse(AppLanguage.TA.isRtl)
+        assertFalse(AppLanguage.ML.isRtl)
+    }
+
+    @Test
+    fun phase6SuperAdminMetricsAndCustomDomainVerification_enforcesZeroLedgerPrivacyAndDnsLock() {
+        val pendingDom = CustomDomainDoc(
+            companyId = "cmp_1",
+            hostname = "erp.alpha.example",
+            verificationToken = "stockora-verify=abcd",
+            verificationStatus = "PENDING_DNS",
+            tlsStatus = "PENDING_PROVISION",
+            cnameVerified = false,
+            txtVerified = true
+        )
+        assertFalse(pendingDom.isFullyActive())
+
+        val halfVerifiedDom = pendingDom.copy(
+            verificationStatus = "VERIFIED",
+            tlsStatus = "ACTIVE",
+            cnameVerified = false,
+            txtVerified = true
+        )
+        assertFalse(halfVerifiedDom.isFullyActive())
+
+        val activeDom = halfVerifiedDom.copy(cnameVerified = true)
+        assertTrue(activeDom.isFullyActive())
+        val map = activeDom.toCreateMap()
+        assertEquals(true, map["cnameVerified"])
+        assertEquals(true, map["txtVerified"])
+
+        val companies = listOf(
+            CompanyDoc(id = "c1", name = "UAE Co", countryCode = "AE", status = TenantStatus.ACTIVE.name, billingCycle = "YEARLY"),
+            CompanyDoc(id = "c2", name = "UAE Trial", countryCode = "AE", status = TenantStatus.TRIAL.name, billingCycle = "TRIAL_30D"),
+            CompanyDoc(id = "c3", name = "India Co", countryCode = "IN", status = TenantStatus.ACTIVE.name, billingCycle = "LIFETIME", lifetimeAccess = true, customDomainHost = "erp.indiaco.in"),
+            CompanyDoc(id = "c4", name = "UK Exp", countryCode = "GB", status = TenantStatus.EXPIRED.name, billingCycle = "MONTHLY")
+        )
+        val metrics = SuperAdminPlatformMetrics.buildMetadataFallback(companies, appVersionName = "5.0.0")
+        assertTrue(metrics.zeroLedgerAccessEnforced)
+        assertEquals(4, metrics.totalCompanies)
+        assertEquals(2, metrics.activeSubscriptions)
+        assertEquals(1, metrics.trialAccounts)
+        assertEquals(1, metrics.expiredAccounts)
+        assertEquals(1, metrics.lifetimeSubscriptions)
+        assertEquals(1, metrics.verifiedCustomDomains)
+        assertEquals(3, metrics.countries.size)
+        val aeStats = metrics.countries.first { it.countryCode == "AE" }
+        assertEquals(2, aeStats.total)
+        assertEquals(1, aeStats.active)
+        assertEquals(1, aeStats.trial)
+    }
 }

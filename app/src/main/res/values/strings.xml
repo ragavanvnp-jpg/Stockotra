@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Stockora</string>
     <string name="tagline">One Platform. Every Business. Complete Control.</string>
+    <string name="subscription_billing">Subscription &amp; Plan</string>
+    <string name="tax_invoices">Tax Invoices &amp; Credit Notes</string>
+    <string name="security_notice">Never stores raw card details. Verified server billing only.</string>
 </resources>

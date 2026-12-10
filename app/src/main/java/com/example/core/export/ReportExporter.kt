@@ -153,8 +153,13 @@ object ReportExporter {
                 if (contact.isNotBlank()) {
                     canvas.drawText(contact.take(86), 28f, 64f, subTitlePaint)
                 }
-                val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-                canvas.drawText("Generated: $dateStr", 28f, 80f, subTitlePaint)
+                val dateStr = com.example.domain.model.formatCompanyDateTime(
+                    epochMs = System.currentTimeMillis(),
+                    pattern = company.dateFormat,
+                    language = com.example.domain.model.AppLanguage.fromCode(company.languageCode),
+                    timeZoneId = company.timeZoneId
+                )
+                canvas.drawText("Generated: $dateStr (${company.timeZoneId})", 28f, 80f, subTitlePaint)
             }
 
             drawHeader()
@@ -373,25 +378,55 @@ object ReportExporter {
             invoice.billingCycle,
             invoice.planCode
         )
+        val currency = invoice.currencyCode.ifBlank { company.currencyCode }.ifBlank { "AED" }
+        val country = invoice.countryCode.ifBlank { company.countryCode.orEmpty() }.ifBlank { "AE" }
+        val effSubtotal = invoice.effectiveSubtotal()
+        val effTax = invoice.effectiveTaxAmount()
+        val effTotal = invoice.effectiveTotal()
+        val isRefund = invoice.verificationStatus.equals("REFUNDED", ignoreCase = true) ||
+            invoice.paymentType.equals("CREDIT_NOTE", ignoreCase = true)
+        val invoiceTitlePrefix = when {
+            isRefund -> "CREDIT NOTE / REFUND ($country)"
+            country.equals("IN", ignoreCase = true) -> "INDIA GST TAX INVOICE"
+            country.equals("AE", ignoreCase = true) -> "UAE VAT TAX INVOICE"
+            country.equals("GB", ignoreCase = true) -> "UK VAT TAX INVOICE"
+            else -> "TAX INVOICE ($country)"
+        }
+        val companyLang = com.example.domain.model.AppLanguage.fromCode(company.languageCode)
         val expiryDisplay = com.example.domain.logic.SubscriptionPricingCalculator.formatSubscriptionExpiry(
             plan = uaePlan,
             expiryEpochMs = invoice.periodExpiryEpochMs.takeIf { it > 0L },
             lifetimeAccess = invoice.lifetimeAccess,
-            dateFormat = company.dateFormat
+            dateFormat = company.dateFormat,
+            language = companyLang,
+            timeZoneId = company.timeZoneId
         )
         val renewalText = when {
-            uaePlan.isTrial -> "30-Day Free Trial (No Recurring Charge)"
-            uaePlan.isLifetime -> "One-Time Payment (No Auto-Renewal)"
+            uaePlan.isTrial -> "Free Trial (No Recurring Charge)"
+            uaePlan.isLifetime -> "One-Time Payment (Never Expires)"
             uaePlan.isOneTimePayment -> "One-Time Payment (No Auto-Renewal)"
             else -> "Recurring Auto-Renew"
         }
         val periodStart = if (invoice.periodStartEpochMs > 0L) {
-            com.example.domain.model.formatCompanyDate(invoice.periodStartEpochMs, company.dateFormat)
+            com.example.domain.model.formatCompanyDate(invoice.periodStartEpochMs, company.dateFormat, companyLang, company.timeZoneId)
         } else {
-            com.example.domain.model.formatCompanyDate(invoice.issuedAtEpochMs.coerceAtLeast(System.currentTimeMillis()), company.dateFormat)
+            com.example.domain.model.formatCompanyDate(invoice.issuedAtEpochMs.coerceAtLeast(System.currentTimeMillis()), company.dateFormat, companyLang, company.timeZoneId)
         }
         val features = invoice.includedFeatures.ifEmpty {
             com.example.domain.model.UaeSubscriptionPlan.coreIncludedFeatures
+        }
+        val taxCompRows = if (invoice.taxComponents.isNotEmpty()) {
+            invoice.taxComponents.map { comp ->
+                listOf(
+                    "Tax: ${comp.name}",
+                    "${String.format(Locale.US, "%.2f", comp.ratePercent)}%",
+                    invoice.taxRuleCode,
+                    if (invoice.taxInclusive) "Inclusive" else "Exclusive",
+                    com.example.domain.model.formatMoney(comp.amount, currency)
+                )
+            }
+        } else {
+            emptyList()
         }
         val rows = listOf(
             listOf(
@@ -399,25 +434,45 @@ object ReportExporter {
                 renewalText.take(24),
                 periodStart,
                 expiryDisplay.take(22),
-                com.example.domain.model.formatMoney(invoice.totalAed, "AED")
+                com.example.domain.model.formatMoney(effTotal, currency)
             )
-        ) + features.mapIndexed { idx, feat ->
+        ) + taxCompRows + features.mapIndexed { idx, feat ->
             listOf("Included #${idx + 1}", feat.take(26), "Active", expiryDisplay.take(18), "Included")
         }
 
+        val subtitleParts = buildList {
+            add(invoice.billingName?.takeIf { it.isNotBlank() } ?: company.name)
+            invoice.customerTaxId?.takeIf { it.isNotBlank() }?.let { add("Tax ID: $it") }
+                ?: company.vatNumber?.takeIf { it.isNotBlank() }?.let { add("Tax ID: $it") }
+            add("$country/$currency")
+            add("Status: ${invoice.verificationStatus}")
+            add("Gateway: ${invoice.paymentProvider}")
+            invoice.paymentReference?.takeIf { it.isNotBlank() }?.let { add("Ref: $it") }
+            invoice.billingAddress?.takeIf { it.isNotBlank() }?.let { add("Addr: ${it.take(36)}") }
+        }
+        val summaryItems = buildList {
+            add("Subtotal ($currency)" to com.example.domain.model.formatMoney(effSubtotal, currency))
+            if (invoice.taxComponents.isNotEmpty()) {
+                invoice.taxComponents.forEach { comp ->
+                    add("${comp.name} (${String.format(Locale.US, "%.1f", comp.ratePercent)}%)" to com.example.domain.model.formatMoney(comp.amount, currency))
+                }
+            } else {
+                add(invoice.taxLabel.ifBlank { "Tax (${String.format(Locale.US, "%.1f", invoice.vatRatePercent)}%)" } to com.example.domain.model.formatMoney(effTax, currency))
+            }
+            if (invoice.discountAmount > 0.0) {
+                add("Promo ${invoice.promoCode.orEmpty()}" to "-${com.example.domain.model.formatMoney(invoice.discountAmount, currency)}")
+            }
+            add((if (isRefund) "Total Refunded" else "Total Payable ($currency)") to com.example.domain.model.formatMoney(effTotal, currency))
+            add("Expiry" to expiryDisplay)
+            add("Verification" to invoice.verificationStatus)
+        }
+
         val table = ReportTable(
-            title = "SUBSCRIPTION INVOICE • ${invoice.invoiceNumber}",
-            subtitle = "${company.name} • Status: ${invoice.verificationStatus} • Provider: ${invoice.paymentProvider}${invoice.paymentReference?.let { " • Ref: $it" }.orEmpty()}",
-            headers = listOf("Plan / Feature", "Billing Mode", "Start Date", "Expiry Date", "Amount"),
+            title = "$invoiceTitlePrefix • ${invoice.invoiceNumber}",
+            subtitle = subtitleParts.joinToString(" • "),
+            headers = listOf("Plan / Tax / Feature", "Detail", "Start Date", "Expiry Date", "Amount ($currency)"),
             rows = rows,
-            summaryItems = listOf(
-                "Subtotal (AED)" to com.example.domain.model.formatMoney(invoice.subtotalAed, "AED"),
-                "UAE VAT (${String.format(Locale.US, "%.0f", invoice.vatRatePercent)}%)" to com.example.domain.model.formatMoney(invoice.vatAmountAed, "AED"),
-                "Total Payable" to com.example.domain.model.formatMoney(invoice.totalAed, "AED"),
-                "Billing Type" to renewalText,
-                "Expiry" to expiryDisplay,
-                "Verification" to invoice.verificationStatus
-            )
+            summaryItems = summaryItems
         )
         return exportBrandedPdf(context, company, table)
     }

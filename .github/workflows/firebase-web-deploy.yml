@@ -1,0 +1,51 @@
+name: STOCKORA Web Portal & Functions Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: "Firebase targets to deploy (hosting,functions or hosting,functions,firestore:rules)"
+        required: true
+        default: "hosting,functions"
+
+jobs:
+  verify-and-deploy:
+    name: Verify & Deploy STOCKORA Web Portal + Cloud Functions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate Web Portal & Cloud Functions syntax
+        run: |
+          node -c functions/index.js
+          node --check web/countries.js
+          node --check web/invoicePdf.js
+          node --check web/app.js
+
+      - name: Install Cloud Functions dependencies
+        working-directory: functions
+        run: npm install --no-audit --no-fund
+
+      - name: Authenticate & Deploy via Firebase CLI
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          GOOGLE_APPLICATION_CREDENTIALS_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0012111168 }}
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+        run: |
+          npm install -g firebase-tools
+          if [ -n "$GOOGLE_APPLICATION_CREDENTIALS_JSON" ]; then
+            echo "$GOOGLE_APPLICATION_CREDENTIALS_JSON" > /tmp/fb-sa.json
+            export GOOGLE_APPLICATION_CREDENTIALS=/tmp/fb-sa.json
+          elif [ -z "$FIREBASE_TOKEN" ]; then
+            echo "::error::Provide FIREBASE_SERVICE_ACCOUNT_GEN_LANG_CLIENT_0012111168 or FIREBASE_TOKEN in GitHub Secrets."
+            exit 1
+          fi
+          firebase deploy --only "$DEPLOY_TARGET" --project gen-lang-client-0012111168 --non-interactive
+          rm -f /tmp/fb-sa.json

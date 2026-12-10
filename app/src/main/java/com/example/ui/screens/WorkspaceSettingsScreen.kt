@@ -37,6 +37,7 @@ import com.example.ui.viewmodel.WorkspaceSnapshot
 fun WorkspaceSettingsScreen(
     snapshot: WorkspaceSnapshot,
     isSuperAdmin: Boolean,
+    superAdminMetrics: SuperAdminPlatformMetrics? = null,
     selectedLanguage: AppLanguage,
     selectedTheme: ThemeMode,
     onLanguageChange: (AppLanguage) -> Unit,
@@ -50,6 +51,7 @@ fun WorkspaceSettingsScreen(
     onOpenDevicesSubscriptions: () -> Unit = {},
     onOpenSubscriptionPlans: () -> Unit = onOpenDevicesSubscriptions,
     onOpenDriveBackup: () -> Unit = {},
+    onRefreshSuperAdminMetrics: () -> Unit = {},
     onUpdateTenantAdmin: (String, TenantStatus, SubscriptionPlan) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onSignOut: () -> Unit
@@ -64,7 +66,9 @@ fun WorkspaceSettingsScreen(
         expiryEpochMs = company.subscriptionExpiresAtEpochMs,
         lifetimeAccess = company.lifetimeAccess,
         dateFormat = company.dateFormat,
-        language = activeLang
+        language = activeLang,
+        timeZoneId = company.timeZoneId,
+        neverExpiresLabel = strings.accessNeverExpires
     )
 
     val canManageSettings = snapshot.hasPermission(Permission.MANAGE_SETTINGS)
@@ -99,9 +103,10 @@ fun WorkspaceSettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val cCode = company.countryCode.orEmpty().ifBlank { "AE" }
                     SectionHeader(
-                        title = "UAE Subscription, Cloud Sync & Devices",
-                        subtitle = "${currentUaePlan.displayName} (${currentUaePlan.formattedPriceAed()}) • ${tenantStatus.label} • Expiry: $planExpiryText"
+                        title = "${strings.subscriptionBilling} ($cCode • ${company.currencyCode})",
+                        subtitle = "${currentUaePlan.displayName} • ${tenantStatus.label} • Expiry: $planExpiryText"
                     )
                     Button(
                         onClick = onOpenSubscriptionPlans,
@@ -113,7 +118,7 @@ fun WorkspaceSettingsScreen(
                     ) {
                         Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("UAE Plans, Checkout & Invoices", fontWeight = FontWeight.Bold)
+                        Text("${strings.pricingPlansLabel}, Checkout & Invoices", fontWeight = FontWeight.Bold)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -427,17 +432,95 @@ fun WorkspaceSettingsScreen(
     }
 
     if (showSuperAdminModal) {
+        LaunchedEffect(Unit) {
+            onRefreshSuperAdminMetrics()
+        }
+        val metrics = superAdminMetrics ?: SuperAdminPlatformMetrics.buildMetadataFallback(
+            companies = snapshot.superAdminCompanies,
+            appVersionName = com.example.BuildConfig.VERSION_NAME
+        )
         AlertDialog(
             onDismissRequest = { showSuperAdminModal = false },
-            title = { Text(strings.superAdminPortal, fontWeight = FontWeight.Bold) },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.superAdminPortal, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onRefreshSuperAdminMetrics) { Text("Refresh") }
+                }
+            },
             text = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = stockoraIndigoBannerBg(),
+                        border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.4f))
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Zero-Ledger Privacy Enforced", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Private customer ledgers stay locked unless an explicit customer-approved Support Access Grant is active.",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Global SaaS Telemetry", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            Text("Total Companies: ${metrics.totalCompanies} • Active: ${metrics.activeSubscriptions} • Trial: ${metrics.trialAccounts} • Expired: ${metrics.expiredAccounts}", style = MaterialTheme.typography.bodySmall)
+                            Text("Lifetime Plans: ${metrics.lifetimeSubscriptions} • Active Support Grants: ${metrics.activeSupportGrants}", style = MaterialTheme.typography.bodySmall)
+                            Text("Payments: ${metrics.verifiedPayments} Verified • ${metrics.pendingPayments} Pending • ${metrics.failedPayments} Failed • ${metrics.refundedPayments} Refunded", style = MaterialTheme.typography.bodySmall)
+                            Text("Portal Health: ${metrics.portalStatus} (${metrics.portalVersion}, ${metrics.queryLatencyMs}ms) • Verified Domains: ${metrics.verifiedCustomDomains}/${metrics.verifiedCustomDomains + metrics.pendingCustomDomains}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    if (metrics.countries.isNotEmpty()) {
+                        Text("Companies by Country", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        metrics.countries.forEach { cs ->
+                            Text(
+                                "${cs.countryCode}: ${cs.total} total (${cs.active} active, ${cs.trial} trial, ${cs.expired} expired/susp.)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    if (metrics.revenueByCurrency.isNotEmpty()) {
+                        Text("SaaS Revenue by Currency", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        metrics.revenueByCurrency.forEach { rv ->
+                            Text(
+                                "${rv.currencyCode}: ${formatMoney(rv.grossRevenue, rv.currencyCode)} (Tax: ${formatMoney(rv.taxCollected, rv.currencyCode)} • ${rv.paidInvoices} paid, ${rv.refundedCount} refunded)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+
+                    if (metrics.appVersions.isNotEmpty()) {
+                        Text("Application Versions (${metrics.totalRegisteredDevices} devices)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        metrics.appVersions.forEach { av ->
+                            Text("v${av.appVersion}: ${av.deviceCount} device(s) (${av.activeDevices} active)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    if (metrics.recentGrants.isNotEmpty()) {
+                        Text("Support Access Grants (${metrics.activeSupportGrants} active)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        metrics.recentGrants.take(4).forEach { gr ->
+                            Text("${gr.companyId}: ${gr.status} — ${gr.reason}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
                     Text(
                         "Platform Tenants (${snapshot.superAdminCompanies.size})",
                         style = MaterialTheme.typography.titleSmall,
@@ -461,10 +544,12 @@ fun WorkspaceSettingsScreen(
                                     expiryEpochMs = tenant.subscriptionExpiresAtEpochMs,
                                     lifetimeAccess = tenant.lifetimeAccess,
                                     dateFormat = tenant.dateFormat,
-                                    language = activeLang
+                                    language = activeLang,
+                                    timeZoneId = tenant.timeZoneId,
+                                    neverExpiresLabel = strings.accessNeverExpires
                                 )
                                 Text(tenant.name, fontWeight = FontWeight.Bold)
-                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members • ${uaePl.displayName} (${uaePl.formattedPriceAed()}) • $expLabel")
+                                Text("${IndustryType.fromRaw(tenant.industryType).label} • ${tenant.memberUids.size} members • ${uaePl.displayName} (${tenant.countryCode.orEmpty().ifBlank { "AE" }}/${tenant.currencyCode}) • $expLabel")
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TenantStatus.entries.forEach { targetStatus ->
                                         FilterChip(
@@ -500,6 +585,7 @@ private fun CompanyCustomizationDialog(
     var taxText by remember { mutableStateOf(company.taxRatePercent.toString()) }
     var vatNumber by remember { mutableStateOf(company.vatNumber.orEmpty()) }
     var dateFormat by remember { mutableStateOf(company.dateFormat ?: "yyyy-MM-dd") }
+    var timeZoneId by remember { mutableStateOf(company.timeZoneId.orEmpty().ifBlank { "Asia/Dubai" }) }
     var industry by remember { mutableStateOf(IndustryType.fromRaw(company.industryType)) }
     var accentHex by remember { mutableStateOf(company.primaryColorHex ?: "#5367D9") }
     val enabledModules = remember { mutableStateListOf<String>().apply { addAll(company.enabledModules) } }
@@ -528,9 +614,15 @@ private fun CompanyCustomizationDialog(
                     OutlinedTextField(value = taxText, onValueChange = { taxText = it }, label = { Text("VAT %") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = vatNumber, onValueChange = { vatNumber = it }, label = { Text("VAT ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = vatNumber, onValueChange = { vatNumber = it }, label = { Text("Tax / VAT ID") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = dateFormat, onValueChange = { dateFormat = it }, label = { Text("Date Format") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                OutlinedTextField(
+                    value = timeZoneId,
+                    onValueChange = { timeZoneId = it },
+                    label = { Text("Time Zone (e.g. Asia/Dubai, Asia/Kolkata, Europe/London)") },
+                    singleLine = true
+                )
 
                 Text("Industry Template", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -611,6 +703,7 @@ private fun CompanyCustomizationDialog(
                             taxRatePercent = (taxText.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 100.0),
                             vatNumber = vatNumber.trim().ifBlank { null },
                             dateFormat = dateFormat.trim().ifBlank { "yyyy-MM-dd" },
+                            timeZoneId = timeZoneId.trim().ifBlank { "Asia/Dubai" },
                             industryType = industry.name,
                             primaryColorHex = accentHex,
                             enabledModules = com.example.domain.logic.SubscriptionPricingCalculator.ensureCoreModulesEnabled(

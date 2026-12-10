@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Stockora</string>
     <string name="tagline">یو پلیټفارم. هر کاروبار. بشپړ کنټرول.</string>
+    <string name="subscription_billing">ګډون او پلان</string>
+    <string name="tax_invoices">مالیاتي بیلونه او کریډیټ نوټونه</string>
+    <string name="security_notice">د کارت معلومات نه خوندي کیږي. یوازې د سرور تایید شوي بیلونه.</string>
 </resources>

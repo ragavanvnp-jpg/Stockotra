@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Stockora</string>
     <string name="tagline">منصة واحدة. لكل الأعمال. تحكم كامل.</string>
+    <string name="subscription_billing">الاشتراك والخطة</string>
+    <string name="tax_invoices">الفواتير الضريبية وإشعارات الدائن</string>
+    <string name="security_notice">لا يتم حفظ بيانات البطاقة أبداً. الفوترة تتحقق عبر الخادم فقط.</string>
 </resources>

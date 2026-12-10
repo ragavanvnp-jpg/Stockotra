@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Stockora</string>
     <string name="tagline">ஒரே தளம். அனைத்து வணிகம். முழுக் கட்டுப்பாடு.</string>
+    <string name="subscription_billing">சந்தா திட்டம்</string>
+    <string name="tax_invoices">வரி இன்வாய்ஸ்கள் &amp; கடன் குறிப்புகள்</string>
+    <string name="security_notice">அட்டை விவரங்கள் சேமிக்கப்படாது. சர்வர் சரிபார்ப்பு மட்டுமே.</string>
 </resources>
