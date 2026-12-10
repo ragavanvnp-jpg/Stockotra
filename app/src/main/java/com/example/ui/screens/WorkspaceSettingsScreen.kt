@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -23,10 +22,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.logic.PinSecurity
+import com.example.domain.logic.PinStatus
 import com.example.domain.model.*
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
@@ -44,7 +43,13 @@ fun WorkspaceSettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onSaveCompanyCustomization: (CompanyDoc) -> Unit,
     onSaveMember: (CompanyMemberDoc) -> Unit,
+    onSaveStaffSecurity: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean) -> Unit = { m, _, _ -> onSaveMember(m) },
+    onUnlockOrRevokeSession: (CompanyMemberDoc, unlockPin: Boolean, revokeSession: Boolean) -> Unit = { _, _, _ -> },
+    onToggleMemberStatus: (CompanyMemberDoc, makeActive: Boolean) -> Unit = { _, _ -> },
+    onMigrateLegacyIds: () -> Unit = {},
+    onChangeOwnPin: (CompanyMemberDoc, currentPin: String?, newPin: String) -> Unit = { _, _, _ -> },
     onSetMemberPin: (CompanyMemberDoc, String, String?, List<String>) -> Unit = { _, _, _, _ -> },
+    onShowMessage: (String) -> Unit = {},
     onOpenAttendanceDashboard: () -> Unit = {},
     onOpenStaffMaster: () -> Unit = {},
     onOpenSyncMonitor: () -> Unit = {},
@@ -71,11 +76,23 @@ fun WorkspaceSettingsScreen(
         neverExpiresLabel = strings.accessNeverExpires
     )
 
-    val canManageSettings = snapshot.hasPermission(Permission.MANAGE_SETTINGS)
-    val canManageUsers = snapshot.hasPermission(Permission.MANAGE_USERS)
+    val isAdmin = snapshot.isCompanyAdmin
+    val isOwnerOrSupervisor = snapshot.isViewOnlyOwner || snapshot.isViewOnlySupervisor
+    val canViewAuditHistory = isAdmin || snapshot.isViewOnlyOwner
+    val currentUid = snapshot.userProfile?.userId
+    val nowMs = System.currentTimeMillis()
+    val legacyMissingIdCount = remember(snapshot.members) {
+        val seen = HashSet<String>()
+        snapshot.members.count { m ->
+            val norm = PinSecurity.normalizeEmployeeId(m.employeeId)
+            norm.isBlank() || !seen.add(norm)
+        }
+    }
 
     var showCustomizeCenter by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var pinDialogMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var changingOwnPinFor by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var showAuditModal by remember { mutableStateOf(false) }
     var showSuperAdminModal by remember { mutableStateOf(false) }
 
@@ -87,73 +104,83 @@ fun WorkspaceSettingsScreen(
         item {
             SectionHeader(
                 title = strings.navWorkspace,
-                subtitle = "${company.name} • ${IndustryType.fromRaw(company.industryType).label}"
+                subtitle = "${company.name} • ${IndustryType.fromRaw(company.industryType).label} • ${snapshot.activeRole.label}"
             )
         }
 
-        // Enterprise Cloud, Sync, Devices, Plan & Encrypted Drive Backup
-        item {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f)),
-                shadowElevation = 2.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Enterprise Cloud, Sync, Devices, Plan & Encrypted Drive Backup (Admin & Owner View-Only)
+        if (isAdmin || snapshot.isViewOnlyOwner) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, IndigoBlue.copy(alpha = 0.45f)),
+                    shadowElevation = 2.dp
                 ) {
-                    val cCode = company.countryCode.orEmpty().ifBlank { "AE" }
-                    SectionHeader(
-                        title = "${strings.subscriptionBilling} ($cCode • ${company.currencyCode})",
-                        subtitle = "${currentUaePlan.displayName} • ${tenantStatus.label} • Expiry: $planExpiryText"
-                    )
-                    Button(
-                        onClick = onOpenSubscriptionPlans,
-                        colors = ButtonDefaults.buttonColors(containerColor = IndigoBlue, contentColor = Color.White),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("workspace_uae_plans_button")
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("${strings.pricingPlansLabel}, Checkout & Invoices", fontWeight = FontWeight.Bold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onOpenSyncMonitor,
-                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_sync_monitor_button")
-                        ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.syncMonitor, maxLines = 1)
+                        val cCode = company.countryCode.orEmpty().ifBlank { "AE" }
+                        SectionHeader(
+                            title = "${strings.subscriptionBilling} ($cCode • ${company.currencyCode})",
+                            subtitle = "${currentUaePlan.displayName} • ${tenantStatus.label} • Expiry: $planExpiryText"
+                        )
+                        if (isAdmin) {
+                            Button(
+                                onClick = onOpenSubscriptionPlans,
+                                colors = ButtonDefaults.buttonColors(containerColor = IndigoBlue, contentColor = Color.White),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("workspace_uae_plans_button")
+                            ) {
+                                Icon(Icons.Default.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${strings.pricingPlansLabel}, Checkout & Invoices", fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onOpenSyncMonitor,
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_sync_monitor_button")
+                                ) {
+                                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.syncMonitor, maxLines = 1)
+                                }
+                                FilledTonalButton(
+                                    onClick = onOpenDevicesSubscriptions,
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_devices_plan_button")
+                                ) {
+                                    Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Devices & Web", maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onOpenDriveBackup,
+                                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("workspace_drive_backup_button")
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.driveBackup)
+                            }
+                        } else {
+                            Text(
+                                text = "Company Owner View-Only Access: Subscription, tax & company configuration details are visible in read-only mode.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        FilledTonalButton(
-                            onClick = onOpenDevicesSubscriptions,
-                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("workspace_devices_plan_button")
-                        ) {
-                            Icon(Icons.Default.Devices, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Devices & Web", maxLines = 1)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onOpenDriveBackup,
-                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("workspace_drive_backup_button")
-                    ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.driveBackup)
                     }
                 }
             }
         }
 
-        // Personal Multilingual & Theme Preferences
+        // Personal Multilingual & Theme Preferences (All roles)
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -217,143 +244,269 @@ fun WorkspaceSettingsScreen(
             }
         }
 
-        // Company Customization Center
+        // Company Customization Center (Admin only + Owner view-only summary)
+        if (isAdmin || snapshot.isViewOnlyOwner) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                    shadowElevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SectionHeader(
+                            title = strings.companyCustomization,
+                            subtitle = "Branding, currency (${company.currencyCode}), VAT (${company.taxRatePercent}%), and ${company.enabledModules.size} active modules"
+                        )
+                        if (isAdmin) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { showCustomizeCenter = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("open_company_customization_button")
+                                ) {
+                                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Configure")
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenCreateWorkspace,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.createWorkspace)
+                                }
+                            }
+                        } else {
+                            company.companyAddress?.takeIf { it.isNotBlank() }?.let { addr ->
+                                Text("Address: $addr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            company.vatNumber?.takeIf { it.isNotBlank() }?.let { trn ->
+                                Text("VAT / Tax ID: $trn", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Settings -> Users & Role Security
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                shadowElevation = 2.dp
+                shadowElevation = 2.dp,
+                modifier = Modifier.testTag("settings_users_role_security_card")
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    SectionHeader(
-                        title = strings.companyCustomization,
-                        subtitle = "Branding, currency (${company.currencyCode}), VAT (${company.taxRatePercent}%), and ${company.enabledModules.size} active modules"
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (canManageSettings) {
-                            Button(
-                                onClick = { showCustomizeCenter = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("open_company_customization_button")
+                    if (isAdmin || isOwnerOrSupervisor) {
+                        SectionHeader(
+                            title = "Users & Role Security",
+                            subtitle = "${snapshot.members.size} user(s) • ${snapshot.members.count { PinSecurity.getPinStatus(it, nowMs) == PinStatus.PIN_SET }} PIN set",
+                            actionLabel = if (isAdmin) "+ Add User" else null,
+                            onAction = if (isAdmin) {
+                                {
+                                    editingMember = CompanyMemberDoc(
+                                        companyId = company.id,
+                                        role = CompanyRole.STAFF.name,
+                                        permissions = Permission.defaultsFor(CompanyRole.STAFF)
+                                    )
+                                }
+                            } else null
+                        )
+
+                        if (isAdmin && legacyMissingIdCount > 0) {
+                            OutlinedButton(
+                                onClick = onMigrateLegacyIds,
+                                modifier = Modifier.fillMaxWidth().testTag("settings_migrate_ids_button")
                             ) {
-                                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Upgrade, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Configure")
+                                Text("Assign Unique Employee IDs ($legacyMissingIdCount legacy)")
+                            }
+                        }
+
+                        snapshot.members.forEach { member ->
+                            val pinStatus = PinSecurity.getPinStatus(member, nowMs)
+                            val isActive = member.isCurrentlyActive()
+                            val roleLabel = CompanyRole.fromRaw(member.role).label
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${member.displayName} | ${member.employeeId?.takeIf { it.isNotBlank() } ?: "NO ID"}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "$roleLabel | ${pinStatus.label} | ${if (isActive) "ACTIVE" else "INACTIVE"}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            StatusPill(
+                                                text = pinStatus.label,
+                                                containerColor = when (pinStatus) {
+                                                    PinStatus.LOCKED -> stockoraDangerBg()
+                                                    PinStatus.NO_PIN -> stockoraWarningBg()
+                                                    PinStatus.PIN_SET -> stockoraSuccessBg()
+                                                },
+                                                contentColor = when (pinStatus) {
+                                                    PinStatus.LOCKED -> stockoraDangerColor()
+                                                    PinStatus.NO_PIN -> stockoraWarningColor()
+                                                    PinStatus.PIN_SET -> stockoraSuccessColor()
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (isAdmin) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            TextButton(onClick = { pinDialogMember = member }) {
+                                                Text(if (pinStatus == PinStatus.NO_PIN) "Create PIN" else "Reset PIN")
+                                            }
+                                            TextButton(onClick = { editingMember = member }) {
+                                                Text("Edit User")
+                                            }
+                                            if (pinStatus == PinStatus.LOCKED || member.failedPinAttempts > 0) {
+                                                TextButton(onClick = { onUnlockOrRevokeSession(member, true, false) }) {
+                                                    Text("Unlock", color = stockoraHighlightTextColor())
+                                                }
+                                            }
+                                            if (member.userId != currentUid) {
+                                                TextButton(onClick = { onToggleMemberStatus(member, !isActive) }) {
+                                                    Text(
+                                                        if (isActive) "Deactivate" else "Activate",
+                                                        color = if (isActive) stockoraDangerColor() else stockoraSuccessColor()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        snapshot.activeMember?.let { me ->
+                            OutlinedButton(
+                                onClick = { changingOwnPinFor = me },
+                                modifier = Modifier.fillMaxWidth().testTag("settings_change_own_pin_button")
+                            ) {
+                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Change My PIN")
+                            }
+                        }
+                        if (snapshot.canViewAllStaffSelfies && snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
+                            OutlinedButton(onClick = onOpenAttendanceDashboard, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.Groups, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Attendance & Shift Configurator")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenStaffMaster,
+                            modifier = Modifier.fillMaxWidth().testTag("open_users_role_security_button")
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Manage Users, Roles & Login History")
+                        }
+                    } else {
+                        // Staff / Operational Member scoped view (cannot access Admin user management)
+                        SectionHeader(
+                            title = "My Account & PIN Security",
+                            subtitle = "Operational Role: ${snapshot.activeRole.label}"
+                        )
+                        snapshot.activeMember?.let { me ->
+                            val myPinStatus = PinSecurity.getPinStatus(me, nowMs)
+                            Text(
+                                text = "${me.displayName} | ${me.employeeId ?: "No Employee ID"} | ${myPinStatus.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Button(
+                                onClick = { changingOwnPinFor = me },
+                                modifier = Modifier.fillMaxWidth().testTag("staff_change_own_pin_button")
+                            ) {
+                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Change My PIN")
                             }
                         }
                         OutlinedButton(
-                            onClick = onOpenCreateWorkspace,
+                            onClick = onOpenStaffMaster,
+                            modifier = Modifier.fillMaxWidth().testTag("staff_login_history_button")
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("View My Security & Login History")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Audit Trail (Admin & Owner) & Super Admin Portal
+        if (canViewAuditHistory || isSuperAdmin) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (canViewAuditHistory) {
+                        OutlinedButton(
+                            onClick = { showAuditModal = true },
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_audit_history_button")
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("${strings.auditHistory} (${snapshot.auditLogs.size})")
+                        }
+                    }
+                    if (isSuperAdmin) {
+                        Button(
+                            onClick = { showSuperAdminModal = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isStockoraLightTheme()) RoyalNavy else IndigoBlue,
+                                contentColor = Color.White
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
+                                .testTag("super_admin_portal_button")
                         ) {
-                            Icon(Icons.Default.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(strings.createWorkspace)
+                            Text("Super Admin")
                         }
-                    }
-                }
-            }
-        }
-
-        // Users & Role Management
-        item {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                shadowElevation = 2.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SectionHeader(
-                        title = strings.rolesAndSecurity,
-                        subtitle = "${snapshot.members.size} team member(s)",
-                        actionLabel = if (canManageUsers) "+ Add User" else null,
-                        onAction = if (canManageUsers) {
-                            { editingMember = CompanyMemberDoc(companyId = company.id, role = CompanyRole.STAFF.name, permissions = Permission.defaultsFor(CompanyRole.STAFF)) }
-                        } else null
-                    )
-                    snapshot.members.forEach { member ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = canManageUsers) { editingMember = member }
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(member.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                val pinLabel = if (!member.pinHash.isNullOrBlank()) "PIN ✓" else "No PIN"
-                                Text(
-                                    "${CompanyRole.fromRaw(member.role).label} • ${member.permissions.size} perms • $pinLabel",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            StatusPill(
-                                text = if (member.active) "ACTIVE" else "DISABLED",
-                                containerColor = if (member.active) stockoraSuccessBg() else stockoraDangerBg(),
-                                contentColor = if (member.active) stockoraSuccessColor() else stockoraDangerColor()
-                            )
-                        }
-                    }
-                    if (snapshot.canViewAllStaffSelfies && snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
-                        OutlinedButton(onClick = onOpenAttendanceDashboard, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Groups, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open Attendance & Shift Configurator")
-                        }
-                    }
-                    if (snapshot.isModuleEnabled(SaasModule.STAFF_MASTER)) {
-                        FilledTonalButton(onClick = onOpenStaffMaster, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Badge, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open Staff Master & PIN Security")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Audit Trail & Super Admin Portal
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showAuditModal = true },
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${strings.auditHistory} (${snapshot.auditLogs.size})")
-                }
-                if (isSuperAdmin) {
-                    Button(
-                        onClick = { showSuperAdminModal = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isStockoraLightTheme()) RoyalNavy else IndigoBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("super_admin_portal_button")
-                    ) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Super Admin")
                     }
                 }
             }
@@ -388,17 +541,38 @@ fun WorkspaceSettingsScreen(
     }
 
     editingMember?.let { initial ->
-        MemberRoleEditorDialog(
+        UserSecurityEditorDialog(
+            companyId = company.id,
             initial = initial,
+            existingMembers = snapshot.members,
             shifts = snapshot.shiftConfigs,
+            vehicles = snapshot.vehicles,
             onDismiss = { editingMember = null },
-            onSave = { m, rawPin, shiftId, mods ->
+            onSave = { updated, rawPin, forceChange ->
                 editingMember = null
-                onSaveMember(m.copy(assignedShiftId = shiftId, assignedModules = mods))
-                if (rawPin.length in 4..8 && rawPin.all { it.isDigit() }) {
-                    onSetMemberPin(m, rawPin, shiftId, mods)
-                }
+                onSaveStaffSecurity(updated, rawPin, forceChange)
+            },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    pinDialogMember?.let { target ->
+        AdminPinSetResetDialog(
+            member = target,
+            onDismiss = { pinDialogMember = null },
+            onSavePin = { newPin, forceChange ->
+                onSaveStaffSecurity(target, newPin, forceChange)
+                pinDialogMember = null
             }
+        )
+    }
+
+    changingOwnPinFor?.let { me ->
+        ForcePinChangeDialog(
+            member = me,
+            isForced = false,
+            onDismiss = { changingOwnPinFor = null },
+            onChangePin = { cur, next -> onChangeOwnPin(me, cur, next) }
         )
     }
 
@@ -718,123 +892,3 @@ private fun CompanyCustomizationDialog(
     )
 }
 
-@Composable
-private fun MemberRoleEditorDialog(
-    initial: CompanyMemberDoc,
-    shifts: List<ShiftConfigDoc>,
-    onDismiss: () -> Unit,
-    onSave: (CompanyMemberDoc, String, String?, List<String>) -> Unit
-) {
-    var userId by remember { mutableStateOf(initial.userId) }
-    var displayName by remember { mutableStateOf(initial.displayName) }
-    var email by remember { mutableStateOf(initial.email.orEmpty()) }
-    var role by remember { mutableStateOf(CompanyRole.fromRaw(initial.role)) }
-    var active by remember { mutableStateOf(initial.active) }
-    var newPin by remember { mutableStateOf("") }
-    var selectedShiftId by remember { mutableStateOf(initial.assignedShiftId) }
-    val perms = remember { mutableStateListOf<String>().apply { addAll(initial.permissions) } }
-    val assignedMods = remember { mutableStateListOf<String>().apply { addAll(initial.assignedModules) } }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("User & Role Security", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = userId,
-                    onValueChange = { userId = it },
-                    enabled = initial.userId.isBlank(),
-                    label = { Text("Firebase User UID *") },
-                    singleLine = true
-                )
-                OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display Name *") }, singleLine = true)
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true)
-
-                Text("Role Template (Owner = Monitoring View-Only on v2 Ops)", style = MaterialTheme.typography.labelLarge)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CompanyRole.entries.forEach { r ->
-                        FilterChip(
-                            selected = role == r,
-                            onClick = {
-                                role = r
-                                perms.clear()
-                                perms.addAll(Permission.defaultsFor(r))
-                            },
-                            label = { Text(r.label) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = { newPin = it.filter { ch -> ch.isDigit() }.take(8) },
-                    label = { Text(if (initial.pinHash.isNullOrBlank()) "Set Attendance PIN (4-8 digits)" else "Reset Attendance PIN (leave blank to keep)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true
-                )
-
-                if (shifts.isNotEmpty()) {
-                    Text("Assigned Shift", style = MaterialTheme.typography.labelLarge)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        shifts.forEach { s ->
-                            FilterChip(
-                                selected = selectedShiftId == s.id,
-                                onClick = { selectedShiftId = s.id },
-                                label = { Text(s.name) }
-                            )
-                        }
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = active, onCheckedChange = { active = it })
-                    Spacer(Modifier.width(8.dp))
-                    Text("Account Active")
-                }
-
-                Text("Granular Permissions", style = MaterialTheme.typography.labelLarge)
-                Permission.entries.forEach { p ->
-                    val checked = p.name in perms
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { on ->
-                                if (on && !checked) perms.add(p.name)
-                                else if (!on) perms.remove(p.name)
-                            }
-                        )
-                        Text(p.label, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = userId.trim().isNotBlank() && displayName.trim().isNotBlank() && (newPin.isEmpty() || newPin.length in 4..8),
-                onClick = {
-                    onSave(
-                        initial.copy(
-                            userId = userId.trim(),
-                            displayName = displayName.trim(),
-                            email = email.trim().ifBlank { null },
-                            role = role.name,
-                            active = active,
-                            permissions = perms.toList()
-                        ),
-                        newPin,
-                        selectedShiftId,
-                        assignedMods.toList()
-                    )
-                }
-            ) { Text("Save Member") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}

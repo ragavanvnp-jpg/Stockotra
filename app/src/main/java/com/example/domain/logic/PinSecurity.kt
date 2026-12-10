@@ -7,6 +7,12 @@ import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
+enum class PinStatus(val label: String) {
+    PIN_SET("PIN SET"),
+    NO_PIN("NO PIN"),
+    LOCKED("LOCKED")
+}
+
 data class PinAttemptEvaluation(
     val allowed: Boolean,
     val pinMatched: Boolean,
@@ -20,8 +26,10 @@ object PinSecurity {
     private const val PBKDF2_PREFIX = "pbkdf2"
     private const val PBKDF2_ITERATIONS = 12000
     private const val PBKDF2_KEY_LEN_BITS = 256
+    private const val EMP_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
     const val MAX_FAILED_ATTEMPTS = 5
     const val LOCKOUT_DURATION_MS = 15L * 60L * 1000L
+    const val PIN_SESSION_TTL_MS = 12L * 60L * 60L * 1000L
 
     fun generateSalt(): String {
         val bytes = ByteArray(16)
@@ -29,9 +37,69 @@ object PinSecurity {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    fun generateMemberUid(): String {
+        val bytes = ByteArray(6)
+        secureRandom.nextBytes(bytes)
+        return "usr_${bytes.joinToString("") { "%02x".format(it) }}"
+    }
+
+    fun normalizeEmployeeId(rawId: String?): String =
+        rawId.orEmpty().trim().uppercase().replace(Regex("[^A-Z0-9_-]"), "").take(32)
+
+    fun generateGlobalEmployeeId(
+        companyId: String,
+        existingMembers: List<CompanyMemberDoc> = emptyList()
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(companyId.toByteArray(Charsets.UTF_8))
+        val compCode = digest.take(2).joinToString("") { "%02X".format(it) }.take(3)
+        val used = existingMembers.mapNotNull { it.employeeId?.trim()?.uppercase() }.toHashSet()
+        repeat(16) {
+            val bytes = ByteArray(4)
+            secureRandom.nextBytes(bytes)
+            val suffix = bytes.joinToString("") { b ->
+                val idx = (b.toInt() and 0xFF) % EMP_ALPHABET.length
+                EMP_ALPHABET[idx].toString()
+            }
+            val candidate = "STK-$compCode-$suffix"
+            if (candidate !in used) return candidate
+        }
+        val fallbackBytes = ByteArray(3)
+        secureRandom.nextBytes(fallbackBytes)
+        return "STK-$compCode-${fallbackBytes.joinToString("") { "%02X".format(it) }}"
+    }
+
+    fun getPinStatus(
+        member: CompanyMemberDoc,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): PinStatus {
+        val lockedUntil = member.lockedUntilEpochMs
+        if (lockedUntil != null && lockedUntil > nowEpochMs) {
+            return PinStatus.LOCKED
+        }
+        return if (!member.pinHash.isNullOrBlank() && !member.pinSalt.isNullOrBlank()) {
+            PinStatus.PIN_SET
+        } else {
+            PinStatus.NO_PIN
+        }
+    }
+
+    fun isSessionExpired(
+        sessionExpiresAtEpochMs: Long?,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): Boolean = sessionExpiresAtEpochMs != null && sessionExpiresAtEpochMs > 0L && nowEpochMs > sessionExpiresAtEpochMs
+
     fun isValidPinFormat(pin: String): Boolean {
         val clean = pin.trim()
         return clean.length in 4..8 && clean.all { it.isDigit() }
+    }
+
+    fun validateNewPinWithConfirmation(pin: String, confirmPin: String): String? {
+        val cleanPin = pin.trim()
+        val cleanConfirm = confirmPin.trim()
+        if (!isValidPinFormat(cleanPin)) return "PIN must be 4 to 8 numeric digits."
+        if (cleanPin != cleanConfirm) return "PIN and Confirm PIN do not match."
+        return null
     }
 
     /**
@@ -44,7 +112,7 @@ object PinSecurity {
             "PIN must be 4 to 8 digits."
         }
         val spec = PBEKeySpec(
-            pin.toCharArray(),
+            clean.toCharArray(),
             salt.toByteArray(Charsets.UTF_8),
             PBKDF2_ITERATIONS,
             PBKDF2_KEY_LEN_BITS
@@ -69,13 +137,14 @@ object PinSecurity {
     }
 
     fun verifyPin(pin: String, storedHash: String?, storedSalt: String?): Boolean {
+        val cleanPin = pin.trim()
         if (storedHash.isNullOrBlank() || storedSalt.isNullOrBlank()) return false
-        if (pin.length !in 4..8 || !pin.all { it.isDigit() }) return false
+        if (cleanPin.length !in 4..8 || !cleanPin.all { it.isDigit() }) return false
         return if (storedHash.startsWith("$PBKDF2_PREFIX$")) {
             val parts = storedHash.split("$")
             val iterations = parts.getOrNull(1)?.toIntOrNull() ?: return false
             val expectedHex = parts.getOrNull(2)?.takeIf { it.isNotBlank() } ?: return false
-            val spec = PBEKeySpec(pin.toCharArray(), storedSalt.toByteArray(Charsets.UTF_8), iterations, PBKDF2_KEY_LEN_BITS)
+            val spec = PBEKeySpec(cleanPin.toCharArray(), storedSalt.toByteArray(Charsets.UTF_8), iterations, PBKDF2_KEY_LEN_BITS)
             try {
                 val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                 val computedHex = factory.generateSecret(spec).encoded.joinToString("") { "%02x".format(it) }
@@ -84,7 +153,7 @@ object PinSecurity {
                 spec.clearPassword()
             }
         } else {
-            val computedLegacy = hashLegacySha256(pin, storedSalt)
+            val computedLegacy = hashLegacySha256(cleanPin, storedSalt)
             constantTimeEquals(computedLegacy, storedHash)
         }
     }
@@ -101,7 +170,7 @@ object PinSecurity {
                 pinMatched = false,
                 updatedFailedAttempts = member.failedPinAttempts,
                 lockedUntilEpochMs = member.lockedUntilEpochMs,
-                message = "Staff account is ${status.label}. Contact your Company Admin."
+                message = "Account is ${status.label}. Contact your Company Admin."
             )
         }
         val lockedUntil = member.lockedUntilEpochMs
@@ -112,7 +181,7 @@ object PinSecurity {
                 pinMatched = false,
                 updatedFailedAttempts = member.failedPinAttempts,
                 lockedUntilEpochMs = lockedUntil,
-                message = "PIN locked after repeated failed attempts. Try again in ~$minsLeft min or ask Admin to unlock."
+                message = "Account temporarily locked after repeated incorrect attempts. Try again in ~$minsLeft min or contact your Company Admin."
             )
         }
         if (member.pinHash.isNullOrBlank() || member.pinSalt.isNullOrBlank()) {
@@ -131,7 +200,7 @@ object PinSecurity {
                 pinMatched = true,
                 updatedFailedAttempts = 0,
                 lockedUntilEpochMs = null,
-                message = if (member.forcePinChange) "PIN verified. Password/PIN change required." else "PIN verified."
+                message = if (member.forcePinChange) "PIN verified. PIN update required." else "PIN verified."
             )
         }
         val baseFailures = if (lockedUntil != null && lockedUntil <= nowEpochMs) 0 else member.failedPinAttempts

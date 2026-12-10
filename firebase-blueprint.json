@@ -91,6 +91,7 @@
         "forcePinChange": { "type": "boolean" },
         "lastLoginEpochMs": { "type": "integer" },
         "activeSessionId": { "type": "string" },
+        "sessionExpiresAtEpochMs": { "type": "integer" },
         "notes": { "type": "string" },
         "memberUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },

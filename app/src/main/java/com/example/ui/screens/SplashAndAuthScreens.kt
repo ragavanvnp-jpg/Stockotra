@@ -132,6 +132,7 @@ fun StockoraSplashScreen(onFinished: () -> Unit) {
 fun AuthScreen(
     selectedLanguage: AppLanguage,
     onLanguageSelected: (AppLanguage) -> Unit,
+    sessionNotice: String? = null,
     onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
@@ -342,6 +343,22 @@ fun AuthScreen(
                 }
             }
 
+            sessionNotice?.takeIf { it.isNotBlank() }?.let { notice ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = stockoraWarningBg(),
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().testTag("auth_session_notice_card")
+                ) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = stockoraWarningColor(),
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+
             authFailure?.let { err ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -485,7 +502,7 @@ fun AuthScreen(
             ) {
                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Staff Individual PIN Login", fontWeight = FontWeight.SemiBold)
+                Text("STOCKORA Secure PIN Login", fontWeight = FontWeight.SemiBold)
             }
         }
     }

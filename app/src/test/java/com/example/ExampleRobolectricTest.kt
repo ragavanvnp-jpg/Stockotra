@@ -1315,4 +1315,96 @@ class ExampleRobolectricTest {
         val pdfFile = ReportExporter.exportSubscriptionInvoicePdf(context, company, lifetimeInvoice).getOrThrow()
         assertTrue(pdfFile.exists() && pdfFile.length() > 150)
     }
+
+    @Test
+    fun `pinSessionStore persists across restarts enforces 12h expiry and leaves Google Sign-In sessions untouched`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.ui.auth.PinSessionStore.clear(context)
+
+        val futureExpiry = System.currentTimeMillis() + 60_000L
+        com.example.ui.auth.PinSessionStore.savePinSession(
+            context = context,
+            userId = "usr_pin_staff_1",
+            companyId = "cmp_pin_1",
+            employeeId = "STK-A1B-99XY",
+            role = "STAFF",
+            expiresAtEpochMs = futureExpiry
+        )
+
+        assertTrue(com.example.ui.auth.PinSessionStore.hasPinSession(context, "usr_pin_staff_1"))
+        assertFalse(com.example.ui.auth.PinSessionStore.hasPinSession(context, "usr_google_owner"))
+        assertEquals("cmp_pin_1", com.example.ui.auth.PinSessionStore.getPinSessionCompanyId(context, "usr_pin_staff_1"))
+        assertEquals("STK-A1B-99XY", com.example.ui.auth.PinSessionStore.getPinSessionEmployeeId(context, "usr_pin_staff_1"))
+        assertFalse(com.example.ui.auth.PinSessionStore.isExpired(context, "usr_pin_staff_1", nowMs = futureExpiry - 10_000L))
+        assertTrue(com.example.ui.auth.PinSessionStore.isExpired(context, "usr_pin_staff_1", nowMs = futureExpiry + 1_000L))
+        // Google Sign-In users without PIN session never falsely report as expired PIN session
+        assertFalse(com.example.ui.auth.PinSessionStore.isExpired(context, "usr_google_owner", nowMs = futureExpiry + 999_999L))
+
+        com.example.ui.auth.PinSessionStore.clear(context)
+        assertFalse(com.example.ui.auth.PinSessionStore.hasPinSession(context, "usr_pin_staff_1"))
+    }
+
+    @Test
+    fun `room v6 cached workspace preserves multi-role members employeeIds PIN hashes and offline company isolation`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, StockoraDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.stockoraDao()
+            val salt = com.example.domain.logic.PinSecurity.generateSalt()
+            val ownerMember = com.example.domain.model.CompanyMemberDoc(
+                id = "u_own",
+                companyId = "cmp_alpha",
+                userId = "u_own",
+                displayName = "Fatima Owner",
+                role = com.example.domain.model.CompanyRole.COMPANY_OWNER.name,
+                employeeId = "STK-A11-OWN1",
+                pinHash = com.example.domain.logic.PinSecurity.hashPin("1122", salt),
+                pinSalt = salt,
+                accountStatus = "ACTIVE",
+                active = true
+            )
+            val supMember = com.example.domain.model.CompanyMemberDoc(
+                id = "u_sup",
+                companyId = "cmp_alpha",
+                userId = "u_sup",
+                displayName = "Omar Supervisor",
+                role = com.example.domain.model.CompanyRole.SUPERVISOR.name,
+                employeeId = "STK-A11-SUP2",
+                pinHash = com.example.domain.logic.PinSecurity.hashPin("3344", salt),
+                pinSalt = salt,
+                accountStatus = "ACTIVE",
+                active = true,
+                sessionExpiresAtEpochMs = 1_800_000_000_000L
+            )
+            val company = CompanyDoc(id = "cmp_alpha", name = "Alpha Logistics", ownerId = "u_own")
+            dao.upsertCachedWorkspace(
+                com.example.data.local.OfflineWorkspaceCodec.encode(
+                    userId = "u_sup",
+                    userProfile = com.example.domain.model.UserProfileDoc(userId = "u_sup", displayName = "Omar Supervisor"),
+                    companies = listOf(company),
+                    activeCompanyId = "cmp_alpha",
+                    members = listOf(ownerMember, supMember),
+                    categories = emptyList(),
+                    locations = emptyList()
+                )
+            )
+            val entity = dao.getCachedWorkspace("u_sup")!!
+            val decoded = com.example.data.local.OfflineWorkspaceCodec.decode(entity)
+            assertEquals("cmp_alpha", decoded.activeCompanyId)
+            assertEquals(2, decoded.members.size)
+            val decodedSup = decoded.members.first { it.userId == "u_sup" }
+            assertEquals("STK-A11-SUP2", decodedSup.employeeId)
+            assertEquals(com.example.domain.model.CompanyRole.SUPERVISOR.name, decodedSup.role)
+            assertEquals("ACTIVE", decodedSup.accountStatus)
+            assertTrue(decodedSup.active)
+            assertNull(decodedSup.pinHash)
+            assertTrue(com.example.domain.logic.PinSecurity.verifyPin("3344", supMember.pinHash, supMember.pinSalt))
+            assertFalse(supMember.pinHash.orEmpty().contains("3344"))
+        } finally {
+            db.close()
+        }
+    }
 }
+

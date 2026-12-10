@@ -28,7 +28,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -50,6 +53,7 @@ import com.example.domain.logic.LocationTransferDirection
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TransactionType
+import com.example.ui.auth.PinSessionStore
 import com.example.ui.auth.configureAppCheck
 import com.example.ui.auth.signOut
 import com.example.ui.components.EmptyStateView
@@ -198,7 +202,10 @@ fun StockoraRootApp() {
         }
     }
 
+    val rootScope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showSplash by remember { mutableStateOf(true) }
+    var sessionNotice by remember { mutableStateOf<String?>(null) }
     var currentUser by remember(firebaseAuth) {
         mutableStateOf<FirebaseUser?>(runCatching { firebaseAuth?.currentUser }.getOrNull())
     }
@@ -212,6 +219,32 @@ fun StockoraRootApp() {
             runCatching { firebaseAuth.addAuthStateListener(listener) }
             onDispose { runCatching { firebaseAuth.removeAuthStateListener(listener) } }
         }
+    }
+
+    LaunchedEffect(currentUser?.uid) {
+        val uid = currentUser?.uid ?: return@LaunchedEffect
+        while (currentUser?.uid == uid) {
+            if (PinSessionStore.isExpired(context, uid)) {
+                sessionNotice = "Your PIN session expired. Please sign in again."
+                signOut(null, rootScope, context = context)
+                break
+            }
+            delay(60_000L)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, currentUser?.uid) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val uid = currentUser?.uid
+                if (uid != null && PinSessionStore.isExpired(context, uid)) {
+                    sessionNotice = "Your PIN session expired. Please sign in again."
+                    signOut(null, rootScope, context = context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (showSplash) {
@@ -232,7 +265,9 @@ fun StockoraRootApp() {
                 AuthScreen(
                     selectedLanguage = preAuthLanguage,
                     onLanguageSelected = { preAuthLanguage = it },
+                    sessionNotice = sessionNotice,
                     onAuthSuccess = {
+                        sessionNotice = null
                         currentUser = runCatching {
                             (firebaseAuth ?: safeResolveFirebaseAuth(context))?.currentUser
                         }.getOrNull()
@@ -248,7 +283,8 @@ fun StockoraRootApp() {
                 currentUserDisplayName = user.displayName ?: user.email?.substringBefore("@") ?: "Business User",
                 fallbackLanguage = preAuthLanguage,
                 themeMode = savedThemeMode,
-                useDarkTheme = useDarkTheme
+                useDarkTheme = useDarkTheme,
+                onPinSessionExpired = { reason -> sessionNotice = reason }
             )
         }
     }
@@ -261,7 +297,8 @@ private fun AuthenticatedWorkspaceShell(
     currentUserDisplayName: String,
     fallbackLanguage: AppLanguage,
     themeMode: ThemeMode,
-    useDarkTheme: Boolean
+    useDarkTheme: Boolean,
+    onPinSessionExpired: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -322,7 +359,7 @@ private fun AuthenticatedWorkspaceShell(
                             actionLabel = "Retry Startup",
                             onAction = { dependencyRetryNonce += 1 }
                         )
-                        TextButton(onClick = { signOut(credentialManager, scope) }) {
+                        TextButton(onClick = { signOut(credentialManager, scope, context = context) }) {
                             Text("Sign Out")
                         }
                         StartupDiagnosticsLogCard(diagnosticsReport)
@@ -565,7 +602,7 @@ private fun AuthenticatedWorkspaceShell(
                                         Text("Continue Offline")
                                     }
                                     TextButton(
-                                        onClick = { signOut(credentialManager, scope) },
+                                        onClick = { signOut(credentialManager, scope, context = context) },
                                         modifier = Modifier
                                             .weight(1f)
                                             .minimumInteractiveComponentSize()
@@ -591,6 +628,28 @@ private fun AuthenticatedWorkspaceShell(
                 is UiState.Success -> {
                     val data = state.data
                     val activeMember = data.activeMember
+                    LaunchedEffect(
+                        activeMember?.active,
+                        activeMember?.accountStatus,
+                        activeMember?.activeSessionId,
+                        activeMember?.sessionExpiresAtEpochMs
+                    ) {
+                        if (PinSessionStore.hasPinSession(context, currentUserId) && activeMember != null) {
+                            val revoked = activeMember.activeSessionId == ""
+                            val expired = activeMember.sessionExpiresAtEpochMs?.let {
+                                System.currentTimeMillis() > it
+                            } == true
+                            val deactivated = !activeMember.active ||
+                                com.example.domain.model.StaffAccountStatus.fromRaw(activeMember.accountStatus) != com.example.domain.model.StaffAccountStatus.ACTIVE
+                            if (deactivated) {
+                                onPinSessionExpired("Your account has been deactivated. Contact your Company Admin.")
+                                signOut(credentialManager, scope, context = context)
+                            } else if (revoked || expired) {
+                                onPinSessionExpired("Your PIN session expired or was revoked by an Administrator.")
+                                signOut(credentialManager, scope, context = context)
+                            }
+                        }
+                    }
                     if (data.activeCompany == null) {
                         Scaffold(
                             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -637,7 +696,7 @@ private fun AuthenticatedWorkspaceShell(
                                         onAction = { showCreateWorkspaceDialog = true }
                                     )
                                     TextButton(
-                                        onClick = { signOut(credentialManager, scope) }
+                                        onClick = { signOut(credentialManager, scope, context = context) }
                                     ) {
                                         Text(localizedStrings.signOut)
                                     }
@@ -668,7 +727,7 @@ private fun AuthenticatedWorkspaceShell(
                                         actionLabel = localizedStrings.createWorkspace,
                                         onAction = { showCreateWorkspaceDialog = true }
                                     )
-                                    TextButton(onClick = { signOut(credentialManager, scope) }) {
+                                    TextButton(onClick = { signOut(credentialManager, scope, context = context) }) {
                                         Text(localizedStrings.signOut)
                                     }
                                 }
@@ -785,18 +844,29 @@ private fun AuthenticatedWorkspaceShell(
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
 
-                                        StockoraSubRoute.ATTENDANCE_DASHBOARD -> AttendanceDashboardScreen(
-                                            snapshot = data,
-                                            onBack = { activeSubRoute = null },
-                                            onSaveShift = { viewModel.saveShiftConfig(data.activeCompany, it) },
-                                            onSavePolicy = { viewModel.saveAttendancePolicy(data.activeCompany, it) },
-                                            onCorrectPunch = { punch, epoch, type, reason ->
-                                                viewModel.correctAttendancePunch(
-                                                    data.activeCompany, punch, epoch, type, reason
+                                        StockoraSubRoute.ATTENDANCE_DASHBOARD -> if (!data.canAccessAdminSettings && !data.isViewOnlyUser) {
+                                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                                EmptyStateView(
+                                                    title = "Admin / Supervisor Access Required",
+                                                    hint = "Staff accounts can use Duty Punch for attendance, while Attendance Admin Analytics is restricted.",
+                                                    actionLabel = "Back",
+                                                    onAction = { activeSubRoute = null }
                                                 )
-                                            },
-                                            onShowMessage = { viewModel.showBanner(it) }
-                                        )
+                                            }
+                                        } else {
+                                            AttendanceDashboardScreen(
+                                                snapshot = data,
+                                                onBack = { activeSubRoute = null },
+                                                onSaveShift = { viewModel.saveShiftConfig(data.activeCompany, it) },
+                                                onSavePolicy = { viewModel.saveAttendancePolicy(data.activeCompany, it) },
+                                                onCorrectPunch = { punch, epoch, type, reason ->
+                                                    viewModel.correctAttendancePunch(
+                                                        data.activeCompany, punch, epoch, type, reason
+                                                    )
+                                                },
+                                                onShowMessage = { viewModel.showBanner(it) }
+                                            )
+                                        }
 
                                         StockoraSubRoute.STAFF_MASTER -> StaffMasterScreen(
                                             snapshot = data,
@@ -818,6 +888,12 @@ private fun AuthenticatedWorkspaceShell(
                                                     unlockPin,
                                                     revokeSession
                                                 )
+                                            },
+                                            onToggleMemberStatus = { member, makeActive ->
+                                                viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive)
+                                            },
+                                            onMigrateLegacyIds = {
+                                                viewModel.migrateLegacyEmployeeIds(data.activeCompany, data.members)
                                             },
                                             onVerifyPinSession = { member, pin, cb ->
                                                 viewModel.verifyStaffPinSession(data.activeCompany, member, pin, cb)
@@ -934,7 +1010,17 @@ private fun AuthenticatedWorkspaceShell(
                                             onRetryWorkspaceConnection = { viewModel.retryWorkspaceSync() }
                                         )
 
-                                        StockoraSubRoute.DEVICES_SUBSCRIPTIONS -> DeviceSubscriptionAdminScreen(
+                                        StockoraSubRoute.DEVICES_SUBSCRIPTIONS -> if (!data.canAccessAdminSettings && !data.isViewOnlyOwner) {
+                                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                                EmptyStateView(
+                                                    title = "Admin Access Required",
+                                                    hint = "Billing, subscriptions, and device approvals are restricted to Company Administrators.",
+                                                    actionLabel = "Back",
+                                                    onAction = { activeSubRoute = null }
+                                                )
+                                            }
+                                        } else {
+                                            DeviceSubscriptionAdminScreen(
                                             snapshot = data,
                                             saasSnapshot = saasSnapshot,
                                             activeCheckoutSession = activeCheckoutSession,
@@ -1002,8 +1088,19 @@ private fun AuthenticatedWorkspaceShell(
                                             onCheckAppUpdates = { saasViewModel.checkAppUpdates() },
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
+                                        }
 
-                                        StockoraSubRoute.DRIVE_BACKUP -> DriveBackupScreen(
+                                        StockoraSubRoute.DRIVE_BACKUP -> if (!data.canAccessAdminSettings && !data.isViewOnlyOwner) {
+                                            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                                EmptyStateView(
+                                                    title = "Admin Access Required",
+                                                    hint = "Encrypted Drive backups are restricted to Company Administrators.",
+                                                    actionLabel = "Back",
+                                                    onAction = { activeSubRoute = null }
+                                                )
+                                            }
+                                        } else {
+                                            DriveBackupScreen(
                                             snapshot = data,
                                             saasSnapshot = saasSnapshot,
                                             localBackupFiles = localBackupFiles,
@@ -1037,6 +1134,7 @@ private fun AuthenticatedWorkspaceShell(
                                             onDismissRestorePreview = { saasViewModel.clearRestorePreview() },
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
+                                        }
 
                                         null -> when (currentTab) {
                                             StockoraTab.DASHBOARD -> DashboardScreen(
@@ -1150,9 +1248,36 @@ private fun AuthenticatedWorkspaceShell(
                                                 onSaveMember = { member ->
                                                     viewModel.saveMember(data.activeCompany, member)
                                                 },
+                                                onSaveStaffSecurity = { member, rawPin, forceChange ->
+                                                    viewModel.saveStaffMember(
+                                                        data.activeCompany,
+                                                        member,
+                                                        data.members,
+                                                        rawPin,
+                                                        forceChange
+                                                    )
+                                                },
+                                                onUnlockOrRevokeSession = { member, unlockPin, revokeSession ->
+                                                    viewModel.unlockOrRevokeStaffSession(
+                                                        data.activeCompany,
+                                                        member,
+                                                        unlockPin,
+                                                        revokeSession
+                                                    )
+                                                },
+                                                onToggleMemberStatus = { member, makeActive ->
+                                                    viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive)
+                                                },
+                                                onMigrateLegacyIds = {
+                                                    viewModel.migrateLegacyEmployeeIds(data.activeCompany, data.members)
+                                                },
+                                                onChangeOwnPin = { member, curPin, newPin ->
+                                                    viewModel.changeOwnPin(data.activeCompany, member, curPin, newPin)
+                                                },
                                                 onSetMemberPin = { member, rawPin, shiftId, mods ->
                                                     viewModel.setMemberPin(data.activeCompany, member, rawPin, shiftId, mods)
                                                 },
+                                                onShowMessage = { viewModel.showBanner(it) },
                                                 onOpenAttendanceDashboard = {
                                                     activeSubRoute = StockoraSubRoute.ATTENDANCE_DASHBOARD
                                                 },
@@ -1180,7 +1305,7 @@ private fun AuthenticatedWorkspaceShell(
                                                     viewModel.updateTenantAdminStatus(cid, st, pl)
                                                 },
                                                 onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
-                                                onSignOut = { signOut(credentialManager, scope) }
+                                                onSignOut = { signOut(credentialManager, scope, context = context) }
                                             )
                                         }
                                     }

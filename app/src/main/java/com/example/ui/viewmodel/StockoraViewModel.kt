@@ -97,12 +97,21 @@ data class WorkspaceSnapshot(
     val isViewOnlyOwner: Boolean
         get() = activeMember != null && activeRole == CompanyRole.COMPANY_OWNER
 
+    val isViewOnlySupervisor: Boolean
+        get() = activeMember != null && activeRole == CompanyRole.SUPERVISOR
+
+    val isViewOnlyUser: Boolean
+        get() = isViewOnlyOwner || isViewOnlySupervisor
+
     val isCompanyAdmin: Boolean
         get() = activeRole == CompanyRole.COMPANY_ADMIN ||
             (activeMember == null && activeCompany?.ownerId == userProfile?.userId)
 
+    val canAccessAdminSettings: Boolean
+        get() = isCompanyAdmin
+
     val canManagePurchasesAndSuppliers: Boolean
-        get() = !isViewOnlyOwner && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
+        get() = !isViewOnlyUser && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
 
     val canManageAttendanceAndShifts: Boolean
         get() = isCompanyAdmin
@@ -114,16 +123,16 @@ data class WorkspaceSnapshot(
         get() = isCompanyAdmin
 
     val canManageStaffMaster: Boolean
-        get() = isCompanyAdmin || (!isViewOnlyOwner && hasPermission(Permission.MANAGE_USERS))
+        get() = isCompanyAdmin
 
     val canManageVehicles: Boolean
         get() = isCompanyAdmin
 
     val canManageSalesAndCustomers: Boolean
-        get() = !isViewOnlyOwner && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
+        get() = !isViewOnlyUser && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
 
     val canOperateDeliveries: Boolean
-        get() = !isViewOnlyOwner && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
+        get() = !isViewOnlyUser && (isCompanyAdmin || hasPermission(Permission.CREATE) || hasPermission(Permission.EDIT))
 
     val canViewAllStaffSelfies: Boolean
         get() = activeRole in setOf(
@@ -143,6 +152,7 @@ data class WorkspaceSnapshot(
             if (!member.isCurrentlyActive()) return emptySet()
             val role = CompanyRole.fromRaw(member.role)
             if (role == CompanyRole.COMPANY_OWNER) return setOf(Permission.VIEW, Permission.EXPORT)
+            if (role == CompanyRole.SUPERVISOR) return setOf(Permission.VIEW, Permission.EXPORT, Permission.PRINT)
             if (role == CompanyRole.COMPANY_ADMIN) return Permission.entries.toSet()
             return member.permissions.mapNotNull { raw ->
                 Permission.entries.firstOrNull { it.name == raw }
@@ -1150,8 +1160,32 @@ class StockoraViewModel(
             _isBusy.value = true
             val res = ent.saveStaffMember(company, member, existingMembers, newRawPin, forcePinChange, currentUserDisplayName)
             _isBusy.value = false
-            res.onSuccess { _bannerMessage.value = "Staff '${member.displayName}' saved." }
-                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save staff member." }
+            res.onSuccess { empId -> _bannerMessage.value = "User '${member.displayName}' ($empId) saved." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save user." }
+        }
+    }
+
+    fun migrateLegacyEmployeeIds(company: CompanyDoc, existingMembers: List<CompanyMemberDoc>) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.migrateLegacyEmployeeIds(company, existingMembers, currentUserDisplayName)
+            _isBusy.value = false
+            res.onSuccess { count ->
+                _bannerMessage.value = if (count > 0) "Assigned globally unique Employee IDs to $count user(s)." else "All accounts already have unique Employee IDs."
+            }.onFailure { _bannerMessage.value = it.localizedMessage ?: "Migration failed." }
+        }
+    }
+
+    fun toggleMemberActiveStatus(company: CompanyDoc, member: CompanyMemberDoc, makeActive: Boolean) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            val res = ent.toggleMemberActiveStatus(company, member, makeActive, currentUserDisplayName)
+            res.onSuccess {
+                _bannerMessage.value = "${member.displayName} is now ${if (makeActive) "ACTIVE" else "INACTIVE"}."
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "Failed to update account status."
+            }
         }
     }
 

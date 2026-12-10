@@ -113,6 +113,63 @@ private fun resolveWebClientId(context: Context): String? {
     }
 }
 
+object PinSessionStore {
+    private const val PREFS = "stockora_session_prefs"
+    private const val KEY_UID = "pin_uid"
+    private const val KEY_COMPANY_ID = "pin_company_id"
+    private const val KEY_EMPLOYEE_ID = "pin_employee_id"
+    private const val KEY_ROLE = "pin_role"
+    private const val KEY_EXPIRES_AT = "pin_expires_at"
+
+    fun savePinSession(
+        context: Context,
+        userId: String,
+        companyId: String,
+        employeeId: String,
+        role: String,
+        expiresAtEpochMs: Long
+    ) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_UID, userId)
+            .putString(KEY_COMPANY_ID, companyId)
+            .putString(KEY_EMPLOYEE_ID, employeeId)
+            .putString(KEY_ROLE, role)
+            .putLong(KEY_EXPIRES_AT, expiresAtEpochMs)
+            .apply()
+    }
+
+    fun hasPinSession(context: Context, userId: String?): Boolean {
+        if (userId.isNullOrBlank()) return false
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_UID, null) == userId && prefs.getLong(KEY_EXPIRES_AT, 0L) > 0L
+    }
+
+    fun getPinSessionExpiryEpochMs(context: Context, userId: String?): Long? {
+        if (!hasPinSession(context, userId)) return null
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_EXPIRES_AT, 0L)
+            .takeIf { it > 0L }
+    }
+
+    fun getPinSessionEmployeeId(context: Context, userId: String?): String? {
+        if (!hasPinSession(context, userId)) return null
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_EMPLOYEE_ID, null)
+    }
+
+    fun getPinSessionCompanyId(context: Context, userId: String?): String? {
+        if (!hasPinSession(context, userId)) return null
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_COMPANY_ID, null)
+    }
+
+    fun isExpired(context: Context, userId: String?, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val exp = getPinSessionExpiryEpochMs(context, userId) ?: return false
+        return nowMs > exp
+    }
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager?,
@@ -129,6 +186,12 @@ fun attemptAutoSignIn(
     }
     val existingUser = runCatching { auth.currentUser }.getOrNull()
     if (existingUser != null) {
+        if (PinSessionStore.isExpired(context, existingUser.uid)) {
+            PinSessionStore.clear(context)
+            runCatching { auth.signOut() }
+            onUnauthenticated()
+            return
+        }
         AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Persisted session active")
         onAuthSuccess()
         return
@@ -166,6 +229,7 @@ fun attemptAutoSignIn(
                     }
                     val user = result.user ?: auth.currentUser
                     if (user != null) {
+                        PinSessionStore.clear(context)
                         withTimeoutOrNull(4_000L) { user.getIdToken(false).await() }
                         AuthDiagnosticLogger.recordStage(AuthStage.E_FIREBASE_SIGNIN_RESULT, "Auto sign-in succeeded")
                         AuthDiagnosticLogger.recordStage(AuthStage.F_CURRENT_USER_RETRIEVED, "Session established")
@@ -350,6 +414,7 @@ fun onGoogleSignInClicked(
                 return@launch
             }
             AuthDiagnosticLogger.recordStage(AuthStage.G_BACKEND_AUTH_STARTED, "Firebase ID token issued")
+            PinSessionStore.clear(context)
             onAuthSuccess()
         } catch (t: TimeoutCancellationException) {
             val failure = AuthFailureDetails(
@@ -552,11 +617,27 @@ private fun mapCredentialStatusError(type: String, rawMsg: String, statusCode: I
 fun signOut(
     credentialManager: CredentialManager?,
     scope: CoroutineScope,
+    context: Context? = null,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
+                if (context != null) {
+                    val activeUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                    val companyId = PinSessionStore.getPinSessionCompanyId(context, activeUid)
+                    if (!companyId.isNullOrBlank()) {
+                        runCatching {
+                            withTimeoutOrNull(2_500L) {
+                                com.example.data.remote.StockoraEnterpriseRepository.performPinSessionLogout(
+                                    Firebase.auth,
+                                    companyId
+                                )
+                            }
+                        }
+                    }
+                    PinSessionStore.clear(context)
+                }
                 credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("StockoraAuth", "Failed to clear credential state: ${e.message}")

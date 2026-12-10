@@ -40,11 +40,13 @@ import { downloadSubscriptionInvoicePdf } from "./invoicePdf.js";
 const PROJECT_ID = "gen-lang-client-0012111168";
 const DATABASE_ID = "ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500";
 const STORAGE_KEY = "stockora_web_firebase_cfg";
+const PIN_SESSION_KEY = "stockora_pin_session";
 const THEME_KEY = "stockora_web_theme";
 const LANG_KEY = "stockora_web_lang";
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 let activeLangCode = "en";
 let idleSessionTimer = null;
+let pinExpiryCheckInterval = null;
 
 const CORE_LAUNCH_FEATURES = [
   "Manual Stock Entry",
@@ -112,6 +114,9 @@ let state = {
   subscriptionInvoices: [],
   checkoutSessions: [],
   paymentHistory: [],
+  members: [],
+  staffSecurityEvents: [],
+  auditLogs: [],
 };
 
 const el = (id) => document.getElementById(id);
@@ -157,15 +162,94 @@ function getMemberUids() {
 function isWriteRestricted() {
   if (!activeCompany) return true;
   if (["EXPIRED", "SUSPENDED", "CANCELLED"].includes(activeCompany.status)) return true;
-  if (currentMember && currentMember.role === "COMPANY_OWNER") return true;
+  if (currentMember && ["COMPANY_OWNER", "SUPERVISOR"].includes(currentMember.role)) return true;
   if (!currentMember && activeCompany.ownerId === currentUser?.uid) return false;
   return false;
+}
+
+function isViewOnlyOwner() {
+  return Boolean(currentMember && currentMember.role === "COMPANY_OWNER");
+}
+
+function isViewOnlySupervisor() {
+  return Boolean(currentMember && currentMember.role === "SUPERVISOR");
+}
+
+function isStaffRole() {
+  return Boolean(currentMember && currentMember.role === "STAFF");
+}
+
+function canViewAuditLogs() {
+  return isAdminUser() || isViewOnlyOwner();
 }
 
 function isAdminUser() {
   if (!activeCompany || !currentUser) return false;
   if (currentMember) return currentMember.role === "COMPANY_ADMIN" && currentMember.active !== false;
   return activeCompany.ownerId === currentUser.uid;
+}
+
+function saveWebPinSession({ uid, companyId, employeeId, role, expiresAtEpochMs }) {
+  try {
+    localStorage.setItem(PIN_SESSION_KEY, JSON.stringify({
+      uid, companyId, employeeId, role, expiresAtEpochMs: Number(expiresAtEpochMs || 0),
+    }));
+  } catch (_) {}
+}
+
+function getWebPinSession(uid = null) {
+  try {
+    const raw = localStorage.getItem(PIN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (uid && parsed.uid !== uid) return null;
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function clearWebPinSession() {
+  try {
+    localStorage.removeItem(PIN_SESSION_KEY);
+  } catch (_) {}
+}
+
+function isWebPinSessionExpired(uid) {
+  const sess = getWebPinSession(uid);
+  if (!sess || !sess.expiresAtEpochMs) return false;
+  return Date.now() > Number(sess.expiresAtEpochMs);
+}
+
+async function performWebLogout(noticeMsg = null) {
+  if (!auth) return;
+  try {
+    const sess = getWebPinSession(currentUser?.uid);
+    if (currentUser && sess?.companyId) {
+      await callBillingFunction("logoutPinSession", { companyId: sess.companyId }).catch(() => {});
+    }
+  } catch (_) {}
+  clearWebPinSession();
+  await signOut(auth);
+  if (noticeMsg) {
+    el("authStatus").textContent = noticeMsg;
+    showToast(noticeMsg, true);
+  }
+}
+
+function computePinStatus(member, nowMs = Date.now()) {
+  if (member?.lockedUntilEpochMs && Number(member.lockedUntilEpochMs) > nowMs) return "LOCKED";
+  if (member?.pinHash) return "PIN SET";
+  return "NO PIN";
+}
+
+function generateGlobalEmployeeIdCandidate() {
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let suffix = "";
+  for (let i = 0; i < 6; i += 1) suffix += alphabet[bytes[i] % alphabet.length];
+  return `STK-${suffix}`;
 }
 
 function initThemeToggle() {
@@ -358,6 +442,10 @@ async function tryInitFirebase(cfg) {
   onAuthStateChanged(auth, async (user) => {
     currentUser = user;
     clearCompanyListeners();
+    if (pinExpiryCheckInterval) {
+      clearInterval(pinExpiryCheckInterval);
+      pinExpiryCheckInterval = null;
+    }
     if (companiesListUnsub) {
       companiesListUnsub();
       companiesListUnsub = null;
@@ -374,6 +462,17 @@ async function tryInitFirebase(cfg) {
       companies = [];
       return;
     }
+
+    if (isWebPinSessionExpired(user.uid)) {
+      await performWebLogout("Your PIN session expired after 12 hours. Please sign in again.");
+      return;
+    }
+
+    pinExpiryCheckInterval = setInterval(() => {
+      if (currentUser && isWebPinSessionExpired(currentUser.uid)) {
+        performWebLogout("Your PIN session expired. Please sign in again.");
+      }
+    }, 60_000);
 
     el("authPortalMain").classList.add("hidden");
     el("appPortalShell").classList.remove("hidden");
@@ -478,13 +577,35 @@ async function attachCompanyRealtime(company) {
     customers: [], suppliers: [], purchaseOrders: [], salesOrders: [], deliveries: [],
     devices: [], supportGrants: [], customDomains: [], announcements: [], subscriptions: [],
     subscriptionInvoices: [], checkoutSessions: [], paymentHistory: [],
+    members: [], staffSecurityEvents: [], auditLogs: [],
   };
 
   const memberSnap = await getDoc(doc(db, `companies/${company.id}/members`, currentUser.uid)).catch(() => null);
   currentMember = memberSnap && memberSnap.exists() ? memberSnap.data() : null;
   renderCompanyHeader();
   renderBillingTab();
+  renderUsersAndRoleSecurity();
   switchWorkspaceTab("overview");
+
+  // Live watch own member doc for immediate deactivation / PIN session revocation / expiry enforcement
+  const selfMemberUnsub = onSnapshot(doc(db, `companies/${company.id}/members`, currentUser.uid), (snap) => {
+    if (!snap.exists()) return;
+    currentMember = snap.data();
+    renderCompanyHeader();
+    renderUsersAndRoleSecurity();
+    const pinSess = getWebPinSession(currentUser?.uid);
+    if (pinSess) {
+      const deactivated = currentMember.active === false || (currentMember.accountStatus && currentMember.accountStatus !== "ACTIVE");
+      const expired = currentMember.sessionExpiresAtEpochMs && Date.now() > Number(currentMember.sessionExpiresAtEpochMs);
+      const revoked = (currentMember.activeSessionId === null || currentMember.activeSessionId === "") && Boolean(currentMember.lastLoginEpochMs);
+      if (deactivated) {
+        performWebLogout("Your account has been deactivated by an Administrator.");
+      } else if (expired || revoked) {
+        performWebLogout("Your PIN session expired or was revoked. Please sign in again.");
+      }
+    }
+  }, () => {});
+  companyUnsubs.push(selfMemberUnsub);
 
   const subWatch = (sub, key, postRender) => {
     const q = query(collection(db, `companies/${company.id}/${sub}`), where("memberUids", "array-contains", currentUser.uid));
@@ -513,6 +634,9 @@ async function attachCompanyRealtime(company) {
   subWatch("subscriptionInvoices", "subscriptionInvoices", () => { renderOverview(); renderBillingTab(); });
   subWatch("checkoutSessions", "checkoutSessions", () => { renderBillingTab(); });
   subWatch("paymentHistory", "paymentHistory", () => { renderBillingTab(); });
+  subWatch("members", "members", () => { renderUsersAndRoleSecurity(); });
+  subWatch("staffSecurityEvents", "staffSecurityEvents", () => { renderUsersAndRoleSecurity(); });
+  subWatch("auditLogs", "auditLogs", () => { renderUsersAndRoleSecurity(); });
 }
 
 function renderCompanyHeader() {
@@ -530,9 +654,13 @@ function renderCompanyHeader() {
   const restricted = isWriteRestricted();
   el("readonlyBanner").classList.toggle("hidden", !restricted);
   if (restricted) {
-    el("readonlyBannerMsg").textContent = currentMember?.role === "COMPANY_OWNER"
-      ? "Signed in as Company Owner (View-Only Monitoring). Operational writes require a Company Admin or Staff role."
-      : `Workspace status is ${c.status}. Existing data is safely preserved in read-only mode.`;
+    if (isViewOnlyOwner()) {
+      el("readonlyBannerMsg").textContent = "Signed in as Company Owner (View-Only). You can inspect dashboards, reports, users, and audit history without Admin mutations.";
+    } else if (isViewOnlySupervisor()) {
+      el("readonlyBannerMsg").textContent = "Signed in as Supervisor (View-Only). You cannot modify records, create users, or change other users' PINs.";
+    } else {
+      el("readonlyBannerMsg").textContent = `Workspace status is ${c.status}. Existing data is safely preserved in read-only mode.`;
+    }
   }
   document.querySelectorAll(".write-gated").forEach((btn) => {
     btn.disabled = restricted;
@@ -540,6 +668,18 @@ function renderCompanyHeader() {
   document.querySelectorAll(".admin-only-gated").forEach((btn) => {
     btn.disabled = !isAdminUser();
   });
+
+  // Hide Admin configuration sections from STAFF while keeping their personal PIN & security profile accessible
+  const staffOnly = isStaffRole();
+  const settingsForm = el("companySettingsForm");
+  if (settingsForm) settingsForm.classList.toggle("hidden", staffOnly);
+  const createBtn = el("createAnotherCompanyBtn");
+  if (createBtn) createBtn.classList.toggle("hidden", !isAdminUser() && !isViewOnlyOwner());
+  const devicesTabBtn = document.querySelector('#portalSidebar .nav-item[data-tab="devices"]');
+  if (devicesTabBtn) devicesTabBtn.classList.toggle("hidden", staffOnly);
+  const billingTabBtn = document.querySelector('#portalSidebar .nav-item[data-tab="billing"]');
+  if (billingTabBtn) billingTabBtn.classList.toggle("hidden", staffOnly);
+  renderUsersAndRoleSecurity();
 
   // Populate settings form
   el("setCompanyName").value = c.name || "";
@@ -938,6 +1078,388 @@ function renderDevicesAndSecurity() {
         showToast(`Removed domain ${host}.`);
       } catch (err) {
         showToast(err.message || "Unable to remove domain.", true);
+      }
+    });
+  });
+}
+
+// --- SETTINGS -> USERS & ROLE SECURITY ---
+function renderUsersAndRoleSecurity() {
+  const tbody = el("usersSecurityTbody");
+  if (!tbody || !activeCompany) return;
+
+  const admin = isAdminUser();
+  const owner = isViewOnlyOwner();
+  const supervisor = isViewOnlySupervisor();
+  const staffOnly = isStaffRole();
+  const canSeeAll = admin || owner || supervisor;
+
+  el("addUserSecurityBtn")?.classList.toggle("hidden", !admin);
+  el("adminAuditHistoryCard")?.classList.toggle("hidden", !canViewAuditLogs());
+  el("changeOwnPinBtn")?.classList.toggle("hidden", !currentMember);
+
+  const seenIds = new Set();
+  const legacyIssues = (state.members || []).filter((m) => {
+    const eid = String(m.employeeId || "").trim().toUpperCase();
+    if (!eid || seenIds.has(eid)) return true;
+    seenIds.add(eid);
+    return false;
+  }).length;
+  const migrateBtn = el("migrateEmployeeIdsBtn");
+  if (migrateBtn) {
+    migrateBtn.classList.toggle("hidden", !(admin && legacyIssues > 0));
+    migrateBtn.textContent = `Upgrade Legacy IDs (${legacyIssues})`;
+  }
+
+  const roleBanner = el("usersSecurityRoleBanner");
+  if (roleBanner) {
+    if (owner) {
+      roleBanner.textContent = "Company Owner (View-Only): View company team roles, PIN status, login history, and audit trail. User/PIN changes require Company Admin.";
+      roleBanner.classList.remove("hidden");
+    } else if (supervisor) {
+      roleBanner.textContent = "Supervisor (View-Only): View assigned directory and login events. Creating users or changing another user's PIN is disabled.";
+      roleBanner.classList.remove("hidden");
+    } else if (staffOnly) {
+      roleBanner.textContent = "Staff Security Scope: Showing your own Employee ID, PIN status, and personal login history.";
+      roleBanner.classList.remove("hidden");
+    } else {
+      roleBanner.classList.add("hidden");
+    }
+  }
+
+  const nowMs = Date.now();
+  const visibleMembers = canSeeAll
+    ? (state.members || [])
+    : (state.members || []).filter((m) => (m.userId || m.id) === currentUser?.uid);
+
+  const sortedMembers = [...visibleMembers].sort((a, b) =>
+    String(a.displayName || "").localeCompare(String(b.displayName || ""))
+  );
+
+  tbody.innerHTML = sortedMembers.length
+    ? sortedMembers.map((m) => {
+      const uid = m.userId || m.id;
+      const pinStatus = computePinStatus(m, nowMs);
+      const pinBadgeClass = pinStatus === "PIN SET"
+        ? "pill-success"
+        : (pinStatus === "LOCKED" ? "pill-warning" : "pill-indigo");
+      const active = m.active !== false && (!m.accountStatus || m.accountStatus === "ACTIVE");
+      const statusText = active ? "ACTIVE" : (m.accountStatus || "INACTIVE");
+      const statusBadgeClass = active ? "pill-success" : "pill-warning";
+      const roleLabel = String(m.role || "STAFF").replace("COMPANY_", "");
+      const empIdText = m.employeeId ? escapeHtml(m.employeeId) : "<span class=\"muted\">UNASSIGNED</span>";
+
+      const actionButtons = [];
+      if (admin) {
+        actionButtons.push(
+          `<button type="button" class="btn btn-cyan btn-sm sec-pin-btn" data-uid="${escapeHtml(uid)}">${pinStatus === "NO PIN" ? "Create PIN" : "Reset PIN"}</button>`
+        );
+        actionButtons.push(
+          `<button type="button" class="btn btn-ghost btn-sm sec-edit-btn" data-uid="${escapeHtml(uid)}">Edit / Role</button>`
+        );
+        if (pinStatus === "LOCKED") {
+          actionButtons.push(
+            `<button type="button" class="btn btn-primary btn-sm sec-unlock-btn" data-uid="${escapeHtml(uid)}">Unlock</button>`
+          );
+        }
+        actionButtons.push(
+          `<button type="button" class="btn btn-ghost btn-sm sec-status-btn" data-uid="${escapeHtml(uid)}" data-next="${active ? "INACTIVE" : "ACTIVE"}">${active ? "Deactivate" : "Activate"}</button>`
+        );
+      } else if (uid === currentUser?.uid) {
+        actionButtons.push(
+          `<button type="button" class="btn btn-ghost btn-sm sec-self-pin-btn">Change My PIN</button>`
+        );
+      } else {
+        actionButtons.push("<span class=\"muted\">View-Only</span>");
+      }
+
+      return `<tr>
+        <td><strong>${escapeHtml(m.displayName || uid)}</strong></td>
+        <td><code>${empIdText}</code></td>
+        <td><span class="pill pill-indigo">${escapeHtml(roleLabel)}</span></td>
+        <td><span class="pill ${pinBadgeClass}">${escapeHtml(pinStatus)}</span></td>
+        <td><span class="pill ${statusBadgeClass}">${escapeHtml(statusText)}</span></td>
+        <td><div style="display:flex;gap:6px;flex-wrap:wrap;">${actionButtons.join("")}</div></td>
+      </tr>`;
+    }).join("")
+    : `<tr><td colspan="6" class="muted">No user accounts loaded for this company yet.</td></tr>`;
+
+  tbody.querySelectorAll(".sec-pin-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
+      if (m) openPinSetResetModal(m);
+    });
+  });
+  tbody.querySelectorAll(".sec-edit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
+      if (m) openUserSecurityModal(m);
+    });
+  });
+  tbody.querySelectorAll(".sec-unlock-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uid = btn.getAttribute("data-uid");
+      try {
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action: "UNLOCK_ACCOUNT",
+          payload: { memberUid: uid },
+        });
+        showToast("Account lockout cleared.");
+      } catch (err) {
+        showToast(err.message || "Unable to unlock account.", true);
+      }
+    });
+  });
+  tbody.querySelectorAll(".sec-status-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uid = btn.getAttribute("data-uid");
+      const nextStatus = btn.getAttribute("data-next");
+      try {
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action: "SET_ACCOUNT_STATUS",
+          payload: { memberUid: uid, accountStatus: nextStatus },
+        });
+        showToast(`User account ${nextStatus === "ACTIVE" ? "activated" : "deactivated"}.`);
+      } catch (err) {
+        showToast(err.message || "Unable to update account status.", true);
+      }
+    });
+  });
+  tbody.querySelectorAll(".sec-self-pin-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openChangeOwnPinModal());
+  });
+
+  // Render Login & PIN Security Events (scoped to own events for STAFF)
+  const evList = el("securityEventsList");
+  if (evList) {
+    const rawEvents = (state.staffSecurityEvents || []).filter((ev) =>
+      canSeeAll ? true : (ev.memberUid === currentUser?.uid || ev.actorUid === currentUser?.uid)
+    );
+    rawEvents.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    evList.innerHTML = rawEvents.slice(0, 20).map((ev) => {
+      const dt = ev.createdAt?.toMillis ? formatCompanyDateTime(ev.createdAt.toMillis()) : "-";
+      return `<li>
+        <div><strong>${escapeHtml(ev.eventType || "EVENT")}</strong> • ${escapeHtml(ev.displayName || ev.memberUid || "")} ${ev.employeeId ? `(<code>${escapeHtml(ev.employeeId)}</code>)` : ""}</div>
+        <div class="muted">${escapeHtml(ev.detail || "")} • ${escapeHtml(dt)}</div>
+      </li>`;
+    }).join("") || "<li class=\"muted\">No login or PIN security events recorded yet.</li>";
+  }
+
+  // Render Admin / Owner Audit Logs
+  const auditList = el("auditLogsList");
+  if (auditList && canViewAuditLogs()) {
+    const rawAudits = [...(state.auditLogs || [])];
+    rawAudits.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    auditList.innerHTML = rawAudits.slice(0, 20).map((a) => {
+      const dt = a.createdAt?.toMillis ? formatCompanyDateTime(a.createdAt.toMillis()) : "-";
+      return `<li>
+        <div><strong>${escapeHtml(a.action || "AUDIT")}</strong> • ${escapeHtml(a.actorName || a.actorUid || "")}</div>
+        <div class="muted">${escapeHtml(a.summary || "")} • ${escapeHtml(dt)}</div>
+      </li>`;
+    }).join("") || "<li class=\"muted\">No audit events recorded yet.</li>";
+  }
+}
+
+function openUserSecurityModal(existing = null) {
+  if (!isAdminUser()) return showToast("Only Company Admin can create or edit users.", true);
+  const isNew = !existing;
+  const existingUid = existing ? (existing.userId || existing.id) : "";
+  const initialEmpId = existing?.employeeId || generateGlobalEmployeeIdCandidate();
+  const roles = [
+    { val: "COMPANY_OWNER", label: "Company Owner (View-Only)" },
+    { val: "COMPANY_ADMIN", label: "Admin (Full Management)" },
+    { val: "SUPERVISOR", label: "Supervisor (View-Only)" },
+    { val: "STAFF", label: "Staff (Operational)" },
+  ];
+  const roleOpts = roles.map((r) =>
+    `<option value="${r.val}" ${(existing?.role || "STAFF") === r.val ? "selected" : ""}>${r.label}</option>`
+  ).join("");
+
+  openModal(isNew ? "Add New User & Individual PIN" : `Edit User — ${existing.displayName || existingUid}`, `
+    <form id="userSecModalForm" class="stack-form">
+      <label><span>1. Employee Full Name</span><input id="usmName" type="text" required minlength="2" maxlength="80" value="${escapeHtml(existing?.displayName || "")}" /></label>
+      <label>
+        <span>2. Globally Unique Employee ID</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="usmEmpId" type="text" required maxlength="32" value="${escapeHtml(initialEmpId)}" ${isNew ? "" : "readonly"} style="flex:1;" />
+          ${isNew ? '<button id="usmRegenIdBtn" type="button" class="btn btn-ghost btn-sm">Generate ID</button>' : ""}
+        </div>
+      </label>
+      <label><span>3. Assigned Role</span><select id="usmRole" class="select">${roleOpts}</select></label>
+      <label><span>Work Email (Optional — links Google account if needed)</span><input id="usmEmail" type="email" maxlength="120" value="${escapeHtml(existing?.email || "")}" /></label>
+      ${isNew ? `
+        <label>
+          <span>4. Individual PIN (4–8 digits)</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="usmPin" type="password" inputmode="numeric" maxlength="8" required placeholder="4–8 digits" style="flex:1;" />
+            <button id="usmTogglePinBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+          </div>
+        </label>
+        <label><span>5. Confirm PIN</span><input id="usmPinConfirm" type="password" inputmode="numeric" maxlength="8" required placeholder="Re-enter PIN" /></label>
+        <label style="flex-direction:row;align-items:center;gap:8px;">
+          <input id="usmForceChange" type="checkbox" style="width:auto;" />
+          <span>Require PIN change on first login</span>
+        </label>
+      ` : `<p class="muted" style="margin:0;">To set or reset this user's PIN, use Create PIN / Reset PIN from the Users &amp; Role Security table.</p>`}
+      <button type="submit" class="btn btn-primary">${isNew ? "6. Save Employee" : "Save User & Role"}</button>
+    </form>
+  `, () => {
+    el("usmRegenIdBtn")?.addEventListener("click", () => {
+      el("usmEmpId").value = generateGlobalEmployeeIdCandidate();
+    });
+    el("usmTogglePinBtn")?.addEventListener("click", () => {
+      const inp = el("usmPin");
+      const conf = el("usmPinConfirm");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      if (conf) conf.type = show ? "text" : "password";
+      el("usmTogglePinBtn").textContent = show ? "Hide" : "Show";
+    });
+    el("userSecModalForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        if (isNew) {
+          const pin = el("usmPin").value.trim();
+          const confirmPin = el("usmPinConfirm").value.trim();
+          if (!/^\d{4,8}$/.test(pin)) throw new Error("PIN must be 4–8 numeric digits.");
+          if (pin !== confirmPin) throw new Error("PIN and Confirm PIN do not match.");
+          const res = await callBillingFunction("manageMemberSecurity", {
+            companyId: activeCompany.id,
+            action: "CREATE_USER",
+            payload: {
+              displayName: el("usmName").value.trim(),
+              employeeId: el("usmEmpId").value.trim().toUpperCase(),
+              role: el("usmRole").value,
+              email: el("usmEmail").value.trim() || null,
+              pin,
+              confirmPin,
+              forcePinChange: Boolean(el("usmForceChange")?.checked),
+            },
+          });
+          closeModal();
+          showToast(`Employee created with ID ${res.employeeId} and hashed PIN.`);
+        } else {
+          await callBillingFunction("manageMemberSecurity", {
+            companyId: activeCompany.id,
+            action: "UPDATE_USER",
+            payload: {
+              memberUid: existingUid,
+              displayName: el("usmName").value.trim(),
+              role: el("usmRole").value,
+            },
+          });
+          closeModal();
+          showToast("User profile and role updated.");
+        }
+      } catch (err) {
+        showToast(err.message || "Unable to save user.", true);
+      }
+    });
+  });
+}
+
+function openPinSetResetModal(member) {
+  if (!isAdminUser()) return showToast("Only Company Admin can create or reset employee PINs.", true);
+  const uid = member.userId || member.id;
+  const status = computePinStatus(member);
+  const action = status === "NO PIN" ? "SET_PIN" : "RESET_PIN";
+  const label = status === "NO PIN" ? "Create PIN" : "Reset PIN";
+
+  openModal(`${label} — ${member.displayName || uid}`, `
+    <form id="pinResetModalForm" class="stack-form">
+      <div class="muted">Employee ID: <code>${escapeHtml(member.employeeId || uid)}</code> • Current Status: <strong>${escapeHtml(status)}</strong></div>
+      <label>
+        <span>New Individual PIN (4–8 digits)</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="prmPin" type="password" inputmode="numeric" maxlength="8" required style="flex:1;" />
+          <button id="prmToggleBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+      </label>
+      <label><span>Confirm PIN</span><input id="prmConfirm" type="password" inputmode="numeric" maxlength="8" required /></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="prmForce" type="checkbox" style="width:auto;" />
+        <span>Require user to change PIN after next sign-in</span>
+      </label>
+      <button type="submit" class="btn btn-primary">${label}</button>
+    </form>
+  `, () => {
+    el("prmToggleBtn").addEventListener("click", () => {
+      const inp = el("prmPin");
+      const conf = el("prmConfirm");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      conf.type = show ? "text" : "password";
+      el("prmToggleBtn").textContent = show ? "Hide" : "Show";
+    });
+    el("pinResetModalForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const pin = el("prmPin").value.trim();
+        const confirmPin = el("prmConfirm").value.trim();
+        if (!/^\d{4,8}$/.test(pin)) throw new Error("PIN must be 4–8 numeric digits.");
+        if (pin !== confirmPin) throw new Error("PIN and Confirm PIN do not match.");
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action,
+          payload: {
+            memberUid: uid,
+            pin,
+            confirmPin,
+            forcePinChange: Boolean(el("prmForce")?.checked),
+          },
+        });
+        closeModal();
+        showToast(`${label} saved & hashed on server.`);
+      } catch (err) {
+        showToast(err.message || `Failed to ${label.toLowerCase()}.`, true);
+      }
+    });
+  });
+}
+
+function openChangeOwnPinModal() {
+  if (!activeCompany || !currentMember) return;
+  const hasExisting = Boolean(currentMember.pinHash);
+  openModal("Change My Individual PIN", `
+    <form id="selfPinModalForm" class="stack-form">
+      ${hasExisting ? `<label><span>Current PIN</span><input id="spmCurrent" type="password" inputmode="numeric" maxlength="8" required /></label>` : ""}
+      <label>
+        <span>New PIN (4–8 digits)</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="spmNew" type="password" inputmode="numeric" maxlength="8" required style="flex:1;" />
+          <button id="spmToggleBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+      </label>
+      <label><span>Confirm New PIN</span><input id="spmConfirm" type="password" inputmode="numeric" maxlength="8" required /></label>
+      <button type="submit" class="btn btn-primary">Update My PIN</button>
+    </form>
+  `, () => {
+    el("spmToggleBtn").addEventListener("click", () => {
+      const show = el("spmNew").type === "password";
+      el("spmNew").type = show ? "text" : "password";
+      el("spmConfirm").type = show ? "text" : "password";
+      if (el("spmCurrent")) el("spmCurrent").type = show ? "text" : "password";
+      el("spmToggleBtn").textContent = show ? "Hide" : "Show";
+    });
+    el("selfPinModalForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const currentPin = el("spmCurrent") ? el("spmCurrent").value.trim() : "";
+        const newPin = el("spmNew").value.trim();
+        const confirmPin = el("spmConfirm").value.trim();
+        if (!/^\d{4,8}$/.test(newPin)) throw new Error("PIN must be 4–8 numeric digits.");
+        if (newPin !== confirmPin) throw new Error("New PIN and Confirm PIN do not match.");
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action: "CHANGE_OWN_PIN",
+          payload: { currentPin, newPin, confirmPin },
+        });
+        closeModal();
+        showToast("Your personal PIN has been updated.");
+      } catch (err) {
+        showToast(err.message || "Unable to change PIN.", true);
       }
     });
   });
@@ -2219,6 +2741,7 @@ bindTabsAndAuthPanes();
 el("signInGoogleBtn").addEventListener("click", async () => {
   if (!auth) return showToast("Enter Firebase Web App config first.", true);
   try {
+    clearWebPinSession();
     await signInWithPopup(auth, new GoogleAuthProvider());
   } catch (err) {
     el("authStatus").textContent = err.message || "Google sign-in failed.";
@@ -2229,6 +2752,7 @@ el("authPane-email").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!auth) return showToast("Firebase not initialized.", true);
   try {
+    clearWebPinSession();
     await signInWithEmailAndPassword(auth, el("emailInput").value.trim(), el("passwordInput").value);
   } catch (err) {
     el("authStatus").textContent = err.message || "Sign-in failed.";
@@ -2262,24 +2786,70 @@ el("emailResetBtn").addEventListener("click", async () => {
   }
 });
 
+el("pinToggleVisBtn")?.addEventListener("click", () => {
+  const input = el("pinSecret");
+  if (!input) return;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  el("pinToggleVisBtn").textContent = show ? "Hide" : "Show";
+});
+
+el("pinForgotBtn")?.addEventListener("click", () => {
+  el("pinForgotBanner")?.classList.toggle("hidden");
+});
+
 el("authPane-pin").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!auth) return showToast("Firebase not initialized.", true);
+  const errBox = el("pinAuthError");
+  const submitBtn = el("pinSignInBtn");
+  errBox?.classList.add("hidden");
+  const employeeId = el("pinEmployeeId").value.trim().toUpperCase();
+  const pin = el("pinSecret").value.trim();
+  if (!employeeId) {
+    if (errBox) { errBox.textContent = "Please enter your Employee ID."; errBox.classList.remove("hidden"); }
+    return;
+  }
+  if (!/^\d{4,8}$/.test(pin)) {
+    if (errBox) { errBox.textContent = "Individual PIN must be 4–8 numeric digits."; errBox.classList.remove("hidden"); }
+    return;
+  }
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Signing In...";
+  }
   try {
-    const res = await fetch(el("pinFunctionUrl").value.trim(), {
+    const res = await fetch(`${getBillingApiBase()}/staffPinLogin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        companyId: el("pinCompanyId").value.trim(),
-        employeeId: el("pinEmployeeId").value.trim(),
-        pin: el("pinSecret").value.trim(),
-      }),
+      body: JSON.stringify({ employeeId, pin }),
     });
     const data = await res.json();
-    if (!res.ok || !data.customToken) throw new Error(data.error || "Staff PIN verification failed.");
+    if (!res.ok || !data.customToken) throw new Error(data.error || "Invalid Employee ID or PIN.");
+    saveWebPinSession({
+      uid: data.memberUid,
+      companyId: data.companyId,
+      employeeId: data.employeeId || employeeId,
+      role: data.role || "STAFF",
+      expiresAtEpochMs: data.sessionExpiresAtEpochMs || (Date.now() + 12 * 3600 * 1000),
+    });
+    el("pinSecret").value = "";
     await signInWithCustomToken(auth, data.customToken);
+    if (data.forcePinChange) {
+      showToast("PIN verified. Please change your PIN in Settings -> Users & Role Security.");
+    }
   } catch (err) {
-    el("authStatus").textContent = err.message || "Staff PIN login failed.";
+    const msg = err.message || "PIN authentication failed.";
+    if (errBox) {
+      errBox.textContent = msg;
+      errBox.classList.remove("hidden");
+    }
+    el("authStatus").textContent = msg;
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Sign In with PIN";
+    }
   }
 });
 
@@ -2296,7 +2866,23 @@ el("authPane-config").addEventListener("submit", async (e) => {
 });
 
 el("signOutBtn").addEventListener("click", async () => {
-  if (auth) await signOut(auth);
+  await performWebLogout();
+});
+
+el("addUserSecurityBtn")?.addEventListener("click", () => openUserSecurityModal(null));
+el("changeOwnPinBtn")?.addEventListener("click", () => openChangeOwnPinModal());
+el("migrateEmployeeIdsBtn")?.addEventListener("click", async () => {
+  if (!activeCompany || !isAdminUser()) return;
+  try {
+    const res = await callBillingFunction("manageMemberSecurity", {
+      companyId: activeCompany.id,
+      action: "MIGRATE_EMPLOYEE_IDS",
+      payload: {},
+    });
+    showToast(res.migratedCount > 0 ? `Assigned unique STK IDs to ${res.migratedCount} legacy user(s).` : "All Employee IDs are already unique.");
+  } catch (err) {
+    showToast(err.message || "Unable to upgrade legacy Employee IDs.", true);
+  }
 });
 
 el("companySelect").addEventListener("change", async (e) => {

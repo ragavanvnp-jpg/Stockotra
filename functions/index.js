@@ -25,12 +25,64 @@ if (!admin.apps.length) {
 const FIRESTORE_DB_ID = "ai-studio-android-stockora-6065f047-9996-4a35-8351-59fb3b935500";
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
+const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const VALID_MEMBER_ROLES = new Set(["COMPANY_OWNER", "COMPANY_ADMIN", "MANAGER", "SUPERVISOR", "STAFF", "CUSTOM"]);
+const VALID_ACCOUNT_STATUSES = new Set(["ACTIVE", "INACTIVE", "SUSPENDED", "RESIGNED"]);
 
 function getStockoraDb() {
   try {
     return getFirestore(admin.app(), FIRESTORE_DB_ID);
   } catch (_) {
     return admin.firestore();
+  }
+}
+
+function hashPinPbkdf2(rawPin, salt) {
+  const derived = crypto.pbkdf2Sync(String(rawPin), Buffer.from(String(salt), "utf8"), 12000, 32, "sha256").toString("hex");
+  return `pbkdf2$12000$${derived}`;
+}
+
+function generatePinCredential(rawPin) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return { salt, hash: hashPinPbkdf2(rawPin, salt) };
+}
+
+function isValidPinFormat(rawPin) {
+  return typeof rawPin === "string" && /^\d{4,8}$/.test(rawPin.trim());
+}
+
+function normalizeEmployeeId(rawId) {
+  return String(rawId || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+}
+
+async function generateGloballyUniqueEmployeeId(db, companyId) {
+  const compPrefix = crypto.createHash("sha256").update(String(companyId || "cmp")).digest("hex").slice(0, 3).toUpperCase();
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const bytes = crypto.randomBytes(4);
+    let suffix = "";
+    for (let i = 0; i < 4; i += 1) {
+      suffix += alphabet[bytes[i] % alphabet.length];
+    }
+    const candidate = `STK-${compPrefix}-${suffix}`;
+    const existing = await db.collectionGroup("members").where("employeeId", "==", candidate).limit(1).get();
+    if (existing.empty) return candidate;
+  }
+  return `STK-${compPrefix}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+}
+
+function roleDefaultPermissions(role) {
+  switch (role) {
+    case "COMPANY_OWNER":
+      return ["VIEW", "EXPORT"];
+    case "COMPANY_ADMIN":
+      return ["VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "EXPORT", "PRINT", "CONFIGURE", "MANAGE_USERS", "MANAGE_SETTINGS", "MANAGE_INVENTORY"];
+    case "MANAGER":
+      return ["VIEW", "CREATE", "EDIT", "APPROVE", "EXPORT", "PRINT", "MANAGE_INVENTORY"];
+    case "SUPERVISOR":
+      return ["VIEW", "EXPORT", "PRINT"];
+    default:
+      return ["VIEW", "CREATE", "PRINT"];
   }
 }
 
@@ -259,6 +311,9 @@ async function authenticateBearer(req, db = null) {
   }
   const decoded = await admin.auth().verifyIdToken(idToken, true);
   if (db && decoded.sessionId && isValidDocId(decoded.companyId)) {
+    if (decoded.sessionExpiresAtEpochMs && Date.now() > Number(decoded.sessionExpiresAtEpochMs)) {
+      throw { status: 401, message: "PIN session expired. Please sign in again." };
+    }
     const memberSnap = await db.collection("companies").doc(decoded.companyId).collection("members").doc(decoded.uid).get();
     if (!memberSnap.exists) {
       throw { status: 401, message: "Session member record no longer exists." };
@@ -266,6 +321,9 @@ async function authenticateBearer(req, db = null) {
     const m = memberSnap.data() || {};
     if (!m.active || (m.accountStatus && m.accountStatus !== "ACTIVE")) {
       throw { status: 403, message: "Staff account has been deactivated." };
+    }
+    if (m.sessionExpiresAtEpochMs && Date.now() > Number(m.sessionExpiresAtEpochMs)) {
+      throw { status: 401, message: "PIN session expired. Please sign in again." };
     }
     if (m.activeSessionId && m.activeSessionId !== decoded.sessionId) {
       throw { status: 401, message: "Session revoked or superseded by a newer login." };
@@ -344,96 +402,632 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
   if (!(await enforceRateLimit(db, req, res, { scope: "staffPinLogin", maxRequests: 20, windowMs: 300_000 }))) {
     return;
   }
-  const { companyId, employeeId, pin } = req.body || {};
-  if (!isValidDocId(companyId) || !employeeId || !pin) {
-    return res.status(400).json({ error: "Valid companyId, employeeId, and pin are required." });
+  const { companyId: optionalCompanyId, employeeId, pin } = req.body || {};
+  const normEmployeeId = normalizeEmployeeId(employeeId);
+  const rawPin = String(pin || "").trim();
+  if (!normEmployeeId || !isValidPinFormat(rawPin)) {
+    return res.status(400).json({ error: "Valid Employee ID and 4–8 digit PIN are required." });
   }
 
   try {
-    const db = getStockoraDb();
-    const membersRef = db.collection("companies").doc(companyId).collection("members");
-    const snap = await membersRef.where("employeeId", "==", String(employeeId).trim()).limit(1).get();
-    if (snap.empty) {
-      return res.status(401).json({ error: "Invalid credentials." });
+    let memberDoc = null;
+    if (optionalCompanyId && isValidDocId(String(optionalCompanyId).trim())) {
+      const explicitCompanyId = String(optionalCompanyId).trim();
+      const explicitSnap = await db
+        .collection("companies")
+        .doc(explicitCompanyId)
+        .collection("members")
+        .where("employeeId", "==", normEmployeeId)
+        .limit(1)
+        .get();
+      if (!explicitSnap.empty) {
+        memberDoc = explicitSnap.docs[0];
+      }
+    } else {
+      const globalSnap = await db
+        .collectionGroup("members")
+        .where("employeeId", "==", normEmployeeId)
+        .limit(5)
+        .get();
+      if (globalSnap.size > 1) {
+        await recordSecurityAudit(db, {
+          action: "PIN_LOGIN_DUPLICATE_EMPLOYEE_ID",
+          outcome: "CONFLICT",
+          severity: "WARNING",
+          req,
+          detail: `Multiple legacy member records share Employee ID ${normEmployeeId}`,
+        });
+        return res.status(409).json({
+          error: "Duplicate legacy Employee ID detected across workspaces. Contact your Company Admin to upgrade your Employee ID.",
+        });
+      }
+      if (globalSnap.size === 1) {
+        memberDoc = globalSnap.docs[0];
+      }
     }
 
-    const doc = snap.docs[0];
-    const member = doc.data();
+    if (!memberDoc) {
+      await recordSecurityAudit(db, {
+        action: "PIN_LOGIN_UNKNOWN_EMPLOYEE",
+        outcome: "DENIED",
+        severity: "INFO",
+        req,
+        detail: `No account matched Employee ID ${normEmployeeId}`,
+      });
+      return res.status(401).json({ error: "Invalid Employee ID or PIN." });
+    }
+
+    const member = memberDoc.data() || {};
+    const resolvedCompanyId = String(member.companyId || memberDoc.ref.parent.parent?.id || "").trim();
+    if (!isValidDocId(resolvedCompanyId)) {
+      return res.status(401).json({ error: "Account company association is invalid. Contact your Company Admin." });
+    }
+
+    const companySnap = await db.collection("companies").doc(resolvedCompanyId).get();
+    if (!companySnap.exists) {
+      return res.status(401).json({ error: "Associated company workspace not found." });
+    }
+    const company = companySnap.data() || {};
     const now = Date.now();
 
     if (!member.active || (member.accountStatus && member.accountStatus !== "ACTIVE")) {
-      return res.status(403).json({ error: `Account is ${member.accountStatus || "INACTIVE"}. Contact Admin.` });
+      return res.status(403).json({
+        error: `Account is ${member.accountStatus || "INACTIVE"}. Contact your Company Admin.`,
+      });
     }
     if (member.lockedUntilEpochMs && member.lockedUntilEpochMs > now) {
-      return res.status(423).json({ error: "Account temporarily locked after failed PIN attempts.", lockedUntilEpochMs: member.lockedUntilEpochMs });
+      const minsLeft = Math.max(1, Math.ceil((member.lockedUntilEpochMs - now) / 60000));
+      return res.status(423).json({
+        error: `Account temporarily locked after repeated incorrect attempts. Try again in ${minsLeft} minute(s) or contact your Company Admin to unlock.`,
+        lockedUntilEpochMs: member.lockedUntilEpochMs,
+      });
+    }
+    if (!member.pinHash || !member.pinSalt) {
+      return res.status(401).json({
+        error: "Individual PIN has not been set for this account yet. Contact your Company Admin.",
+      });
     }
 
-    const ok = verifyPin(String(pin), member.pinSalt, member.pinHash);
+    const ok = verifyPin(rawPin, member.pinSalt, member.pinHash);
+    const memberUid = String(member.userId || memberDoc.id);
+    const memberUids = Array.isArray(member.memberUids) && member.memberUids.length
+      ? member.memberUids
+      : (Array.isArray(company.memberUids) ? company.memberUids : [memberUid]);
+
     if (!ok) {
-      const nextAttempts = (member.failedPinAttempts || 0) + 1;
+      const nextAttempts = Number(member.failedPinAttempts || 0) + 1;
       const lockedUntil = nextAttempts >= MAX_ATTEMPTS ? now + LOCKOUT_MS : null;
-      await doc.ref.update({
+      await memberDoc.ref.update({
         failedPinAttempts: nextAttempts,
         lockedUntilEpochMs: lockedUntil,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      await db.collection(`companies/${companyId}/staffSecurityEvents`).add({
-        companyId,
-        memberUid: member.userId,
-        employeeId: member.employeeId || employeeId,
-        displayName: member.displayName || "Staff",
+      await db.collection(`companies/${resolvedCompanyId}/staffSecurityEvents`).add({
+        companyId: resolvedCompanyId,
+        memberUid,
+        employeeId: member.employeeId || normEmployeeId,
+        displayName: member.displayName || "Employee",
         eventType: lockedUntil ? "PIN_LOCKED" : "PIN_FAILED",
         success: false,
-        detail: `Failed PIN attempt ${nextAttempts}/${MAX_ATTEMPTS}`,
-        actorUid: member.userId,
-        memberUids: member.memberUids || [member.userId],
+        detail: lockedUntil
+          ? `Account locked for 15m after ${nextAttempts}/${MAX_ATTEMPTS} invalid PIN attempts`
+          : `Failed PIN attempt ${nextAttempts}/${MAX_ATTEMPTS}`,
+        actorUid: memberUid,
+        memberUids,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      return res.status(401).json({
-        error: lockedUntil ? "Too many failed PIN attempts. Locked for 15 minutes." : "Invalid PIN.",
+      if (lockedUntil) {
+        await db.collection(`companies/${resolvedCompanyId}/auditLogs`).add({
+          companyId: resolvedCompanyId,
+          actorUid: memberUid,
+          actorName: member.displayName || normEmployeeId,
+          action: "ACCOUNT_LOCKED",
+          entityType: "CompanyMember",
+          entityId: memberUid,
+          summary: `Account ${member.displayName || normEmployeeId} (${normEmployeeId}) locked after ${MAX_ATTEMPTS} failed PIN attempts`,
+          memberUids,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+      return res.status(lockedUntil ? 423 : 401).json({
+        error: lockedUntil
+          ? "Too many incorrect PIN attempts. Account locked for 15 minutes."
+          : `Invalid Employee ID or PIN (${Math.max(0, MAX_ATTEMPTS - nextAttempts)} attempt(s) left).`,
         remainingAttempts: Math.max(0, MAX_ATTEMPTS - nextAttempts),
+        lockedUntilEpochMs: lockedUntil,
       });
     }
 
     const sessionId = `sess_${crypto.randomBytes(12).toString("hex")}`;
-    await doc.ref.update({
+    const sessionExpiresAtEpochMs = now + PIN_SESSION_TTL_MS;
+    const memberUpdates = {
       failedPinAttempts: 0,
-      lockedUntilEpochMs: null,
+      lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
       lastLoginEpochMs: now,
       activeSessionId: sessionId,
+      sessionExpiresAtEpochMs,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    await db.collection(`companies/${companyId}/staffSecurityEvents`).add({
-      companyId,
-      memberUid: member.userId,
-      employeeId: member.employeeId || employeeId,
-      displayName: member.displayName || "Staff",
+    };
+    if (!String(member.pinHash).startsWith("pbkdf2$")) {
+      const upgraded = generatePinCredential(rawPin);
+      memberUpdates.pinSalt = upgraded.salt;
+      memberUpdates.pinHash = upgraded.hash;
+    }
+    await memberDoc.ref.update(memberUpdates);
+
+    // Ensure company.memberUids includes memberUid and update activeCompanyId for seamless resume
+    if (!Array.isArray(company.memberUids) || !company.memberUids.includes(memberUid)) {
+      await companySnap.ref.update({
+        memberUids: admin.firestore.FieldValue.arrayUnion(memberUid),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+    await db.collection("userProfiles").doc(memberUid).set({
+      userId: memberUid,
+      displayName: member.displayName || normEmployeeId,
+      email: member.email || null,
+      activeCompanyId: resolvedCompanyId,
+      languageCode: company.languageCode || "en",
+      themeMode: "LIGHT",
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    await db.collection(`companies/${resolvedCompanyId}/staffSecurityEvents`).add({
+      companyId: resolvedCompanyId,
+      memberUid,
+      employeeId: member.employeeId || normEmployeeId,
+      displayName: member.displayName || "Employee",
       eventType: "LOGIN_SUCCESS",
       success: true,
       sessionId,
-      detail: "Signed in via Individual Staff PIN",
-      actorUid: member.userId,
-      memberUids: member.memberUids || [member.userId],
+      detail: `Signed in with Individual PIN (${member.role || "STAFF"})`,
+      actorUid: memberUid,
+      memberUids,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    await db.collection(`companies/${resolvedCompanyId}/auditLogs`).add({
+      companyId: resolvedCompanyId,
+      actorUid: memberUid,
+      actorName: member.displayName || normEmployeeId,
+      action: "PIN_LOGIN_SUCCESS",
+      entityType: "CompanyMember",
+      entityId: memberUid,
+      summary: `${member.displayName || normEmployeeId} (${normEmployeeId}, ${member.role || "STAFF"}) signed in via PIN`,
+      memberUids,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
-    const customToken = await admin.auth().createCustomToken(member.userId, {
-      companyId,
-      role: member.role,
+    const customToken = await admin.auth().createCustomToken(memberUid, {
+      companyId: resolvedCompanyId,
+      role: member.role || "STAFF",
+      employeeId: member.employeeId || normEmployeeId,
       sessionId,
+      sessionExpiresAtEpochMs,
     });
 
     return res.status(200).json({
       customToken,
-      companyId,
-      memberUid: member.userId,
+      companyId: resolvedCompanyId,
+      companyName: company.name || resolvedCompanyId,
+      role: member.role || "STAFF",
+      employeeId: member.employeeId || normEmployeeId,
+      displayName: member.displayName || normEmployeeId,
+      memberUid,
       sessionId,
+      sessionExpiresAtEpochMs,
       forcePinChange: Boolean(member.forcePinChange),
       databaseId: FIRESTORE_DB_ID,
     });
   } catch (err) {
     console.error("staffPinLogin error", err);
     return res.status(500).json({ error: "Authentication service error." });
+  }
+});
+
+exports.logoutPinSession = onRequest({ cors: false }, async (req, res) => {
+  const db = getStockoraDb();
+  if (!(await applyStrictCors(db, req, res, "logoutPinSession"))) return;
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  try {
+    const decoded = await authenticateBearer(req, db);
+    const { companyId } = req.body || {};
+    const targetCompanyId = isValidDocId(companyId) ? companyId : decoded.companyId;
+    if (isValidDocId(targetCompanyId)) {
+      const mRef = db.collection("companies").doc(targetCompanyId).collection("members").doc(decoded.uid);
+      const mSnap = await mRef.get();
+      if (mSnap.exists) {
+        const m = mSnap.data() || {};
+        await mRef.update({
+          activeSessionId: null,
+          sessionExpiresAtEpochMs: null,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        await db.collection(`companies/${targetCompanyId}/staffSecurityEvents`).add({
+          companyId: targetCompanyId,
+          memberUid: decoded.uid,
+          employeeId: m.employeeId || "",
+          displayName: m.displayName || "Employee",
+          eventType: "SESSION_LOGOUT",
+          success: true,
+          detail: "User signed out & cleared active PIN session",
+          actorUid: decoded.uid,
+          memberUids: m.memberUids || [decoded.uid],
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+    }
+    return res.status(200).json({ signedOut: true });
+  } catch (err) {
+    if (err && err.status) return res.status(err.status).json({ error: err.message });
+    return res.status(500).json({ error: "Unable to clear session." });
+  }
+});
+
+exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
+  const db = getStockoraDb();
+  if (!(await applyStrictCors(db, req, res, "manageMemberSecurity"))) return;
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  try {
+    const decoded = await authenticateBearer(req, db);
+    if (!(await enforceRateLimit(db, req, res, { scope: "manageMemberSecurity", subjectKey: decoded.uid, maxRequests: 40, windowMs: 60_000, actorUid: decoded.uid }))) {
+      return;
+    }
+    const { companyId, action, payload = {} } = req.body || {};
+    if (!isValidDocId(companyId) || !action) {
+      return res.status(400).json({ error: "Valid companyId and action are required." });
+    }
+    const { companyRef, company, member: actorMember } = await requireCompanyMembership(db, companyId, decoded.uid);
+    const actorRole = actorMember ? actorMember.role : (company.ownerId === decoded.uid ? "COMPANY_ADMIN" : "STAFF");
+    const actorIsAdmin = actorMember
+      ? (actorMember.active !== false && actorRole === "COMPANY_ADMIN")
+      : company.ownerId === decoded.uid;
+
+    if (action === "CHANGE_OWN_PIN") {
+      if (!actorMember) {
+        return res.status(404).json({ error: "Member profile not found in workspace." });
+      }
+      const now = Date.now();
+      if (actorMember.lockedUntilEpochMs && actorMember.lockedUntilEpochMs > now) {
+        return res.status(423).json({ error: "Locked accounts cannot change PIN. Contact your Company Admin to unlock first." });
+      }
+      const currentPin = String(payload.currentPin || "").trim();
+      const newPin = String(payload.newPin || "").trim();
+      const confirmPin = payload.confirmPin !== undefined ? String(payload.confirmPin).trim() : newPin;
+      if (!isValidPinFormat(newPin)) {
+        return res.status(400).json({ error: "PIN must be 4–8 numeric digits." });
+      }
+      if (newPin !== confirmPin) {
+        return res.status(400).json({ error: "New PIN and Confirm PIN do not match." });
+      }
+      if (actorMember.pinHash && actorMember.pinSalt && !verifyPin(currentPin, actorMember.pinSalt, actorMember.pinHash)) {
+        return res.status(401).json({ error: "Current PIN verification failed." });
+      }
+      const cred = generatePinCredential(newPin);
+      const memberUids = Array.isArray(company.memberUids) ? company.memberUids : [decoded.uid];
+      await companyRef.collection("members").doc(decoded.uid).update({
+        pinSalt: cred.salt,
+        pinHash: cred.hash,
+        forcePinChange: false,
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: decoded.uid,
+        employeeId: actorMember.employeeId || "",
+        displayName: actorMember.displayName || "Employee",
+        eventType: "PIN_CHANGED",
+        success: true,
+        detail: "User updated own individual PIN",
+        actorUid: decoded.uid,
+        memberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember.displayName || decoded.uid,
+        action: "PIN_CHANGED",
+        entityType: "CompanyMember",
+        entityId: decoded.uid,
+        summary: `Updated individual PIN for ${actorMember.displayName || decoded.uid}`,
+        memberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true, memberUid: decoded.uid });
+    }
+
+    if (!actorIsAdmin) {
+      await recordSecurityAudit(db, {
+        companyId,
+        actorUid: decoded.uid,
+        action: `UNAUTHORIZED_${String(action).slice(0, 32)}`,
+        outcome: "DENIED",
+        severity: "WARNING",
+        req,
+        detail: `Role ${actorRole} attempted Admin security action ${action}`,
+      });
+      return res.status(403).json({ error: `Role '${actorRole}' is not authorized to perform Admin user/PIN security operations.` });
+    }
+
+    const baseMembers = Array.from(new Set([...(Array.isArray(company.memberUids) ? company.memberUids : []), decoded.uid]));
+
+    if (action === "CREATE_USER") {
+      const displayName = String(payload.displayName || "").trim().slice(0, 80);
+      const role = VALID_MEMBER_ROLES.has(payload.role) ? payload.role : "STAFF";
+      const rawPin = String(payload.pin || "").trim();
+      const confirmPin = String(payload.confirmPin || "").trim();
+      if (displayName.length < 2) {
+        return res.status(400).json({ error: "Full Name is required (min 2 chars)." });
+      }
+      if (!isValidPinFormat(rawPin)) {
+        return res.status(400).json({ error: "Individual PIN must be 4–8 numeric digits." });
+      }
+      if (rawPin !== confirmPin) {
+        return res.status(400).json({ error: "PIN and Confirm PIN do not match." });
+      }
+      const targetUid = isValidDocId(String(payload.userId || "").trim())
+        ? String(payload.userId).trim()
+        : `usr_${crypto.randomBytes(6).toString("hex")}`;
+      let employeeId = normalizeEmployeeId(payload.employeeId);
+      if (!employeeId) {
+        employeeId = await generateGloballyUniqueEmployeeId(db, companyId);
+      } else {
+        const dupSnap = await db.collectionGroup("members").where("employeeId", "==", employeeId).limit(1).get();
+        if (!dupSnap.empty) {
+          return res.status(409).json({ error: `Employee ID ${employeeId} already exists. Generate a unique Employee ID.` });
+        }
+      }
+      const cred = generatePinCredential(rawPin);
+      const nextMemberUids = Array.from(new Set([...baseMembers, targetUid])).slice(0, 50);
+      const permissions = Array.isArray(payload.permissions) && payload.permissions.length
+        ? payload.permissions
+        : roleDefaultPermissions(role);
+      const memberDocData = {
+        companyId,
+        userId: targetUid,
+        email: String(payload.email || "").trim().slice(0, 120) || null,
+        displayName,
+        role,
+        permissions,
+        employeeId,
+        mobile: String(payload.mobile || "").trim().slice(0, 32) || null,
+        designation: String(payload.designation || "").trim().slice(0, 80) || null,
+        department: String(payload.department || "").trim().slice(0, 80) || null,
+        accountStatus: "ACTIVE",
+        active: true,
+        pinSalt: cred.salt,
+        pinHash: cred.hash,
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: null,
+        forcePinChange: Boolean(payload.forcePinChange),
+        assignedModules: Array.isArray(payload.assignedModules) ? payload.assignedModules.slice(0, 30) : [],
+        memberUids: nextMemberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      Object.keys(memberDocData).forEach((k) => memberDocData[k] === null && delete memberDocData[k]);
+      await companyRef.collection("members").doc(targetUid).set(memberDocData);
+      await companyRef.update({
+        memberUids: nextMemberUids,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId,
+        displayName,
+        eventType: "USER_CREATED",
+        success: true,
+        detail: `Created ${role} user ${displayName} (${employeeId}) with individual salted PIN`,
+        actorUid: decoded.uid,
+        memberUids: nextMemberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: "USER_CREATED",
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary: `Created user ${displayName} (${employeeId}, ${role}) with PIN`,
+        memberUids: nextMemberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ created: true, memberUid: targetUid, employeeId });
+    }
+
+    const targetUid = String(payload.memberUid || "").trim();
+    if (!isValidDocId(targetUid) && action !== "MIGRATE_EMPLOYEE_IDS") {
+      return res.status(400).json({ error: "Valid memberUid is required." });
+    }
+
+    if (action === "MIGRATE_EMPLOYEE_IDS") {
+      const membersSnap = await companyRef.collection("members").get();
+      const seenIds = new Set();
+      let migratedCount = 0;
+      for (const mDoc of membersSnap.docs) {
+        const m = mDoc.data() || {};
+        const curEmpId = normalizeEmployeeId(m.employeeId);
+        let duplicateElsewhere = false;
+        if (curEmpId) {
+          if (seenIds.has(curEmpId)) duplicateElsewhere = true;
+          else {
+            const globalMatches = await db.collectionGroup("members").where("employeeId", "==", curEmpId).limit(2).get();
+            if (globalMatches.size > 1) duplicateElsewhere = true;
+          }
+        }
+        if (!curEmpId || duplicateElsewhere) {
+          const freshId = await generateGloballyUniqueEmployeeId(db, companyId);
+          seenIds.add(freshId);
+          await mDoc.ref.update({
+            employeeId: freshId,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          migratedCount += 1;
+        } else {
+          seenIds.add(curEmpId);
+        }
+      }
+      return res.status(200).json({ migratedCount });
+    }
+
+    const targetRef = companyRef.collection("members").doc(targetUid);
+    const targetSnap = await targetRef.get();
+    if (!targetSnap.exists) {
+      return res.status(404).json({ error: "Target user not found in this company." });
+    }
+    const target = targetSnap.data() || {};
+
+    if (action === "UPDATE_USER") {
+      const nextRole = VALID_MEMBER_ROLES.has(payload.role) ? payload.role : target.role;
+      const roleChanged = nextRole !== target.role;
+      const nextPerms = Array.isArray(payload.permissions) && payload.permissions.length
+        ? payload.permissions
+        : (roleChanged ? roleDefaultPermissions(nextRole) : target.permissions);
+      const nextName = String(payload.displayName || target.displayName || "").trim().slice(0, 80);
+      await targetRef.update({
+        displayName: nextName || target.displayName,
+        role: nextRole,
+        permissions: nextPerms,
+        assignedModules: Array.isArray(payload.assignedModules) ? payload.assignedModules.slice(0, 30) : (target.assignedModules || []),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: roleChanged ? "ROLE_CHANGED" : "USER_UPDATED",
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        previousValue: target.role,
+        newValue: nextRole,
+        summary: `${roleChanged ? `Role changed ${target.role} -> ${nextRole}` : "Updated user profile"} for ${nextName || target.displayName} (${target.employeeId || targetUid})`,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true });
+    }
+
+    if (action === "SET_PIN" || action === "RESET_PIN") {
+      const rawPin = String(payload.pin || "").trim();
+      const confirmPin = String(payload.confirmPin || "").trim();
+      if (!isValidPinFormat(rawPin)) return res.status(400).json({ error: "PIN must be 4–8 digits." });
+      if (rawPin !== confirmPin) return res.status(400).json({ error: "PIN confirmation does not match." });
+      const cred = generatePinCredential(rawPin);
+      const hadPin = Boolean(target.pinHash);
+      const eventType = hadPin ? "PIN_RESET" : "PIN_CREATED";
+      await targetRef.update({
+        pinSalt: cred.salt,
+        pinHash: cred.hash,
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
+        forcePinChange: Boolean(payload.forcePinChange),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: target.employeeId || "",
+        displayName: target.displayName || "Employee",
+        eventType,
+        success: true,
+        detail: `Admin ${hadPin ? "reset" : "created"} individual PIN for ${target.displayName || targetUid}`,
+        actorUid: decoded.uid,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: eventType,
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary: `Admin ${hadPin ? "reset" : "created"} individual PIN for ${target.displayName || targetUid} (${target.employeeId || targetUid})`,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true, eventType });
+    }
+
+    if (action === "UNLOCK_ACCOUNT") {
+      await targetRef.update({
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: target.employeeId || "",
+        displayName: target.displayName || "Employee",
+        eventType: "PIN_UNLOCKED",
+        success: true,
+        detail: `Admin unlocked PIN lockout for ${target.displayName || targetUid}`,
+        actorUid: decoded.uid,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: "ACCOUNT_UNLOCKED",
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary: `Unlocked account lockout for ${target.displayName || targetUid} (${target.employeeId || targetUid})`,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ unlocked: true });
+    }
+
+    if (action === "SET_ACCOUNT_STATUS") {
+      const nextStatus = VALID_ACCOUNT_STATUSES.has(payload.accountStatus) ? payload.accountStatus : "ACTIVE";
+      const nextActive = nextStatus === "ACTIVE";
+      await targetRef.update({
+        accountStatus: nextStatus,
+        active: nextActive,
+        activeSessionId: nextActive ? target.activeSessionId || null : null,
+        sessionExpiresAtEpochMs: nextActive ? target.sessionExpiresAtEpochMs || null : null,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      const actName = nextActive ? "USER_ACTIVATED" : "USER_DEACTIVATED";
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: target.employeeId || "",
+        displayName: target.displayName || "Employee",
+        eventType: actName,
+        success: true,
+        detail: `Account status updated to ${nextStatus}`,
+        actorUid: decoded.uid,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: actName,
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary: `${nextActive ? "Activated" : "Deactivated"} ${target.displayName || targetUid} (${target.employeeId || targetUid})`,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true, accountStatus: nextStatus });
+    }
+
+    return res.status(400).json({ error: `Unsupported action: ${action}` });
+  } catch (err) {
+    if (err && err.status) return res.status(err.status).json({ error: err.message });
+    console.error("manageMemberSecurity error", err);
+    return res.status(500).json({ error: "Unable to process member security request." });
   }
 });
 

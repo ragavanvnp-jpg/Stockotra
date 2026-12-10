@@ -1099,4 +1099,109 @@ class ExampleUnitTest {
         assertEquals(1, aeStats.active)
         assertEquals(1, aeStats.trial)
     }
+
+    @Test
+    fun pinSecurityUpgrade_verifiesAllFourRolesEmployeeIdGenerationPinStatusLockoutAndSessionExpiry() {
+        val company = CompanyDoc(id = "cmp_pin_test", name = "STOCKORA Traders", ownerId = "uid_owner_legacy")
+
+        // 1. All 4 roles resolve distinct RBAC permissions & view-only guards
+        val ownerSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "u_owner"),
+            activeCompany = company,
+            members = listOf(CompanyMemberDoc(userId = "u_owner", role = CompanyRole.COMPANY_OWNER.name, active = true))
+        )
+        val adminSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "u_admin"),
+            activeCompany = company,
+            members = listOf(CompanyMemberDoc(userId = "u_admin", role = CompanyRole.COMPANY_ADMIN.name, active = true))
+        )
+        val supSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "u_sup"),
+            activeCompany = company,
+            members = listOf(CompanyMemberDoc(userId = "u_sup", role = CompanyRole.SUPERVISOR.name, active = true))
+        )
+        val staffSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "u_staff"),
+            activeCompany = company,
+            members = listOf(
+                CompanyMemberDoc(
+                    userId = "u_staff",
+                    role = CompanyRole.STAFF.name,
+                    permissions = Permission.defaultsFor(CompanyRole.STAFF),
+                    active = true
+                )
+            )
+        )
+
+        assertTrue(ownerSnap.isViewOnlyOwner && !ownerSnap.canAccessAdminSettings && !ownerSnap.canManageStaffMaster)
+        assertTrue(adminSnap.isCompanyAdmin && adminSnap.canAccessAdminSettings && adminSnap.canManageStaffMaster)
+        assertTrue(supSnap.isViewOnlySupervisor && supSnap.isViewOnlyUser && !supSnap.canAccessAdminSettings && !supSnap.canManageStaffMaster)
+        assertFalse(supSnap.hasPermission(Permission.CREATE))
+        assertFalse(staffSnap.canAccessAdminSettings || staffSnap.canManageStaffMaster)
+        assertTrue(staffSnap.hasPermission(Permission.CREATE))
+
+        // 2. Global Employee ID generation & normalization
+        val empIdA = com.example.domain.logic.PinSecurity.generateGlobalEmployeeId("cmp_alpha")
+        val empIdB = com.example.domain.logic.PinSecurity.generateGlobalEmployeeId("cmp_beta")
+        assertTrue(empIdA.startsWith("STK-"))
+        assertTrue(empIdB.startsWith("STK-"))
+        assertNotEquals(empIdA, empIdB)
+        assertEquals("STK-AAA-1234", com.example.domain.logic.PinSecurity.normalizeEmployeeId(" stk-aaa-1234 !"))
+
+        // 3. PIN format + confirmation validation & PBKDF2 / legacy SHA-256 verification
+        assertNotNull(com.example.domain.logic.PinSecurity.validateNewPinWithConfirmation("123", "123"))
+        assertNotNull(com.example.domain.logic.PinSecurity.validateNewPinWithConfirmation("1234", "5678"))
+        assertNull(com.example.domain.logic.PinSecurity.validateNewPinWithConfirmation("246810", "246810"))
+
+        val salt = com.example.domain.logic.PinSecurity.generateSalt()
+        val pbkdf2Hash = com.example.domain.logic.PinSecurity.hashPin("246810", salt)
+        assertTrue(pbkdf2Hash.startsWith("pbkdf2\$12000\$"))
+        assertFalse(pbkdf2Hash.contains("246810"))
+        assertTrue(com.example.domain.logic.PinSecurity.verifyPin("246810", pbkdf2Hash, salt))
+        assertFalse(com.example.domain.logic.PinSecurity.verifyPin("999999", pbkdf2Hash, salt))
+
+        // Legacy v2 SHA-256 hash remains valid for backward compatibility
+        val legacyHash = com.example.domain.logic.PinSecurity.hashLegacySha256("4321", salt)
+        assertTrue(com.example.domain.logic.PinSecurity.verifyPin("4321", legacyHash, salt))
+
+        // 4. PinStatus states (NO_PIN, PIN_SET, LOCKED) & 5-attempt lockout
+        val now = 1_780_000_000_000L
+        var member = CompanyMemberDoc(
+            companyId = "cmp_pin_test",
+            userId = "u_staff",
+            employeeId = empIdA,
+            role = CompanyRole.STAFF.name,
+            active = true
+        )
+        assertEquals(com.example.domain.logic.PinStatus.NO_PIN, com.example.domain.logic.PinSecurity.getPinStatus(member, now))
+
+        member = member.copy(pinHash = pbkdf2Hash, pinSalt = salt)
+        assertEquals(com.example.domain.logic.PinStatus.PIN_SET, com.example.domain.logic.PinSecurity.getPinStatus(member, now))
+
+        repeat(4) { attempt ->
+            val eval = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(member, "0000", now + attempt)
+            assertFalse(eval.allowed)
+            assertNull(eval.lockedUntilEpochMs)
+            member = member.copy(failedPinAttempts = eval.updatedFailedAttempts)
+        }
+        val fifthEval = com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(member, "0000", now + 10)
+        assertFalse(fifthEval.allowed)
+        assertNotNull(fifthEval.lockedUntilEpochMs)
+        member = member.copy(failedPinAttempts = fifthEval.updatedFailedAttempts, lockedUntilEpochMs = fifthEval.lockedUntilEpochMs)
+        assertEquals(com.example.domain.logic.PinStatus.LOCKED, com.example.domain.logic.PinSecurity.getPinStatus(member, now + 20))
+        // Correct PIN is still rejected while locked until Admin unlocks
+        assertFalse(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(member, "246810", now + 30).allowed)
+
+        // Admin unlock restores access
+        member = member.copy(failedPinAttempts = 0, lockedUntilEpochMs = null)
+        assertEquals(com.example.domain.logic.PinStatus.PIN_SET, com.example.domain.logic.PinSecurity.getPinStatus(member, now + 40))
+        assertTrue(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(member, "246810", now + 40).allowed)
+
+        // 5. 12h session expiration & Firestore serialization hygiene
+        assertFalse(com.example.domain.logic.PinSecurity.isSessionExpired(now + 1_000L, now))
+        assertTrue(com.example.domain.logic.PinSecurity.isSessionExpired(now - 1_000L, now))
+        val createMap = member.copy(id = "u_staff", sessionExpiresAtEpochMs = now + 43_200_000L).toCreateMap()
+        assertFalse(createMap.containsKey("id"))
+        assertFalse(createMap.values.any { it.toString().contains("246810") })
+    }
 }

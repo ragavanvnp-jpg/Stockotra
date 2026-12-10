@@ -147,9 +147,7 @@ enum class Permission(val label: String) {
             CompanyRole.MANAGER -> listOf(
                 VIEW, CREATE, EDIT, APPROVE, EXPORT, PRINT, MANAGE_INVENTORY
             ).map { it.name }
-            CompanyRole.SUPERVISOR -> listOf(
-                VIEW, CREATE, EDIT, APPROVE, PRINT, MANAGE_INVENTORY
-            ).map { it.name }
+            CompanyRole.SUPERVISOR -> listOf(VIEW, EXPORT, PRINT).map { it.name }
             CompanyRole.STAFF -> listOf(VIEW, CREATE, PRINT).map { it.name }
             CompanyRole.CUSTOM -> listOf(VIEW.name)
         }

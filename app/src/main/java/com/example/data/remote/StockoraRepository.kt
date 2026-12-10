@@ -277,6 +277,7 @@ open class StockoraRepository(
                 displayName = ownerDisplayName.ifBlank { "Admin" },
                 role = CompanyRole.COMPANY_ADMIN.name,
                 permissions = Permission.defaultsFor(CompanyRole.COMPANY_ADMIN),
+                employeeId = com.example.domain.logic.PinSecurity.generateGlobalEmployeeId(companyId),
                 active = true,
                 memberUids = listOf(uid)
             )

@@ -2416,4 +2416,220 @@ test("Phase 6 Custom Domains: CNAME/TXT boolean spoofing blocked and cross-tenan
   await assertSucceeds(dbA.collection("companies").doc("cmp_dom_a").collection("customDomains").doc("dom_ok").delete());
 });
 
+test("Unified PIN & 4-Role Security: Owner/Supervisor view-only, Staff blocked from Admin/self-unlock, Admin full control, and strict tenant isolation", async () => {
+  const OWNER_UID = "pin_owner_1";
+  const ADMIN_UID = "pin_admin_1";
+  const SUP_UID = "pin_sup_1";
+  const STAFF_UID = "pin_staff_1";
+  const LOCKED_STAFF_UID = "pin_locked_staff_1";
+  const OTHER_CO_ADMIN = "pin_other_admin";
+  const membersA = [OWNER_UID, ADMIN_UID, SUP_UID, STAFF_UID, LOCKED_STAFF_UID];
+  const t = pastTime(100);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_pin_a").set({
+      name: "STOCKORA Alpha LLC",
+      industryType: "RETAIL",
+      ownerId: OWNER_UID,
+      memberUids: membersA,
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "SALES", "USERS_ROLES", "STAFF_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_pin_b").set({
+      name: "STOCKORA Beta LLC",
+      industryType: "RETAIL",
+      ownerId: OTHER_CO_ADMIN,
+      memberUids: [OTHER_CO_ADMIN],
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD", "USERS_ROLES"],
+      createdAt: t,
+      updatedAt: t,
+    });
+
+    const putMemberA = (uid, role, perms, empId, extra = {}) =>
+      db.collection("companies").doc("cmp_pin_a").collection("members").doc(uid).set({
+        companyId: "cmp_pin_a",
+        userId: uid,
+        displayName: role,
+        role,
+        permissions: perms,
+        employeeId: empId,
+        accountStatus: "ACTIVE",
+        active: true,
+        pinHash: "pbkdf2$12000$abcd",
+        pinSalt: "salt1234",
+        failedPinAttempts: 0,
+        memberUids: membersA,
+        createdAt: t,
+        updatedAt: t,
+        ...extra,
+      });
+
+    await putMemberA(OWNER_UID, "COMPANY_OWNER", ["VIEW", "EXPORT"], "STK-AAA-OWN1");
+    await putMemberA(ADMIN_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "MANAGE_USERS", "MANAGE_SETTINGS"], "STK-AAA-ADM1");
+    await putMemberA(SUP_UID, "SUPERVISOR", ["VIEW", "EXPORT", "PRINT"], "STK-AAA-SUP1");
+    await putMemberA(STAFF_UID, "STAFF", ["VIEW", "CREATE", "PRINT"], "STK-AAA-STF1");
+    await putMemberA(LOCKED_STAFF_UID, "STAFF", ["VIEW", "CREATE"], "STK-AAA-LCK1", {
+      failedPinAttempts: 5,
+      lockedUntilEpochMs: Date.now() + 600000,
+    });
+    await db.collection("companies").doc("cmp_pin_b").collection("members").doc(OTHER_CO_ADMIN).set({
+      companyId: "cmp_pin_b",
+      userId: OTHER_CO_ADMIN,
+      displayName: "Beta Admin",
+      role: "COMPANY_ADMIN",
+      permissions: ["VIEW", "MANAGE_USERS", "MANAGE_SETTINGS"],
+      employeeId: "STK-BBB-ADM1",
+      accountStatus: "ACTIVE",
+      active: true,
+      memberUids: [OTHER_CO_ADMIN],
+      createdAt: t,
+      updatedAt: t,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const supDb = testEnv.authenticatedContext(SUP_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const lockedDb = testEnv.authenticatedContext(LOCKED_STAFF_UID).firestore();
+  const betaAdminDb = testEnv.authenticatedContext(OTHER_CO_ADMIN).firestore();
+
+  // 1. Owner and Supervisor are view-only: can read members, CANNOT create users or update products/members
+  await assertSucceeds(ownerDb.collection("companies").doc("cmp_pin_a").collection("members").doc(STAFF_UID).get());
+  await assertSucceeds(supDb.collection("companies").doc("cmp_pin_a").collection("members").doc(STAFF_UID).get());
+  await assertFails(
+    supDb.collection("companies").doc("cmp_pin_a").collection("members").doc("usr_sup_hack").set({
+      companyId: "cmp_pin_a",
+      userId: "usr_sup_hack",
+      displayName: "Rogue User",
+      role: "STAFF",
+      permissions: ["VIEW"],
+      active: true,
+      memberUids: membersA,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_pin_a").collection("members").doc(STAFF_UID).update({
+      pinHash: "pbkdf2$12000$ownerhack",
+      updatedAt: pastTime(50),
+    })
+  );
+  await assertFails(
+    supDb.collection("companies").doc("cmp_pin_a").collection("products").doc("prd_sup_block").set({
+      companyId: "cmp_pin_a",
+      sku: "SUP-1",
+      name: "Blocked Product",
+      unitOfMeasure: "PCS",
+      costPrice: 1,
+      sellingPrice: 2,
+      taxRatePercent: 5,
+      stockQuantity: 10,
+      reorderLevel: 1,
+      trackBatch: false,
+      trackSerial: false,
+      active: true,
+      memberUids: membersA,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // 2. Staff CANNOT reset another user's PIN, create users, or self-unlock when locked
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_pin_a").collection("members").doc(SUP_UID).update({
+      pinHash: "pbkdf2$12000$staffhack",
+      updatedAt: pastTime(50),
+    })
+  );
+  await assertFails(
+    lockedDb.collection("companies").doc("cmp_pin_a").collection("members").doc(LOCKED_STAFF_UID).update({
+      failedPinAttempts: 0,
+      lockedUntilEpochMs: 0,
+      updatedAt: pastTime(50),
+    })
+  );
+
+  // 3. Company Admin CAN create new staff member with PIN + unique Employee ID, reset PIN, unlock, deactivate/reactivate, and log events
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_pin_a").collection("members").doc("usr_new_staff").set({
+      companyId: "cmp_pin_a",
+      userId: "usr_new_staff",
+      displayName: "Nadia Cashier",
+      role: "STAFF",
+      permissions: ["VIEW", "CREATE", "PRINT"],
+      employeeId: "STK-AAA-NEW9",
+      pinHash: "pbkdf2$12000$abcd9999",
+      pinSalt: "salt9999",
+      accountStatus: "ACTIVE",
+      active: true,
+      failedPinAttempts: 0,
+      memberUids: membersA,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_pin_a").collection("members").doc(LOCKED_STAFF_UID).update({
+      failedPinAttempts: 0,
+      lockedUntilEpochMs: 0,
+      accountStatus: "ACTIVE",
+      active: true,
+      updatedAt: pastTime(40),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_pin_a").collection("members").doc("usr_new_staff").update({
+      active: false,
+      accountStatus: "INACTIVE",
+      updatedAt: pastTime(30),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_pin_a").collection("staffSecurityEvents").doc("evt_unlock_1").set({
+      companyId: "cmp_pin_a",
+      memberUid: LOCKED_STAFF_UID,
+      memberName: "STAFF",
+      eventType: "PIN_UNLOCKED",
+      detail: "Account unlocked by Admin",
+      actorUid: ADMIN_UID,
+      actorName: "COMPANY_ADMIN",
+      memberUids: membersA,
+      createdAt: t,
+    })
+  );
+  // Owner can view security events, Staff can view ONLY own security event
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_pin_a").collection("staffSecurityEvents").doc("evt_unlock_1").get()
+  );
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_pin_a").collection("staffSecurityEvents").doc("evt_unlock_1").get()
+  );
+  await assertSucceeds(
+    lockedDb.collection("companies").doc("cmp_pin_a").collection("staffSecurityEvents").doc("evt_unlock_1").get()
+  );
+
+  // 4. Cross-company isolation: Beta Admin cannot read Alpha's members, auditLogs, or staffSecurityEvents
+  await assertFails(
+    betaAdminDb.collection("companies").doc("cmp_pin_a").collection("members").doc(STAFF_UID).get()
+  );
+  await assertFails(
+    betaAdminDb.collection("companies").doc("cmp_pin_a").collection("staffSecurityEvents").doc("evt_unlock_1").get()
+  );
+});
+
+
 

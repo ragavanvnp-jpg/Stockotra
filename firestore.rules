@@ -89,32 +89,22 @@ service cloud.firestore {
         get(/databases/$(database)/documents/companies/$(companyId)).data.status in ['EXPIRED', 'SUSPENDED', 'CANCELLED'];
     }
 
-    function hasCompanyPermission(companyId, perm) {
-      return isSignedIn() && (
-        isV2CompanyAdmin(companyId) ||
-        (hasMemberDoc(companyId) &&
-          memberDoc(companyId).active == true &&
-          memberDoc(companyId).role != 'COMPANY_OWNER' &&
-          perm in memberDoc(companyId).permissions)
-      );
-    }
-
     function isV2CompanyAdmin(companyId) {
       return isSignedIn() && (
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
           memberDoc(companyId).role == 'COMPANY_ADMIN') ||
         (isCompanyOwner(companyId) &&
-          (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER'))
+          (!hasMemberDoc(companyId) || (memberDoc(companyId).role != 'COMPANY_OWNER' && memberDoc(companyId).active == true)))
       );
     }
 
-    function hasV2OperationalPerm(companyId, perm) {
+    function hasCompanyPermission(companyId, perm) {
       return isSignedIn() && (
         isV2CompanyAdmin(companyId) ||
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
-          memberDoc(companyId).role != 'COMPANY_OWNER' &&
+          !(memberDoc(companyId).role in ['COMPANY_OWNER', 'SUPERVISOR']) &&
           perm in memberDoc(companyId).permissions)
       );
     }
@@ -124,7 +114,7 @@ service cloud.firestore {
         isV2CompanyAdmin(companyId) ||
         (hasMemberDoc(companyId) &&
           memberDoc(companyId).active == true &&
-          memberDoc(companyId).role != 'COMPANY_OWNER' &&
+          !(memberDoc(companyId).role in ['COMPANY_OWNER', 'SUPERVISOR']) &&
           memberDoc(companyId).permissions.hasAny(perms))
       );
     }
@@ -136,738 +126,6 @@ service cloud.firestore {
 
     function isValidUaeBillingCycle(cycle) {
       return cycle in ['TRIAL_30D', 'MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'];
-    }
-
-    // --- VALIDATION HELPERS ---
-
-    function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
-        (!('activeCompanyId' in data) || (data.activeCompanyId is string && data.activeCompanyId.size() <= 128)) &&
-        isSupportedLanguage(data.languageCode) &&
-        data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
-        (!('dashboardWidgets' in data) || isBoundedStringList(data.dashboardWidgets, 20)) &&
-        (!('freeTrialUsed' in data) || data.freeTrialUsed is bool) &&
-        (!('freeTrialCompanyId' in data) || (data.freeTrialCompanyId is string && data.freeTrialCompanyId.size() <= 128)) &&
-        (!('freeTrialUsedAtEpochMs' in data) || (data.freeTrialUsedAtEpochMs is int && data.freeTrialUsedAtEpochMs > 0)) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCompany(data) {
-      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
-        data.industryType in ['RETAIL', 'WHOLESALE', 'DISTRIBUTION', 'GAS_DELIVERY', 'MANUFACTURING', 'CONSTRUCTION', 'AUTOMOTIVE', 'GENERAL_TRADING', 'WAREHOUSING'] &&
-        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
-        data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 && data.memberUids[0] is string &&
-        data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
-        data.subscriptionPlan in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
-        data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
-        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4)) &&
-        (!('regionCode' in data) || (data.regionCode is string && data.regionCode.size() <= 64)) &&
-        (!('timeZoneId' in data) || (data.timeZoneId is string && data.timeZoneId.size() <= 64)) &&
-        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
-        (!('vatNumber' in data) || (data.vatNumber is string && data.vatNumber.size() <= 40)) &&
-        (!('dateFormat' in data) || (data.dateFormat is string && data.dateFormat.size() <= 24)) &&
-        isSupportedLanguage(data.languageCode) &&
-        (!('primaryColorHex' in data) || (data.primaryColorHex is string && data.primaryColorHex.size() <= 16)) &&
-        (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
-        (!('subscriptionExpiresAtEpochMs' in data) || (data.subscriptionExpiresAtEpochMs is int && data.subscriptionExpiresAtEpochMs >= 0)) &&
-        (!('billingCycle' in data) || isValidUaeBillingCycle(data.billingCycle)) &&
-        (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
-        (!('lastVerifiedPaymentId' in data) || (data.lastVerifiedPaymentId is string && data.lastVerifiedPaymentId.size() <= 128)) &&
-        (!(data.get('lifetimeAccess', false) == true || data.get('billingCycle', '') == 'LIFETIME') ||
-          !('subscriptionExpiresAtEpochMs' in data) || data.subscriptionExpiresAtEpochMs == 0) &&
-        (!('customDomainHost' in data) || (data.customDomainHost is string && data.customDomainHost.size() <= 120)) &&
-        (!('driveBackupSchedule' in data) || (data.driveBackupSchedule in ['MANUAL', 'DAILY', 'WEEKLY'])) &&
-        (!('lastSyncEpochMs' in data) || (data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0)) &&
-        (!('activeSupportGrantId' in data) || (data.activeSupportGrantId is string && data.activeSupportGrantId.size() <= 128)) &&
-        (!('companyAddress' in data) || (data.companyAddress is string && data.companyAddress.size() <= 240)) &&
-        (!('companyPhone' in data) || (data.companyPhone is string && data.companyPhone.size() <= 40)) &&
-        (!('invoiceHeaderNote' in data) || (data.invoiceHeaderNote is string && data.invoiceHeaderNote.size() <= 200)) &&
-        (!('invoiceFooterNote' in data) || (data.invoiceFooterNote is string && data.invoiceFooterNote.size() <= 200)) &&
-        isBoundedStringList(data.enabledModules, 30) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCompanyMember(data, companyId) {
-      return data.companyId == companyId &&
-        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
-        data.role in ['COMPANY_OWNER', 'COMPANY_ADMIN', 'MANAGER', 'SUPERVISOR', 'STAFF', 'CUSTOM'] &&
-        isBoundedStringList(data.permissions, 20) &&
-        (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
-        data.active is bool &&
-        (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
-        (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64)) &&
-        (!('assignedShiftId' in data) || (data.assignedShiftId is string && data.assignedShiftId.size() <= 128)) &&
-        (!('assignedModules' in data) || isBoundedStringList(data.assignedModules, 30)) &&
-        (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 32)) &&
-        (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 32)) &&
-        (!('photoRef' in data) || (data.photoRef is string && data.photoRef.size() <= 240)) &&
-        (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
-        (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
-        (!('joiningDateEpochMs' in data) || (data.joiningDateEpochMs is int && data.joiningDateEpochMs >= 0)) &&
-        (!('primaryVehicleId' in data) || (data.primaryVehicleId is string && data.primaryVehicleId.size() <= 128)) &&
-        (!('secondaryVehicleId' in data) || (data.secondaryVehicleId is string && data.secondaryVehicleId.size() <= 128)) &&
-        (!('accountStatus' in data) || (data.accountStatus in ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'RESIGNED'])) &&
-        (!('failedPinAttempts' in data) || (data.failedPinAttempts is int && data.failedPinAttempts >= 0 && data.failedPinAttempts <= 100)) &&
-        (!('lockedUntilEpochMs' in data) || (data.lockedUntilEpochMs is int && data.lockedUntilEpochMs >= 0)) &&
-        (!('forcePinChange' in data) || (data.forcePinChange is bool)) &&
-        (!('lastLoginEpochMs' in data) || (data.lastLoginEpochMs is int && data.lastLoginEpochMs >= 0)) &&
-        (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 64)) &&
-        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCategory(data, companyId) {
-      return data.companyId == companyId &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-        (!('parentCategoryId' in data) || (data.parentCategoryId is string && data.parentCategoryId.size() <= 128)) &&
-        (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
-        (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16)) &&
-        (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidProduct(data, companyId) {
-      return data.companyId == companyId &&
-        data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
-        (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 128)) &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
-        (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
-        (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80)) &&
-        data.unitOfMeasure is string && data.unitOfMeasure.size() >= 1 && data.unitOfMeasure.size() <= 24 &&
-        data.costPrice is number && data.costPrice >= 0 &&
-        data.sellingPrice is number && data.sellingPrice >= 0 &&
-        data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
-        data.stockQuantity is int && data.stockQuantity >= 0 &&
-        data.reorderLevel is int && data.reorderLevel >= 0 &&
-        (!('minStock' in data) || (data.minStock is int && data.minStock >= 0)) &&
-        (!('maxStock' in data) || (data.maxStock is int && data.maxStock >= 0)) &&
-        (!('reservedStock' in data) || (data.reservedStock is int && data.reservedStock >= 0)) &&
-        (!('damagedStock' in data) || (data.damagedStock is int && data.damagedStock >= 0)) &&
-        (!('warehouseId' in data) || (data.warehouseId is string && data.warehouseId.size() <= 128)) &&
-        data.trackBatch is bool &&
-        data.trackSerial is bool &&
-        (!('cylinderCapacity' in data) || (data.cylinderCapacity is string && data.cylinderCapacity.size() <= 32)) &&
-        (!('batchNumber' in data) || (data.batchNumber is string && data.batchNumber.size() <= 64)) &&
-        (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 64)) &&
-        (!('brand' in data) || (data.brand is string && data.brand.size() <= 80)) &&
-        (!('imageRef' in data) || (data.imageRef is string && data.imageRef.size() <= 240)) &&
-        (!('costingMethod' in data) || (data.costingMethod in ['WEIGHTED_AVG', 'FIFO', 'LATEST'])) &&
-        (!('mfgDateEpochMs' in data) || (data.mfgDateEpochMs is int && data.mfgDateEpochMs >= 0)) &&
-        (!('expiryDateEpochMs' in data) || (data.expiryDateEpochMs is int && data.expiryDateEpochMs >= 0)) &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidLocation(data, companyId) {
-      return data.companyId == companyId &&
-        data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-        data.locationType in ['BRANCH', 'WAREHOUSE'] &&
-        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
-        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
-        (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 80)) &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidParty(data, companyId) {
-      return data.companyId == companyId &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
-        data.partyType in ['CUSTOMER', 'SUPPLIER'] &&
-        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
-        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
-        (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 40)) &&
-        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
-        data.balance is number &&
-        data.creditLimit is number && data.creditLimit >= 0 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidTransaction(data, companyId) {
-      return data.companyId == companyId &&
-        data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
-        data.txType in ['SALE', 'PURCHASE', 'TRANSFER', 'RETURN', 'EXCHANGE', 'EXPENSE', 'PAYMENT_IN', 'PAYMENT_OUT', 'ADJUSTMENT'] &&
-        data.status in ['DRAFT', 'PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
-        (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
-        (!('productName' in data) || (data.productName is string && data.productName.size() <= 120)) &&
-        data.quantity is int && data.quantity >= 0 &&
-        data.unitPrice is number && data.unitPrice >= 0 &&
-        data.taxAmount is number && data.taxAmount >= 0 &&
-        data.discountAmount is number && data.discountAmount >= 0 &&
-        data.totalAmount is number && data.totalAmount >= 0 &&
-        data.paidAmount is number && data.paidAmount >= 0 &&
-        (!('partyId' in data) || (data.partyId is string && data.partyId.size() <= 128)) &&
-        (!('partyName' in data) || (data.partyName is string && data.partyName.size() <= 100)) &&
-        (!('sourceLocationId' in data) || (data.sourceLocationId is string && data.sourceLocationId.size() <= 128)) &&
-        (!('targetLocationId' in data) || (data.targetLocationId is string && data.targetLocationId.size() <= 128)) &&
-        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
-        (!('clientOfflineId' in data) || (data.clientOfflineId is string && data.clientOfflineId.size() <= 128)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidAuditLog(data, companyId) {
-      return data.companyId == companyId &&
-        data.actorUid == request.auth.uid &&
-        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80)) &&
-        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
-        data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 64 &&
-        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
-        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
-        (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 200)) &&
-        (!('newValue' in data) || (data.newValue is string && data.newValue.size() <= 200)) &&
-        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
-        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
-        (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 64)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidNotification(data, companyId) {
-      return data.companyId == companyId &&
-        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-        data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
-        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
-        data.markedRead is bool &&
-        (!('targetRoles' in data) || isBoundedStringList(data.targetRoles, 10)) &&
-        (!('category' in data) || (data.category is string && data.category.size() <= 32)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidSupplier(data, companyId) {
-      return data.companyId == companyId &&
-        data.supplierCode is string && data.supplierCode.size() >= 1 && data.supplierCode.size() <= 32 &&
-        data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
-        data.paymentTermsDays is int && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365 &&
-        data.creditLimit is number && data.creditLimit >= 0 &&
-        data.openingBalance is number &&
-        data.currentBalance is number &&
-        data.totalPurchased is number && data.totalPurchased >= 0 &&
-        data.totalPaid is number && data.totalPaid >= 0 &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidPurchaseOrder(data, companyId) {
-      return data.companyId == companyId &&
-        data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 48 &&
-        data.status in ['DRAFT', 'PURCHASE_ORDER', 'PARTIALLY_RECEIVED', 'RECEIVED', 'RETURNED', 'CANCELLED'] &&
-        data.supplierId is string && data.supplierId.size() >= 1 && data.supplierId.size() <= 128 &&
-        data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 120 &&
-        data.subtotal is number && data.subtotal >= 0 &&
-        data.discountTotal is number && data.discountTotal >= 0 &&
-        data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100 &&
-        data.vatAmount is number && data.vatAmount >= 0 &&
-        data.grandTotal is number && data.grandTotal >= 0 &&
-        data.paidAmount is number && data.paidAmount >= 0 &&
-        data.items is list && data.items.size() <= 50 &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidTrackedItem(data, companyId) {
-      return data.companyId == companyId &&
-        data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 64 &&
-        data.activeQrCode is string && data.activeQrCode.size() >= 1 && data.activeQrCode.size() <= 128 &&
-        data.qrHistory is list && data.qrHistory.size() <= 50 &&
-        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
-        data.status in ['AVAILABLE', 'FULL', 'EMPTY', 'RESERVED', 'IN_TRANSIT', 'DELIVERED', 'DAMAGED', 'RETIRED'] &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidStockMovement(data, companyId) {
-      return data.companyId == companyId &&
-        data.movementType in [
-          'PURCHASE_IN', 'PURCHASE_RETURN', 'SALE_OUT', 'SALES_RETURN',
-          'TRANSFER_OUT', 'TRANSFER_IN', 'VEHICLE_LOAD', 'VEHICLE_UNLOAD',
-          'VEHICLE_TRANSFER', 'DELIVERY_DISPATCH', 'EMPTY_RETURN',
-          'CYCLE_ADJUSTMENT', 'QR_SCAN_OP', 'MANUAL_ADJUSTMENT'
-        ] &&
-        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
-        data.qtyIn is int && data.qtyIn >= 0 &&
-        data.qtyOut is int && data.qtyOut >= 0 &&
-        data.previousStock is int &&
-        data.newStock is int &&
-        data.unitCost is number && data.unitCost >= 0 &&
-        data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
-        data.createdByUid == request.auth.uid &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidShiftConfig(data, companyId) {
-      return data.companyId == companyId &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-        data.shiftType in ['MORNING', 'EVENING', 'NIGHT', 'CUSTOM'] &&
-        data.startMinuteOfDay is int && data.startMinuteOfDay >= 0 && data.startMinuteOfDay <= 1439 &&
-        data.endMinuteOfDay is int && data.endMinuteOfDay >= 0 && data.endMinuteOfDay <= 1439 &&
-        data.crossesMidnight is bool &&
-        data.graceMinutes is int && data.graceMinutes >= 0 && data.graceMinutes <= 180 &&
-        data.breakDurationMinutes is int && data.breakDurationMinutes >= 0 && data.breakDurationMinutes <= 240 &&
-        data.overtimeThresholdMinutes is int && data.overtimeThresholdMinutes >= 60 && data.overtimeThresholdMinutes <= 960 &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidAttendancePolicy(data, companyId) {
-      return data.companyId == companyId &&
-        data.geofenceEnabled is bool &&
-        data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 80 &&
-        data.latitude is number && data.longitude is number &&
-        data.radiusMeters is number && data.radiusMeters >= 25 && data.radiusMeters <= 25000 &&
-        data.selfieRetentionDays is int && data.selfieRetentionDays >= 7 && data.selfieRetentionDays <= 365 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidAttendancePunch(data, companyId) {
-      return data.companyId == companyId &&
-        data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
-        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
-        data.punchType in ['DUTY_IN', 'DUTY_OUT', 'BREAK_START', 'BREAK_END'] &&
-        data.localDateYmd is string && data.localDateYmd.size() == 10 &&
-        data.deviceCapturedEpochMs is int && data.deviceCapturedEpochMs > 0 &&
-        data.gpsStatus in ['VERIFIED', 'OUTSIDE_GEOFENCE', 'UNAVAILABLE_EXCEPTION'] &&
-        data.verificationStatus in ['SERVER_VERIFIED', 'PENDING_VERIFICATION'] &&
-        (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
-        (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidStockVerification(data, companyId) {
-      return data.companyId == companyId &&
-        data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
-        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
-        data.systemStock is int &&
-        data.countedStock is int && data.countedStock >= 0 &&
-        data.status in ['PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
-        data.countedByUid is string && data.countedByUid.size() >= 1 && data.countedByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidStaffSecurityEvent(data, companyId) {
-      return data.companyId == companyId &&
-        data.memberUid is string && data.memberUid.size() >= 1 && data.memberUid.size() <= 128 &&
-        data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 48 &&
-        data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 240 &&
-        data.actorUid == request.auth.uid &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidVehicle(data, companyId) {
-      return data.companyId == companyId &&
-        data.vehicleCode is string && data.vehicleCode.size() >= 1 && data.vehicleCode.size() <= 32 &&
-        data.registrationNumber is string && data.registrationNumber.size() >= 2 && data.registrationNumber.size() <= 32 &&
-        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-        data.vehicleType in ['TRUCK', 'VAN', 'PICKUP', 'MOTORCYCLE', 'TANKER', 'OTHER'] &&
-        data.status in ['AVAILABLE', 'ASSIGNED', 'ON_DELIVERY', 'IN_TRANSIT', 'UNDER_MAINTENANCE', 'INACTIVE'] &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidVehicleAssignment(data, companyId) {
-      return data.companyId == companyId &&
-        data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
-        data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
-        data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
-        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
-        data.assignmentRole in ['PRIMARY_DRIVER', 'HELPER', 'SECONDARY'] &&
-        data.startEpochMs is int && data.startEpochMs > 0 &&
-        data.active is bool &&
-        data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidVehicleMaintenance(data, companyId) {
-      return data.companyId == companyId &&
-        data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
-        data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
-        data.maintenanceType is string && data.maintenanceType.size() >= 2 && data.maintenanceType.size() <= 48 &&
-        data.serviceDateEpochMs is int && data.serviceDateEpochMs > 0 &&
-        data.odometerKm is int && data.odometerKm >= 0 &&
-        data.costAmount is number && data.costAmount >= 0 &&
-        data.recordedByUid == request.auth.uid &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidVehicleStock(data, companyId) {
-      return data.companyId == companyId &&
-        data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
-        data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
-        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
-        data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 64 &&
-        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
-        data.loadedQty is int && data.loadedQty >= 0 &&
-        data.emptyReturnQty is int && data.emptyReturnQty >= 0 &&
-        data.damagedQty is int && data.damagedQty >= 0 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidWarehouseStock(data, companyId) {
-      return data.companyId == companyId &&
-        data.locationId is string && data.locationId.size() >= 1 && data.locationId.size() <= 128 &&
-        data.locationCode is string && data.locationCode.size() >= 1 && data.locationCode.size() <= 24 &&
-        data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 80 &&
-        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
-        data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 64 &&
-        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
-        data.quantity is int && data.quantity >= 0 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCustomer(data, companyId) {
-      return data.companyId == companyId &&
-        data.customerCode is string && data.customerCode.size() >= 1 && data.customerCode.size() <= 32 &&
-        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
-        data.creditLimit is number && data.creditLimit >= 0 &&
-        data.openingBalance is number &&
-        data.currentBalance is number &&
-        data.totalInvoiced is number && data.totalInvoiced >= 0 &&
-        data.totalPaid is number && data.totalPaid >= 0 &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidSalesOrder(data, companyId) {
-      return data.companyId == companyId &&
-        data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 48 &&
-        data.docType in ['QUOTATION', 'SALES_ORDER', 'SALES_INVOICE', 'DELIVERY_ORDER', 'SALES_RETURN', 'CREDIT_NOTE', 'CANCELLED'] &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-        data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
-        data.issueEpochMs is int && data.issueEpochMs > 0 &&
-        data.dueEpochMs is int && data.dueEpochMs > 0 &&
-        data.subtotal is number && data.subtotal >= 0 &&
-        data.discountTotal is number && data.discountTotal >= 0 &&
-        data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100 &&
-        data.vatAmount is number && data.vatAmount >= 0 &&
-        data.grandTotal is number && data.grandTotal >= 0 &&
-        data.paidAmount is number && data.paidAmount >= 0 &&
-        data.stockDeducted is bool &&
-        data.items is list && data.items.size() <= 60 &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidPayment(data, companyId) {
-      return data.companyId == companyId &&
-        data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 48 &&
-        data.entryKind in ['RECEIPT', 'ADVANCE', 'REFUND'] &&
-        data.method in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
-        data.amount is number && data.amount > 0 &&
-        data.paymentEpochMs is int && data.paymentEpochMs > 0 &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidDelivery(data, companyId) {
-      return data.companyId == companyId &&
-        data.deliveryNumber is string && data.deliveryNumber.size() >= 1 && data.deliveryNumber.size() <= 48 &&
-        data.status in [
-          'PENDING', 'ASSIGNED', 'ACCEPTED', 'PREPARING', 'READY',
-          'IN_TRANSIT', 'ARRIVED', 'DELIVERED', 'PARTIALLY_DELIVERED',
-          'FAILED', 'RETURNED', 'CANCELLED'
-        ] &&
-        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
-        data.deliveryAddress is string && data.deliveryAddress.size() <= 240 &&
-        data.scheduledEpochMs is int && data.scheduledEpochMs > 0 &&
-        data.qrValidated is bool &&
-        data.items is list && data.items.size() <= 50 &&
-        data.podConsentRecorded is bool &&
-        data.emptyReturnRecorded is bool &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidFinanceAccount(data, companyId) {
-      return data.companyId == companyId &&
-        data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 80 &&
-        data.accountType in ['CASH', 'BANK'] &&
-        data.openingBalance is number &&
-        data.currentBalance is number &&
-        data.active is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidFinancialEntry(data, companyId) {
-      return data.companyId == companyId &&
-        data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 48 &&
-        data.entryType in [
-          'PAYMENT_IN', 'PAYMENT_OUT', 'EXPENSE', 'PURCHASE_PAYMENT',
-          'REFUND', 'CASH_IN', 'CASH_OUT', 'DAILY_CLOSING', 'REVERSAL'
-        ] &&
-        data.accountId is string && data.accountId.size() >= 1 && data.accountId.size() <= 128 &&
-        data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 80 &&
-        data.amount is number && data.amount >= 0 &&
-        data.signedDelta is number &&
-        data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
-        data.approvalStatus in ['POSTED', 'PENDING', 'APPROVED', 'REJECTED', 'REVERSED'] &&
-        data.entryEpochMs is int && data.entryEpochMs > 0 &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    // --- V4 SAAS VALIDATORS ---
-
-    function isValidCompanyDevice(data, companyId) {
-      return data.companyId == companyId &&
-        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
-        data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
-        data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 64 &&
-        data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
-        data.assignedUserUid is string && data.assignedUserUid.size() >= 1 && data.assignedUserUid.size() <= 128 &&
-        data.assignedUserName is string && data.assignedUserName.size() >= 1 && data.assignedUserName.size() <= 80 &&
-        data.approvalStatus in ['ACTIVE', 'PENDING_APPROVAL', 'REVOKED'] &&
-        data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0 &&
-        data.pendingQueueCount is int && data.pendingQueueCount >= 0 &&
-        data.failedQueueCount is int && data.failedQueueCount >= 0 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidSubscription(data, companyId) {
-      return data.companyId == companyId &&
-        data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        isValidUaeBillingCycle(data.billingCycle) &&
-        data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
-        data.startEpochMs is int && data.startEpochMs >= 0 &&
-        data.expiryEpochMs is int && data.expiryEpochMs >= 0 &&
-        data.gracePeriodDays is int && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 60 &&
-        data.autoRenew is bool &&
-        (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
-        (!('oneTimePayment' in data) || data.oneTimePayment is bool) &&
-        (!(data.billingCycle in ['TRIAL_30D', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME']) || data.autoRenew == false) &&
-        (!(data.billingCycle == 'LIFETIME' || data.get('lifetimeAccess', false) == true) || data.expiryEpochMs == 0) &&
-        data.priceAmount is number && data.priceAmount >= 0 &&
-        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
-        (!('verificationStatus' in data) || (data.verificationStatus in ['TRIAL', 'PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED'])) &&
-        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
-        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
-        (!('includedFeatures' in data) || isBoundedStringList(data.includedFeatures, 12)) &&
-        data.maxUsers is int && data.maxUsers >= 1 &&
-        data.maxBranches is int && data.maxBranches >= 1 &&
-        data.maxDevices is int && data.maxDevices >= 1 &&
-        data.maxStorageMb is int && data.maxStorageMb >= 50 &&
-        data.renewalReminderSent is bool &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCheckoutSession(data, companyId) {
-      return data.companyId == companyId &&
-        data.requestedByUid is string && data.requestedByUid.size() >= 1 && data.requestedByUid.size() <= 128 &&
-        data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
-        data.billingCycle in ['MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'] &&
-        data.planCode in ['STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        (('amount' in data && data.amount is number && data.amount > 0) ||
-          ('amountAed' in data && data.amountAed is number && data.amountAed > 0)) &&
-        (!('amount' in data) || (data.amount is number && data.amount > 0)) &&
-        (!('amountAed' in data) || (data.amountAed is number && data.amountAed > 0)) &&
-        (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
-        (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
-        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
-        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
-        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
-        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
-        (!('taxRatePercent' in data) || (data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100)) &&
-        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
-        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
-        (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
-        (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
-        (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
-        (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
-        data.isRecurring is bool &&
-        data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED', 'FAILED', 'REFUNDED'] &&
-        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
-        (!('checkoutUrl' in data) || (data.checkoutUrl is string && data.checkoutUrl.size() <= 512)) &&
-        (!('gatewaySessionId' in data) || (data.gatewaySessionId is string && data.gatewaySessionId.size() <= 128)) &&
-        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
-        data.proposedExpiryEpochMs is int && data.proposedExpiryEpochMs >= 0 &&
-        data.lifetimeAccess is bool &&
-        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 240)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidSubscriptionInvoice(data, companyId) {
-      return data.companyId == companyId &&
-        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 100 &&
-        data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 48 &&
-        data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
-        isValidUaeBillingCycle(data.billingCycle) &&
-        data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 80 &&
-        (('totalAmount' in data) || ('totalAed' in data)) &&
-        (!('subtotalAed' in data) || (data.subtotalAed is number && data.subtotalAed >= 0)) &&
-        (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
-        (!('totalAed' in data) || (data.totalAed is number && data.totalAed >= 0)) &&
-        (!('subtotalAmount' in data) || (data.subtotalAmount is number && data.subtotalAmount >= 0)) &&
-        (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
-        (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0)) &&
-        (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
-        data.vatRatePercent is number && data.vatRatePercent >= 0 && data.vatRatePercent <= 100 &&
-        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
-        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
-        (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
-        (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
-        (!('taxInclusive' in data) || data.taxInclusive is bool) &&
-        (!('taxComponents' in data) || (data.taxComponents is list && data.taxComponents.size() <= 6)) &&
-        (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
-        (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
-        (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
-        (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
-        (!('relatedInvoiceId' in data) || (data.relatedInvoiceId is string && data.relatedInvoiceId.size() <= 64)) &&
-        data.paymentType in ['TRIAL_30D', 'ONE_TIME', 'RECURRING', 'REFUND', 'CREDIT_NOTE'] &&
-        data.verificationStatus in ['TRIAL', 'VERIFIED', 'REFUNDED'] &&
-        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
-        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
-        data.issuedAtEpochMs is int && data.issuedAtEpochMs >= 0 &&
-        data.periodStartEpochMs is int && data.periodStartEpochMs >= 0 &&
-        data.periodExpiryEpochMs is int && data.periodExpiryEpochMs >= 0 &&
-        data.lifetimeAccess is bool &&
-        (!(data.billingCycle == 'LIFETIME' || data.lifetimeAccess == true) || data.periodExpiryEpochMs == 0) &&
-        isBoundedStringList(data.includedFeatures, 12) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidPaymentHistoryEntry(data, companyId) {
-      return data.companyId == companyId &&
-        data.eventType in ['CHECKOUT_INITIATED', 'PAYMENT_VERIFIED', 'PAYMENT_FAILED', 'PAYMENT_REFUNDED', 'RENEWAL_REMINDER', 'TRIAL_ACTIVATED'] &&
-        isValidUaeBillingCycle(data.billingCycle) &&
-        data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
-        data.amount is number && data.amount >= 0 &&
-        data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
-        data.status in ['PENDING_VERIFICATION', 'VERIFIED', 'FAILED', 'REFUNDED', 'TRIAL'] &&
-        (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
-        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
-        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
-        (!('reason' in data) || (data.reason is string && data.reason.size() <= 240)) &&
-        data.recordedAtEpochMs is int && data.recordedAtEpochMs >= 0 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
-    function isValidSupportAccessGrant(data, companyId) {
-      return data.companyId == companyId &&
-        data.supportAgentUid is string && data.supportAgentUid.size() >= 1 && data.supportAgentUid.size() <= 128 &&
-        (!('supportAgentEmail' in data) || (data.supportAgentEmail is string && data.supportAgentEmail.size() <= 120)) &&
-        data.authorizedByUid is string && data.authorizedByUid.size() >= 1 && data.authorizedByUid.size() <= 128 &&
-        data.authorizedByName is string && data.authorizedByName.size() >= 1 && data.authorizedByName.size() <= 80 &&
-        data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 240 &&
-        data.status in ['ACTIVE', 'REVOKED', 'EXPIRED'] &&
-        data.grantedAtEpochMs is int && data.grantedAtEpochMs > 0 &&
-        data.expiresAtEpochMs is int && data.expiresAtEpochMs > data.grantedAtEpochMs &&
-        (!('revokedAtEpochMs' in data) || (data.revokedAtEpochMs is int && data.revokedAtEpochMs > 0)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidBackupRecord(data, companyId) {
-      return data.companyId == companyId &&
-        data.backupLabel is string && data.backupLabel.size() >= 1 && data.backupLabel.size() <= 120 &&
-        data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 40 &&
-        data.scheduleMode in ['MANUAL', 'DAILY', 'WEEKLY'] &&
-        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
-        data.sha256Checksum is string && data.sha256Checksum.size() >= 32 && data.sha256Checksum.size() <= 128 &&
-        data.encryptionAlg == 'AES-256-GCM' &&
-        data.sizeBytes is int && data.sizeBytes >= 0 &&
-        data.totalRecords is int && data.totalRecords >= 0 &&
-        data.status in ['VERIFIED', 'UPLOADED', 'RESTORED', 'FAILED'] &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
-        (!('lastRestoredAtEpochMs' in data) || (data.lastRestoredAtEpochMs is int && data.lastRestoredAtEpochMs > 0)) &&
-        (!('lastRestoredByUid' in data) || (data.lastRestoredByUid is string && data.lastRestoredByUid.size() <= 128)) &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidCustomDomain(data, companyId) {
-      return data.companyId == companyId &&
-        data.hostname is string && data.hostname.size() >= 4 && data.hostname.size() <= 120 &&
-        data.verificationToken is string && data.verificationToken.size() >= 8 && data.verificationToken.size() <= 96 &&
-        data.verificationStatus in ['PENDING_DNS', 'VERIFIED', 'FAILED'] &&
-        data.tlsStatus in ['PENDING_PROVISION', 'ACTIVE', 'ERROR'] &&
-        (!('cnameVerified' in data) || data.cnameVerified is bool) &&
-        (!('txtVerified' in data) || data.txtVerified is bool) &&
-        (!('lastCheckedEpochMs' in data) || (data.lastCheckedEpochMs is int && data.lastCheckedEpochMs >= 0)) &&
-        (!('verifiedAtEpochMs' in data) || data.verifiedAtEpochMs == null || (data.verifiedAtEpochMs is int && data.verifiedAtEpochMs >= 0)) &&
-        (!('sslProvider' in data) || (data.sslProvider is string && data.sslProvider.size() <= 48)) &&
-        data.primaryDomain is bool &&
-        data.redirectToPrimary is bool &&
-        data.configuredByUid is string && data.configuredByUid.size() >= 1 && data.configuredByUid.size() <= 128 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time &&
-        data.updatedAt is timestamp && data.updatedAt <= request.time;
-    }
-
-    function isValidAnnouncement(data, companyId) {
-      return data.companyId == companyId &&
-        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
-        data.body is string && data.body.size() >= 3 && data.body.size() <= 500 &&
-        data.category is string && data.category.size() >= 2 && data.category.size() <= 32 &&
-        data.priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
-        data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
-        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
-        isBoundedStringList(data.memberUids, 50) &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // --- COLLECTION RULES ---
@@ -900,6 +158,21 @@ service cloud.firestore {
     }
 
     match /userProfiles/{userId} {
+      function isValidUserProfile(data) {
+        return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+          data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+          (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+          (!('activeCompanyId' in data) || (data.activeCompanyId is string && data.activeCompanyId.size() <= 128)) &&
+          isSupportedLanguage(data.languageCode) &&
+          data.themeMode in ['LIGHT', 'DARK', 'SYSTEM'] &&
+          (!('dashboardWidgets' in data) || isBoundedStringList(data.dashboardWidgets, 20)) &&
+          (!('freeTrialUsed' in data) || data.freeTrialUsed is bool) &&
+          (!('freeTrialCompanyId' in data) || (data.freeTrialCompanyId is string && data.freeTrialCompanyId.size() <= 128)) &&
+          (!('freeTrialUsedAtEpochMs' in data) || (data.freeTrialUsedAtEpochMs is int && data.freeTrialUsedAtEpochMs > 0)) &&
+          data.createdAt is timestamp && data.createdAt <= request.time &&
+          data.updatedAt is timestamp && data.updatedAt <= request.time;
+      }
+
       allow get, list: if isSignedIn() && request.auth.uid == userId;
       allow create: if isSignedIn() && isValidId(userId) &&
         request.auth.uid == userId &&
@@ -926,8 +199,43 @@ service cloud.firestore {
     }
 
     match /companies/{companyId} {
-      // Platform Super Admin may read top-level tenant registry (status, plan, subscription metadata),
-      // while private business subcollections remain strictly gated by hasActiveSupportGrant().
+      function isValidCompany(data) {
+        return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+          data.industryType in ['RETAIL', 'WHOLESALE', 'DISTRIBUTION', 'GAS_DELIVERY', 'MANUFACTURING', 'CONSTRUCTION', 'AUTOMOTIVE', 'GENERAL_TRADING', 'WAREHOUSING'] &&
+          data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+          data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 && data.memberUids[0] is string &&
+          data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
+          data.subscriptionPlan in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+          data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+          data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+          (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4)) &&
+          (!('regionCode' in data) || (data.regionCode is string && data.regionCode.size() <= 64)) &&
+          (!('timeZoneId' in data) || (data.timeZoneId is string && data.timeZoneId.size() <= 64)) &&
+          (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
+          (!('vatNumber' in data) || (data.vatNumber is string && data.vatNumber.size() <= 40)) &&
+          (!('dateFormat' in data) || (data.dateFormat is string && data.dateFormat.size() <= 24)) &&
+          isSupportedLanguage(data.languageCode) &&
+          (!('primaryColorHex' in data) || (data.primaryColorHex is string && data.primaryColorHex.size() <= 16)) &&
+          (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 140)) &&
+          (!('subscriptionExpiresAtEpochMs' in data) || (data.subscriptionExpiresAtEpochMs is int && data.subscriptionExpiresAtEpochMs >= 0)) &&
+          (!('billingCycle' in data) || isValidUaeBillingCycle(data.billingCycle)) &&
+          (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
+          (!('lastVerifiedPaymentId' in data) || (data.lastVerifiedPaymentId is string && data.lastVerifiedPaymentId.size() <= 128)) &&
+          (!(data.get('lifetimeAccess', false) == true || data.get('billingCycle', '') == 'LIFETIME') ||
+            !('subscriptionExpiresAtEpochMs' in data) || data.subscriptionExpiresAtEpochMs == 0) &&
+          (!('customDomainHost' in data) || (data.customDomainHost is string && data.customDomainHost.size() <= 120)) &&
+          (!('driveBackupSchedule' in data) || (data.driveBackupSchedule in ['MANUAL', 'DAILY', 'WEEKLY'])) &&
+          (!('lastSyncEpochMs' in data) || (data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0)) &&
+          (!('activeSupportGrantId' in data) || (data.activeSupportGrantId is string && data.activeSupportGrantId.size() <= 128)) &&
+          (!('companyAddress' in data) || (data.companyAddress is string && data.companyAddress.size() <= 240)) &&
+          (!('companyPhone' in data) || (data.companyPhone is string && data.companyPhone.size() <= 40)) &&
+          (!('invoiceHeaderNote' in data) || (data.invoiceHeaderNote is string && data.invoiceHeaderNote.size() <= 200)) &&
+          (!('invoiceFooterNote' in data) || (data.invoiceFooterNote is string && data.invoiceFooterNote.size() <= 200)) &&
+          isBoundedStringList(data.enabledModules, 30) &&
+          data.createdAt is timestamp && data.createdAt <= request.time &&
+          data.updatedAt is timestamp && data.updatedAt <= request.time;
+      }
+
       allow get: if isSignedIn() && isValidId(companyId) &&
         (request.auth.uid in existing().memberUids || isSuperAdmin());
       allow list: if isSignedIn() &&
@@ -1011,6 +319,40 @@ service cloud.firestore {
         (isV2CompanyAdmin(companyId) || isSuperAdmin());
 
       match /members/{memberId} {
+        function isValidCompanyMember(data) {
+          return data.companyId == companyId &&
+            data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+            (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+            data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+            data.role in ['COMPANY_OWNER', 'COMPANY_ADMIN', 'MANAGER', 'SUPERVISOR', 'STAFF', 'CUSTOM'] &&
+            isBoundedStringList(data.permissions, 20) &&
+            (!('branchId' in data) || (data.branchId is string && data.branchId.size() <= 128)) &&
+            data.active is bool &&
+            (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
+            (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64)) &&
+            (!('assignedShiftId' in data) || (data.assignedShiftId is string && data.assignedShiftId.size() <= 128)) &&
+            (!('assignedModules' in data) || isBoundedStringList(data.assignedModules, 30)) &&
+            (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 32)) &&
+            (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 32)) &&
+            (!('photoRef' in data) || (data.photoRef is string && data.photoRef.size() <= 240)) &&
+            (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
+            (!('department' in data) || (data.department is string && data.department.size() <= 80)) &&
+            (!('joiningDateEpochMs' in data) || (data.joiningDateEpochMs is int && data.joiningDateEpochMs >= 0)) &&
+            (!('primaryVehicleId' in data) || (data.primaryVehicleId is string && data.primaryVehicleId.size() <= 128)) &&
+            (!('secondaryVehicleId' in data) || (data.secondaryVehicleId is string && data.secondaryVehicleId.size() <= 128)) &&
+            (!('accountStatus' in data) || (data.accountStatus in ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'RESIGNED'])) &&
+            (!('failedPinAttempts' in data) || (data.failedPinAttempts is int && data.failedPinAttempts >= 0 && data.failedPinAttempts <= 100)) &&
+            (!('lockedUntilEpochMs' in data) || (data.lockedUntilEpochMs is int && data.lockedUntilEpochMs >= 0)) &&
+            (!('forcePinChange' in data) || (data.forcePinChange is bool)) &&
+            (!('lastLoginEpochMs' in data) || (data.lastLoginEpochMs is int && data.lastLoginEpochMs >= 0)) &&
+            (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 64)) &&
+            (!('sessionExpiresAtEpochMs' in data) || (data.sessionExpiresAtEpochMs is int && data.sessionExpiresAtEpochMs >= 0)) &&
+            (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(memberId) && (isCompanyMember(companyId) || request.auth.uid == memberId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(memberId) &&
@@ -1018,64 +360,95 @@ service cloud.firestore {
             !isCompanyWriteRestricted(companyId) ||
             (memberId == request.auth.uid && isCompanyOwner(companyId) && incoming().userId == request.auth.uid && incoming().role == 'COMPANY_ADMIN')
           ) &&
-          isValidCompanyMember(incoming(), companyId) &&
+          isValidCompanyMember(incoming()) &&
           incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
             'companyId', 'userId', 'email', 'displayName', 'role', 'permissions',
             'branchId', 'active', 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
             'employeeId', 'mobile', 'photoRef', 'designation', 'department', 'joiningDateEpochMs',
             'primaryVehicleId', 'secondaryVehicleId', 'accountStatus', 'failedPinAttempts',
-            'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId', 'notes',
-            'memberUids', 'createdAt', 'updatedAt'
+            'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+            'sessionExpiresAtEpochMs', 'notes', 'memberUids', 'createdAt', 'updatedAt'
           ]) &&
           (
             isV2CompanyAdmin(companyId) ||
-            hasCompanyPermission(companyId, 'MANAGE_USERS')
+            (hasCompanyPermission(companyId, 'MANAGE_USERS') && !(incoming().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']))
           );
         allow update: if isSignedIn() && isValidId(memberId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidCompanyMember(incoming(), companyId) &&
+          isValidCompanyMember(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           (
             (
-              (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS')) &&
+              (
+                isV2CompanyAdmin(companyId) ||
+                (hasCompanyPermission(companyId, 'MANAGE_USERS') &&
+                  memberId != request.auth.uid &&
+                  !(existing().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']) &&
+                  !(incoming().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']))
+              ) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'email', 'displayName', 'role', 'permissions', 'branchId', 'active',
                 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
                 'employeeId', 'mobile', 'photoRef', 'designation', 'department', 'joiningDateEpochMs',
                 'primaryVehicleId', 'secondaryVehicleId', 'accountStatus', 'failedPinAttempts',
-                'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId', 'notes',
-                'memberUids', 'updatedAt'
+                'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+                'sessionExpiresAtEpochMs', 'notes', 'memberUids', 'updatedAt'
               ])
             ) ||
             (
               request.auth.uid == memberId &&
               isCompanyMemberStrict(companyId) &&
+              existing().active == true &&
+              !('lockedUntilEpochMs' in existing() && existing().lockedUntilEpochMs != null && existing().lockedUntilEpochMs > request.time.toMillis()) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'pinHash', 'pinSalt', 'failedPinAttempts', 'lockedUntilEpochMs',
-                'forcePinChange', 'lastLoginEpochMs', 'activeSessionId', 'updatedAt'
-              ])
+                'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+                'sessionExpiresAtEpochMs', 'updatedAt'
+              ]) &&
+              (
+                !incoming().diff(existing()).affectedKeys().hasAny(['lockedUntilEpochMs', 'failedPinAttempts']) ||
+                incoming().get('failedPinAttempts', 0) >= existing().get('failedPinAttempts', 0) ||
+                !('lockedUntilEpochMs' in existing()) ||
+                existing().lockedUntilEpochMs == null ||
+                existing().lockedUntilEpochMs <= request.time.toMillis()
+              )
             )
           );
         allow delete: if isSignedIn() && isValidId(memberId) &&
           !isCompanyWriteRestricted(companyId) &&
-          (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_USERS'));
+          (
+            isV2CompanyAdmin(companyId) ||
+            (hasCompanyPermission(companyId, 'MANAGE_USERS') && !(existing().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']))
+          );
       }
 
       match /categories/{categoryId} {
+        function isValidCategory(data) {
+          return data.companyId == companyId &&
+            data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+            (!('parentCategoryId' in data) || (data.parentCategoryId is string && data.parentCategoryId.size() <= 128)) &&
+            (!('description' in data) || (data.description is string && data.description.size() <= 240)) &&
+            (!('colorHex' in data) || (data.colorHex is string && data.colorHex.size() <= 16)) &&
+            (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100000)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(categoryId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(categoryId) &&
           (!isCompanyWriteRestricted(companyId) || (isCompanyOwner(companyId) && categoryId == 'cat_default')) &&
-          isValidCategory(incoming(), companyId) &&
+          isValidCategory(incoming()) &&
           hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
           incoming().keys().hasAll(['companyId', 'name', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'name', 'parentCategoryId', 'description', 'colorHex', 'sortOrder', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(categoryId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidCategory(incoming(), companyId) &&
+          isValidCategory(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasCompanyPermission(companyId, 'MANAGE_INVENTORY') &&
@@ -1084,11 +457,45 @@ service cloud.firestore {
       }
 
       match /products/{productId} {
+        function isValidProduct(data) {
+          return data.companyId == companyId &&
+            data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+            (!('barcode' in data) || (data.barcode is string && data.barcode.size() <= 128)) &&
+            data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+            (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 128)) &&
+            (!('categoryName' in data) || (data.categoryName is string && data.categoryName.size() <= 80)) &&
+            data.unitOfMeasure is string && data.unitOfMeasure.size() >= 1 && data.unitOfMeasure.size() <= 24 &&
+            data.costPrice is number && data.costPrice >= 0 &&
+            data.sellingPrice is number && data.sellingPrice >= 0 &&
+            data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100 &&
+            data.stockQuantity is int && data.stockQuantity >= 0 &&
+            data.reorderLevel is int && data.reorderLevel >= 0 &&
+            (!('minStock' in data) || (data.minStock is int && data.minStock >= 0)) &&
+            (!('maxStock' in data) || (data.maxStock is int && data.maxStock >= 0)) &&
+            (!('reservedStock' in data) || (data.reservedStock is int && data.reservedStock >= 0)) &&
+            (!('damagedStock' in data) || (data.damagedStock is int && data.damagedStock >= 0)) &&
+            (!('warehouseId' in data) || (data.warehouseId is string && data.warehouseId.size() <= 128)) &&
+            data.trackBatch is bool &&
+            data.trackSerial is bool &&
+            (!('cylinderCapacity' in data) || (data.cylinderCapacity is string && data.cylinderCapacity.size() <= 32)) &&
+            (!('batchNumber' in data) || (data.batchNumber is string && data.batchNumber.size() <= 64)) &&
+            (!('serialNumber' in data) || (data.serialNumber is string && data.serialNumber.size() <= 64)) &&
+            (!('brand' in data) || (data.brand is string && data.brand.size() <= 80)) &&
+            (!('imageRef' in data) || (data.imageRef is string && data.imageRef.size() <= 240)) &&
+            (!('costingMethod' in data) || (data.costingMethod in ['WEIGHTED_AVG', 'FIFO', 'LATEST'])) &&
+            (!('mfgDateEpochMs' in data) || (data.mfgDateEpochMs is int && data.mfgDateEpochMs >= 0)) &&
+            (!('expiryDateEpochMs' in data) || (data.expiryDateEpochMs is int && data.expiryDateEpochMs >= 0)) &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(productId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(productId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidProduct(incoming(), companyId) &&
+          isValidProduct(incoming()) &&
           (hasCompanyPermission(companyId, 'CREATE') || hasCompanyPermission(companyId, 'MANAGE_INVENTORY')) &&
           incoming().keys().hasAll(['companyId', 'sku', 'name', 'unitOfMeasure', 'costPrice', 'sellingPrice', 'taxRatePercent', 'stockQuantity', 'reorderLevel', 'trackBatch', 'trackSerial', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
@@ -1101,7 +508,7 @@ service cloud.firestore {
           ]);
         allow update: if isSignedIn() && isValidId(productId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidProduct(incoming(), companyId) &&
+          isValidProduct(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (
@@ -1119,17 +526,31 @@ service cloud.firestore {
       }
 
       match /locations/{locationId} {
+        function isValidLocation(data) {
+          return data.companyId == companyId &&
+            data.code is string && data.code.size() >= 1 && data.code.size() <= 24 &&
+            data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+            data.locationType in ['BRANCH', 'WAREHOUSE'] &&
+            (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+            (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+            (!('managerName' in data) || (data.managerName is string && data.managerName.size() <= 80)) &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(locationId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(locationId) &&
           (!isCompanyWriteRestricted(companyId) || (isCompanyOwner(companyId) && locationId in ['loc_hq', 'loc_wh'])) &&
-          isValidLocation(incoming(), companyId) &&
+          isValidLocation(incoming()) &&
           (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
           incoming().keys().hasAll(['companyId', 'code', 'name', 'locationType', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'code', 'name', 'locationType', 'address', 'phone', 'managerName', 'active', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(locationId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidLocation(incoming(), companyId) &&
+          isValidLocation(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (hasCompanyPermission(companyId, 'MANAGE_INVENTORY') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS')) &&
@@ -1138,17 +559,32 @@ service cloud.firestore {
       }
 
       match /parties/{partyId} {
+        function isValidParty(data) {
+          return data.companyId == companyId &&
+            data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+            data.partyType in ['CUSTOMER', 'SUPPLIER'] &&
+            (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+            (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+            (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 40)) &&
+            (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+            data.balance is number &&
+            data.creditLimit is number && data.creditLimit >= 0 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(partyId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(partyId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidParty(incoming(), companyId) &&
+          isValidParty(incoming()) &&
           hasCompanyPermission(companyId, 'CREATE') &&
           incoming().keys().hasAll(['companyId', 'name', 'partyType', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'name', 'partyType', 'email', 'phone', 'taxId', 'address', 'balance', 'creditLimit', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(partyId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidParty(incoming(), companyId) &&
+          isValidParty(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasCompanyPermission(companyId, 'EDIT') &&
@@ -1157,18 +593,44 @@ service cloud.firestore {
       }
 
       match /transactions/{transactionId} {
+        function isValidTransaction(data) {
+          return data.companyId == companyId &&
+            data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
+            data.txType in ['SALE', 'PURCHASE', 'TRANSFER', 'RETURN', 'EXCHANGE', 'EXPENSE', 'PAYMENT_IN', 'PAYMENT_OUT', 'ADJUSTMENT'] &&
+            data.status in ['DRAFT', 'PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
+            (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
+            (!('productName' in data) || (data.productName is string && data.productName.size() <= 120)) &&
+            data.quantity is int && data.quantity >= 0 &&
+            data.unitPrice is number && data.unitPrice >= 0 &&
+            data.taxAmount is number && data.taxAmount >= 0 &&
+            data.discountAmount is number && data.discountAmount >= 0 &&
+            data.totalAmount is number && data.totalAmount >= 0 &&
+            data.paidAmount is number && data.paidAmount >= 0 &&
+            (!('partyId' in data) || (data.partyId is string && data.partyId.size() <= 128)) &&
+            (!('partyName' in data) || (data.partyName is string && data.partyName.size() <= 100)) &&
+            (!('sourceLocationId' in data) || (data.sourceLocationId is string && data.sourceLocationId.size() <= 128)) &&
+            (!('targetLocationId' in data) || (data.targetLocationId is string && data.targetLocationId.size() <= 128)) &&
+            (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80)) &&
+            (!('clientOfflineId' in data) || (data.clientOfflineId is string && data.clientOfflineId.size() <= 128)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(transactionId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(transactionId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidTransaction(incoming(), companyId) &&
+          isValidTransaction(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasCompanyPermission(companyId, 'CREATE') &&
           incoming().keys().hasAll(['companyId', 'referenceNo', 'txType', 'status', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'createdByUid', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['companyId', 'referenceNo', 'txType', 'status', 'productId', 'productName', 'quantity', 'unitPrice', 'taxAmount', 'discountAmount', 'totalAmount', 'paidAmount', 'partyId', 'partyName', 'sourceLocationId', 'targetLocationId', 'notes', 'createdByUid', 'createdByName', 'clientOfflineId', 'memberUids', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(transactionId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidTransaction(incoming(), companyId) &&
+          isValidTransaction(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdByUid == existing().createdByUid &&
           incoming().createdAt == existing().createdAt &&
@@ -1185,11 +647,28 @@ service cloud.firestore {
       }
 
       match /auditLogs/{logId} {
+        function isValidAuditLog(data) {
+          return data.companyId == companyId &&
+            data.actorUid == request.auth.uid &&
+            (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 80)) &&
+            data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
+            data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 64 &&
+            data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+            data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+            (!('previousValue' in data) || (data.previousValue is string && data.previousValue.size() <= 200)) &&
+            (!('newValue' in data) || (data.newValue is string && data.newValue.size() <= 200)) &&
+            (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+            (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
+            (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 64)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(logId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(logId) &&
           isCompanyMemberStrict(companyId) &&
-          isValidAuditLog(incoming(), companyId) &&
+          isValidAuditLog(incoming()) &&
           incoming().keys().hasAll(['companyId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
           incoming().keys().hasOnly([
             'companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId',
@@ -1200,11 +679,24 @@ service cloud.firestore {
       }
 
       match /notifications/{notificationId} {
+        function isValidNotification(data) {
+          return data.companyId == companyId &&
+            data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+            data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+            data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+            data.markedRead is bool &&
+            (!('targetRoles' in data) || isBoundedStringList(data.targetRoles, 10)) &&
+            (!('category' in data) || (data.category is string && data.category.size() <= 32)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(notificationId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(notificationId) &&
           isCompanyMemberStrict(companyId) &&
-          isValidNotification(incoming(), companyId) &&
+          isValidNotification(incoming()) &&
           incoming().keys().hasAll(['companyId', 'title', 'message', 'severity', 'markedRead', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
             'companyId', 'title', 'message', 'severity', 'markedRead',
@@ -1212,7 +704,7 @@ service cloud.firestore {
           ]);
         allow update: if isSignedIn() && isValidId(notificationId) &&
           isCompanyMemberStrict(companyId) &&
-          isValidNotification(incoming(), companyId) &&
+          isValidNotification(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['markedRead', 'updatedAt']);
@@ -1220,15 +712,31 @@ service cloud.firestore {
       }
 
       match /suppliers/{supplierId} {
+        function isValidSupplier(data) {
+          return data.companyId == companyId &&
+            data.supplierCode is string && data.supplierCode.size() >= 1 && data.supplierCode.size() <= 32 &&
+            data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120 &&
+            data.paymentTermsDays is int && data.paymentTermsDays >= 0 && data.paymentTermsDays <= 365 &&
+            data.creditLimit is number && data.creditLimit >= 0 &&
+            data.openingBalance is number &&
+            data.currentBalance is number &&
+            data.totalPurchased is number && data.totalPurchased >= 0 &&
+            data.totalPaid is number && data.totalPaid >= 0 &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(supplierId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(supplierId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidSupplier(incoming(), companyId) &&
+          isValidSupplier(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(supplierId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidSupplier(incoming(), companyId) &&
+          isValidSupplier(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['EDIT', 'CREATE']);
@@ -1236,16 +744,35 @@ service cloud.firestore {
       }
 
       match /purchaseOrders/{poId} {
+        function isValidPurchaseOrder(data) {
+          return data.companyId == companyId &&
+            data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 48 &&
+            data.status in ['DRAFT', 'PURCHASE_ORDER', 'PARTIALLY_RECEIVED', 'RECEIVED', 'RETURNED', 'CANCELLED'] &&
+            data.supplierId is string && data.supplierId.size() >= 1 && data.supplierId.size() <= 128 &&
+            data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 120 &&
+            data.subtotal is number && data.subtotal >= 0 &&
+            data.discountTotal is number && data.discountTotal >= 0 &&
+            data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100 &&
+            data.vatAmount is number && data.vatAmount >= 0 &&
+            data.grandTotal is number && data.grandTotal >= 0 &&
+            data.paidAmount is number && data.paidAmount >= 0 &&
+            data.items is list && data.items.size() <= 50 &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(poId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(poId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidPurchaseOrder(incoming(), companyId) &&
+          isValidPurchaseOrder(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(poId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidPurchaseOrder(incoming(), companyId) &&
+          isValidPurchaseOrder(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['EDIT', 'APPROVE']);
@@ -1256,16 +783,29 @@ service cloud.firestore {
       }
 
       match /trackedItems/{itemId} {
+        function isValidTrackedItem(data) {
+          return data.companyId == companyId &&
+            data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 64 &&
+            data.activeQrCode is string && data.activeQrCode.size() >= 1 && data.activeQrCode.size() <= 128 &&
+            data.qrHistory is list && data.qrHistory.size() <= 50 &&
+            data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+            data.status in ['AVAILABLE', 'FULL', 'EMPTY', 'RESERVED', 'IN_TRANSIT', 'DELIVERED', 'DAMAGED', 'RETIRED'] &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(itemId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(itemId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidTrackedItem(incoming(), companyId) &&
+          isValidTrackedItem(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(itemId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidTrackedItem(incoming(), companyId) &&
+          isValidTrackedItem(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().itemId == existing().itemId &&
           incoming().createdAt == existing().createdAt &&
@@ -1282,36 +822,99 @@ service cloud.firestore {
       }
 
       match /stockMovements/{movementId} {
+        function isValidStockMovement(data) {
+          return data.companyId == companyId &&
+            data.movementType in [
+              'PURCHASE_IN', 'PURCHASE_RETURN', 'SALE_OUT', 'SALES_RETURN',
+              'TRANSFER_OUT', 'TRANSFER_IN', 'VEHICLE_LOAD', 'VEHICLE_UNLOAD',
+              'VEHICLE_TRANSFER', 'DELIVERY_DISPATCH', 'EMPTY_RETURN',
+              'CYCLE_ADJUSTMENT', 'QR_SCAN_OP', 'MANUAL_ADJUSTMENT'
+            ] &&
+            data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+            data.qtyIn is int && data.qtyIn >= 0 &&
+            data.qtyOut is int && data.qtyOut >= 0 &&
+            data.previousStock is int &&
+            data.newStock is int &&
+            data.unitCost is number && data.unitCost >= 0 &&
+            data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
+            data.createdByUid == request.auth.uid &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(movementId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(movementId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidStockMovement(incoming(), companyId) &&
+          isValidStockMovement(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update, delete: if false;
       }
 
       match /shiftConfigs/{shiftId} {
+        function isValidShiftConfig(data) {
+          return data.companyId == companyId &&
+            data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+            data.shiftType in ['MORNING', 'EVENING', 'NIGHT', 'CUSTOM'] &&
+            data.startMinuteOfDay is int && data.startMinuteOfDay >= 0 && data.startMinuteOfDay <= 1439 &&
+            data.endMinuteOfDay is int && data.endMinuteOfDay >= 0 && data.endMinuteOfDay <= 1439 &&
+            data.crossesMidnight is bool &&
+            data.graceMinutes is int && data.graceMinutes >= 0 && data.graceMinutes <= 180 &&
+            data.breakDurationMinutes is int && data.breakDurationMinutes >= 0 && data.breakDurationMinutes <= 240 &&
+            data.overtimeThresholdMinutes is int && data.overtimeThresholdMinutes >= 60 && data.overtimeThresholdMinutes <= 960 &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(shiftId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create, update: if isSignedIn() && isValidId(shiftId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidShiftConfig(incoming(), companyId) &&
+          isValidShiftConfig(incoming()) &&
           isV2CompanyAdmin(companyId);
         allow delete: if isSignedIn() && isValidId(shiftId) && !isCompanyWriteRestricted(companyId) && isV2CompanyAdmin(companyId);
       }
 
       match /attendancePolicies/{policyId} {
+        function isValidAttendancePolicy(data) {
+          return data.companyId == companyId &&
+            data.geofenceEnabled is bool &&
+            data.siteName is string && data.siteName.size() >= 1 && data.siteName.size() <= 80 &&
+            data.latitude is number && data.longitude is number &&
+            data.radiusMeters is number && data.radiusMeters >= 25 && data.radiusMeters <= 25000 &&
+            data.selfieRetentionDays is int && data.selfieRetentionDays >= 7 && data.selfieRetentionDays <= 365 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(policyId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create, update: if isSignedIn() && isValidId(policyId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidAttendancePolicy(incoming(), companyId) &&
+          isValidAttendancePolicy(incoming()) &&
           isV2CompanyAdmin(companyId);
         allow delete: if false;
       }
 
       match /attendancePunches/{punchId} {
+        function isValidAttendancePunch(data) {
+          return data.companyId == companyId &&
+            data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+            data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+            data.punchType in ['DUTY_IN', 'DUTY_OUT', 'BREAK_START', 'BREAK_END'] &&
+            data.localDateYmd is string && data.localDateYmd.size() == 10 &&
+            data.deviceCapturedEpochMs is int && data.deviceCapturedEpochMs > 0 &&
+            data.gpsStatus in ['VERIFIED', 'OUTSIDE_GEOFENCE', 'UNAVAILABLE_EXCEPTION'] &&
+            data.verificationStatus in ['SERVER_VERIFIED', 'PENDING_VERIFICATION'] &&
+            (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+            (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 100)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(punchId) && isSignedIn() && (
           hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
@@ -1326,14 +929,14 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() && isValidId(punchId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidAttendancePunch(incoming(), companyId) &&
+          isValidAttendancePunch(incoming()) &&
           incoming().staffUid == request.auth.uid &&
           isCompanyMemberStrict(companyId) &&
-          (!hasMemberDoc(companyId) || memberDoc(companyId).role != 'COMPANY_OWNER');
+          !(hasMemberDoc(companyId) && memberDoc(companyId).role in ['COMPANY_OWNER', 'SUPERVISOR']);
         allow update: if isSignedIn() && isValidId(punchId) &&
           !isCompanyWriteRestricted(companyId) &&
           isV2CompanyAdmin(companyId) &&
-          isValidAttendancePunch(incoming(), companyId) &&
+          isValidAttendancePunch(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().staffUid == existing().staffUid &&
           incoming().createdAt == existing().createdAt &&
@@ -1344,17 +947,30 @@ service cloud.firestore {
       }
 
       match /stockVerifications/{verificationId} {
+        function isValidStockVerification(data) {
+          return data.companyId == companyId &&
+            data.referenceNo is string && data.referenceNo.size() >= 1 && data.referenceNo.size() <= 48 &&
+            data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+            data.systemStock is int &&
+            data.countedStock is int && data.countedStock >= 0 &&
+            data.status in ['PENDING_APPROVAL', 'COMPLETED', 'CANCELLED'] &&
+            data.countedByUid is string && data.countedByUid.size() >= 1 && data.countedByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(verificationId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(verificationId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidStockVerification(incoming(), companyId) &&
+          isValidStockVerification(incoming()) &&
           incoming().countedByUid == request.auth.uid &&
           incoming().status == 'PENDING_APPROVAL' &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(verificationId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidStockVerification(incoming(), companyId) &&
+          isValidStockVerification(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           isV2CompanyAdmin(companyId);
@@ -1362,6 +978,16 @@ service cloud.firestore {
       }
 
       match /staffSecurityEvents/{eventId} {
+        function isValidStaffSecurityEvent(data) {
+          return data.companyId == companyId &&
+            data.memberUid is string && data.memberUid.size() >= 1 && data.memberUid.size() <= 128 &&
+            data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 48 &&
+            data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 240 &&
+            data.actorUid == request.auth.uid &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(eventId) && isSignedIn() && (
           hasActiveSupportGrant(companyId) ||
           isV2CompanyAdmin(companyId) ||
@@ -1376,20 +1002,33 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() && isValidId(eventId) &&
           isCompanyMemberStrict(companyId) &&
-          isValidStaffSecurityEvent(incoming(), companyId);
+          isValidStaffSecurityEvent(incoming());
         allow update, delete: if false;
       }
 
       match /vehicles/{vehicleId} {
+        function isValidVehicle(data) {
+          return data.companyId == companyId &&
+            data.vehicleCode is string && data.vehicleCode.size() >= 1 && data.vehicleCode.size() <= 32 &&
+            data.registrationNumber is string && data.registrationNumber.size() >= 2 && data.registrationNumber.size() <= 32 &&
+            data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+            data.vehicleType in ['TRUCK', 'VAN', 'PICKUP', 'MOTORCYCLE', 'TANKER', 'OTHER'] &&
+            data.status in ['AVAILABLE', 'ASSIGNED', 'ON_DELIVERY', 'IN_TRANSIT', 'UNDER_MAINTENANCE', 'INACTIVE'] &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(vehicleId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(vehicleId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicle(incoming(), companyId) &&
+          isValidVehicle(incoming()) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(vehicleId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicle(incoming(), companyId) &&
+          isValidVehicle(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           isV2CompanyAdmin(companyId);
@@ -1397,15 +1036,30 @@ service cloud.firestore {
       }
 
       match /vehicleAssignments/{assignmentId} {
+        function isValidVehicleAssignment(data) {
+          return data.companyId == companyId &&
+            data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
+            data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
+            data.staffUid is string && data.staffUid.size() >= 1 && data.staffUid.size() <= 128 &&
+            data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 80 &&
+            data.assignmentRole in ['PRIMARY_DRIVER', 'HELPER', 'SECONDARY'] &&
+            data.startEpochMs is int && data.startEpochMs > 0 &&
+            data.active is bool &&
+            data.assignedByUid is string && data.assignedByUid.size() >= 1 && data.assignedByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(assignmentId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(assignmentId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicleAssignment(incoming(), companyId) &&
+          isValidVehicleAssignment(incoming()) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(assignmentId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicleAssignment(incoming(), companyId) &&
+          isValidVehicleAssignment(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           isV2CompanyAdmin(companyId);
@@ -1413,40 +1067,80 @@ service cloud.firestore {
       }
 
       match /vehicleMaintenance/{maintId} {
+        function isValidVehicleMaintenance(data) {
+          return data.companyId == companyId &&
+            data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
+            data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
+            data.maintenanceType is string && data.maintenanceType.size() >= 2 && data.maintenanceType.size() <= 48 &&
+            data.serviceDateEpochMs is int && data.serviceDateEpochMs > 0 &&
+            data.odometerKm is int && data.odometerKm >= 0 &&
+            data.costAmount is number && data.costAmount >= 0 &&
+            data.recordedByUid == request.auth.uid &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(maintId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(maintId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicleMaintenance(incoming(), companyId) &&
+          isValidVehicleMaintenance(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update, delete: if false;
       }
 
       match /vehicleStock/{balanceId} {
+        function isValidVehicleStock(data) {
+          return data.companyId == companyId &&
+            data.vehicleId is string && data.vehicleId.size() >= 1 && data.vehicleId.size() <= 128 &&
+            data.registrationNumber is string && data.registrationNumber.size() >= 1 && data.registrationNumber.size() <= 32 &&
+            data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+            data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 64 &&
+            data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+            data.loadedQty is int && data.loadedQty >= 0 &&
+            data.emptyReturnQty is int && data.emptyReturnQty >= 0 &&
+            data.damagedQty is int && data.damagedQty >= 0 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(balanceId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(balanceId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicleStock(incoming(), companyId) &&
+          isValidVehicleStock(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(balanceId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidVehicleStock(incoming(), companyId) &&
+          isValidVehicleStock(incoming()) &&
           incoming().companyId == existing().companyId &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'MANAGE_INVENTORY']);
         allow delete: if false;
       }
 
       match /warehouseStock/{balanceId} {
+        function isValidWarehouseStock(data) {
+          return data.companyId == companyId &&
+            data.locationId is string && data.locationId.size() >= 1 && data.locationId.size() <= 128 &&
+            data.locationCode is string && data.locationCode.size() >= 1 && data.locationCode.size() <= 24 &&
+            data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 80 &&
+            data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+            data.productSku is string && data.productSku.size() >= 1 && data.productSku.size() <= 64 &&
+            data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+            data.quantity is int && data.quantity >= 0 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(balanceId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(balanceId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidWarehouseStock(incoming(), companyId) &&
+          isValidWarehouseStock(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(balanceId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidWarehouseStock(incoming(), companyId) &&
+          isValidWarehouseStock(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().locationId == existing().locationId &&
           incoming().productId == existing().productId &&
@@ -1455,15 +1149,30 @@ service cloud.firestore {
       }
 
       match /customers/{customerId} {
+        function isValidCustomer(data) {
+          return data.companyId == companyId &&
+            data.customerCode is string && data.customerCode.size() >= 1 && data.customerCode.size() <= 32 &&
+            data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+            data.creditLimit is number && data.creditLimit >= 0 &&
+            data.openingBalance is number &&
+            data.currentBalance is number &&
+            data.totalInvoiced is number && data.totalInvoiced >= 0 &&
+            data.totalPaid is number && data.totalPaid >= 0 &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(customerId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(customerId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidCustomer(incoming(), companyId) &&
+          isValidCustomer(incoming()) &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(customerId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidCustomer(incoming(), companyId) &&
+          isValidCustomer(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT']);
@@ -1471,16 +1180,38 @@ service cloud.firestore {
       }
 
       match /salesOrders/{orderId} {
+        function isValidSalesOrder(data) {
+          return data.companyId == companyId &&
+            data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 48 &&
+            data.docType in ['QUOTATION', 'SALES_ORDER', 'SALES_INVOICE', 'DELIVERY_ORDER', 'SALES_RETURN', 'CREDIT_NOTE', 'CANCELLED'] &&
+            data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+            data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
+            data.issueEpochMs is int && data.issueEpochMs > 0 &&
+            data.dueEpochMs is int && data.dueEpochMs > 0 &&
+            data.subtotal is number && data.subtotal >= 0 &&
+            data.discountTotal is number && data.discountTotal >= 0 &&
+            data.vatPercent is number && data.vatPercent >= 0 && data.vatPercent <= 100 &&
+            data.vatAmount is number && data.vatAmount >= 0 &&
+            data.grandTotal is number && data.grandTotal >= 0 &&
+            data.paidAmount is number && data.paidAmount >= 0 &&
+            data.stockDeducted is bool &&
+            data.items is list && data.items.size() <= 60 &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(orderId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(orderId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidSalesOrder(incoming(), companyId) &&
+          isValidSalesOrder(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE']);
         allow update: if isSignedIn() && isValidId(orderId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidSalesOrder(incoming(), companyId) &&
+          isValidSalesOrder(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'EDIT', 'APPROVE']);
@@ -1492,32 +1223,65 @@ service cloud.firestore {
       }
 
       match /payments/{paymentId} {
+        function isValidPayment(data) {
+          return data.companyId == companyId &&
+            data.receiptNumber is string && data.receiptNumber.size() >= 1 && data.receiptNumber.size() <= 48 &&
+            data.entryKind in ['RECEIPT', 'ADVANCE', 'REFUND'] &&
+            data.method in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
+            data.amount is number && data.amount > 0 &&
+            data.paymentEpochMs is int && data.paymentEpochMs > 0 &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(paymentId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(paymentId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidPayment(incoming(), companyId) &&
+          isValidPayment(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'APPROVE']);
         allow update: if isSignedIn() && isValidId(paymentId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidPayment(incoming(), companyId) &&
+          isValidPayment(incoming()) &&
           isV2CompanyAdmin(companyId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['reversedByEntryId']);
         allow delete: if false;
       }
 
       match /deliveries/{deliveryId} {
+        function isValidDelivery(data) {
+          return data.companyId == companyId &&
+            data.deliveryNumber is string && data.deliveryNumber.size() >= 1 && data.deliveryNumber.size() <= 48 &&
+            data.status in [
+              'PENDING', 'ASSIGNED', 'ACCEPTED', 'PREPARING', 'READY',
+              'IN_TRANSIT', 'ARRIVED', 'DELIVERED', 'PARTIALLY_DELIVERED',
+              'FAILED', 'RETURNED', 'CANCELLED'
+            ] &&
+            data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+            data.deliveryAddress is string && data.deliveryAddress.size() <= 240 &&
+            data.scheduledEpochMs is int && data.scheduledEpochMs > 0 &&
+            data.qrValidated is bool &&
+            data.items is list && data.items.size() <= 50 &&
+            data.podConsentRecorded is bool &&
+            data.emptyReturnRecorded is bool &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(deliveryId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(deliveryId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidDelivery(incoming(), companyId) &&
+          isValidDelivery(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'MANAGE_INVENTORY']);
         allow update: if isSignedIn() && isValidId(deliveryId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidDelivery(incoming(), companyId) &&
+          isValidDelivery(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (
@@ -1533,15 +1297,27 @@ service cloud.firestore {
       }
 
       match /financeAccounts/{accountId} {
+        function isValidFinanceAccount(data) {
+          return data.companyId == companyId &&
+            data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 80 &&
+            data.accountType in ['CASH', 'BANK'] &&
+            data.openingBalance is number &&
+            data.currentBalance is number &&
+            data.active is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(accountId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(accountId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidFinanceAccount(incoming(), companyId) &&
+          isValidFinanceAccount(incoming()) &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(accountId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidFinanceAccount(incoming(), companyId) &&
+          isValidFinanceAccount(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           (isV2CompanyAdmin(companyId) || hasAnyV2OperationalPerm(companyId, ['CREATE', 'APPROVE']));
@@ -1549,16 +1325,36 @@ service cloud.firestore {
       }
 
       match /financialEntries/{entryId} {
+        function isValidFinancialEntry(data) {
+          return data.companyId == companyId &&
+            data.voucherNo is string && data.voucherNo.size() >= 1 && data.voucherNo.size() <= 48 &&
+            data.entryType in [
+              'PAYMENT_IN', 'PAYMENT_OUT', 'EXPENSE', 'PURCHASE_PAYMENT',
+              'REFUND', 'CASH_IN', 'CASH_OUT', 'DAILY_CLOSING', 'REVERSAL'
+            ] &&
+            data.accountId is string && data.accountId.size() >= 1 && data.accountId.size() <= 128 &&
+            data.accountName is string && data.accountName.size() >= 1 && data.accountName.size() <= 80 &&
+            data.amount is number && data.amount >= 0 &&
+            data.signedDelta is number &&
+            data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT', 'ADVANCE'] &&
+            data.approvalStatus in ['POSTED', 'PENDING', 'APPROVED', 'REJECTED', 'REVERSED'] &&
+            data.entryEpochMs is int && data.entryEpochMs > 0 &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(entryId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(entryId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidFinancialEntry(incoming(), companyId) &&
+          isValidFinancialEntry(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           hasAnyV2OperationalPerm(companyId, ['CREATE', 'APPROVE']);
         allow update: if isSignedIn() && isValidId(entryId) &&
           !isCompanyWriteRestricted(companyId) &&
-          isValidFinancialEntry(incoming(), companyId) &&
+          isValidFinancialEntry(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().createdAt == existing().createdAt &&
           isV2CompanyAdmin(companyId) &&
@@ -1569,13 +1365,30 @@ service cloud.firestore {
       // --- V4 SAAS SUBCOLLECTIONS ---
 
       match /devices/{deviceId} {
+        function isValidCompanyDevice(data) {
+          return data.companyId == companyId &&
+            data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+            data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 100 &&
+            data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 64 &&
+            data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32 &&
+            data.assignedUserUid is string && data.assignedUserUid.size() >= 1 && data.assignedUserUid.size() <= 128 &&
+            data.assignedUserName is string && data.assignedUserName.size() >= 1 && data.assignedUserName.size() <= 80 &&
+            data.approvalStatus in ['ACTIVE', 'PENDING_APPROVAL', 'REVOKED'] &&
+            data.lastSyncEpochMs is int && data.lastSyncEpochMs >= 0 &&
+            data.pendingQueueCount is int && data.pendingQueueCount >= 0 &&
+            data.failedQueueCount is int && data.failedQueueCount >= 0 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(deviceId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(deviceId) &&
           isCompanyMemberStrict(companyId) &&
-          isValidCompanyDevice(incoming(), companyId);
+          isValidCompanyDevice(incoming());
         allow update: if isSignedIn() && isValidId(deviceId) &&
-          isValidCompanyDevice(incoming(), companyId) &&
+          isValidCompanyDevice(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().deviceId == existing().deviceId &&
           incoming().createdAt == existing().createdAt &&
@@ -1591,10 +1404,39 @@ service cloud.firestore {
       }
 
       match /subscriptions/{subId} {
+        function isValidSubscription(data) {
+          return data.companyId == companyId &&
+            data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+            isValidUaeBillingCycle(data.billingCycle) &&
+            data.status in ['ACTIVE', 'TRIAL', 'SUSPENDED', 'EXPIRED', 'CANCELLED'] &&
+            data.startEpochMs is int && data.startEpochMs >= 0 &&
+            data.expiryEpochMs is int && data.expiryEpochMs >= 0 &&
+            data.gracePeriodDays is int && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 60 &&
+            data.autoRenew is bool &&
+            (!('lifetimeAccess' in data) || data.lifetimeAccess is bool) &&
+            (!('oneTimePayment' in data) || data.oneTimePayment is bool) &&
+            (!(data.billingCycle in ['TRIAL_30D', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME']) || data.autoRenew == false) &&
+            (!(data.billingCycle == 'LIFETIME' || data.get('lifetimeAccess', false) == true) || data.expiryEpochMs == 0) &&
+            data.priceAmount is number && data.priceAmount >= 0 &&
+            data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+            (!('verificationStatus' in data) || (data.verificationStatus in ['TRIAL', 'PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED'])) &&
+            (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+            (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
+            (!('includedFeatures' in data) || isBoundedStringList(data.includedFeatures, 12)) &&
+            data.maxUsers is int && data.maxUsers >= 1 &&
+            data.maxBranches is int && data.maxBranches >= 1 &&
+            data.maxDevices is int && data.maxDevices >= 1 &&
+            data.maxStorageMb is int && data.maxStorageMb >= 50 &&
+            data.renewalReminderSent is bool &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(subId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create: if isSignedIn() && isValidId(subId) &&
-          isValidSubscription(incoming(), companyId) &&
+          isValidSubscription(incoming()) &&
           (
             isSuperAdmin() ||
             (
@@ -1610,7 +1452,7 @@ service cloud.firestore {
             )
           );
         allow update: if isSignedIn() && isValidId(subId) &&
-          isValidSubscription(incoming(), companyId) &&
+          isValidSubscription(incoming()) &&
           (
             isSuperAdmin() ||
             (
@@ -1630,16 +1472,53 @@ service cloud.firestore {
       }
 
       match /checkoutSessions/{sessionId} {
+        function isValidCheckoutSession(data) {
+          return data.companyId == companyId &&
+            data.requestedByUid is string && data.requestedByUid.size() >= 1 && data.requestedByUid.size() <= 128 &&
+            data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
+            data.billingCycle in ['MONTHLY', 'YEARLY', 'FIVE_YEAR', 'SEVEN_YEAR', 'LIFETIME'] &&
+            data.planCode in ['STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+            (('amount' in data && data.amount is number && data.amount > 0) ||
+              ('amountAed' in data && data.amountAed is number && data.amountAed > 0)) &&
+            (!('amount' in data) || (data.amount is number && data.amount > 0)) &&
+            (!('amountAed' in data) || (data.amountAed is number && data.amountAed > 0)) &&
+            (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+            (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
+            data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+            (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
+            (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
+            (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
+            (!('taxRatePercent' in data) || (data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100)) &&
+            (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
+            (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
+            (!('gatewayOrderId' in data) || (data.gatewayOrderId is string && data.gatewayOrderId.size() <= 128)) &&
+            (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
+            (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
+            (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
+            data.isRecurring is bool &&
+            data.verificationStatus in ['PENDING_VERIFICATION', 'VERIFIED', 'CANCELLED', 'FAILED', 'REFUNDED'] &&
+            data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+            (!('checkoutUrl' in data) || (data.checkoutUrl is string && data.checkoutUrl.size() <= 512)) &&
+            (!('gatewaySessionId' in data) || (data.gatewaySessionId is string && data.gatewaySessionId.size() <= 128)) &&
+            (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+            data.proposedExpiryEpochMs is int && data.proposedExpiryEpochMs >= 0 &&
+            data.lifetimeAccess is bool &&
+            (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 240)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(sessionId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create: if isSignedIn() && isValidId(sessionId) &&
-          isValidCheckoutSession(incoming(), companyId) &&
+          isValidCheckoutSession(incoming()) &&
           incoming().requestedByUid == request.auth.uid &&
           incoming().verificationStatus == 'PENDING_VERIFICATION' &&
           !('paymentReference' in incoming()) &&
           (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
         allow update: if isSignedIn() && isValidId(sessionId) &&
-          isValidCheckoutSession(incoming(), companyId) &&
+          isValidCheckoutSession(incoming()) &&
           (
             isSuperAdmin() ||
             (
@@ -1656,10 +1535,51 @@ service cloud.firestore {
       }
 
       match /subscriptionInvoices/{invoiceId} {
+        function isValidSubscriptionInvoice(data) {
+          return data.companyId == companyId &&
+            data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 100 &&
+            data.invoiceNumber is string && data.invoiceNumber.size() >= 3 && data.invoiceNumber.size() <= 48 &&
+            data.planCode in ['FREE_TRIAL', 'STARTER', 'GROWTH', 'PROFESSIONAL', 'BUSINESS', 'ENTERPRISE'] &&
+            isValidUaeBillingCycle(data.billingCycle) &&
+            data.planTitle is string && data.planTitle.size() >= 2 && data.planTitle.size() <= 80 &&
+            (('totalAmount' in data) || ('totalAed' in data)) &&
+            (!('subtotalAed' in data) || (data.subtotalAed is number && data.subtotalAed >= 0)) &&
+            (!('vatAmountAed' in data) || (data.vatAmountAed is number && data.vatAmountAed >= 0)) &&
+            (!('totalAed' in data) || (data.totalAed is number && data.totalAed >= 0)) &&
+            (!('subtotalAmount' in data) || (data.subtotalAmount is number && data.subtotalAmount >= 0)) &&
+            (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0)) &&
+            (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0)) &&
+            (!('discountAmount' in data) || (data.discountAmount is number && data.discountAmount >= 0)) &&
+            data.vatRatePercent is number && data.vatRatePercent >= 0 && data.vatRatePercent <= 100 &&
+            data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+            (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 10)) &&
+            (!('taxRuleCode' in data) || (data.taxRuleCode is string && data.taxRuleCode.size() <= 40)) &&
+            (!('taxLabel' in data) || (data.taxLabel is string && data.taxLabel.size() <= 64)) &&
+            (!('taxInclusive' in data) || data.taxInclusive is bool) &&
+            (!('taxComponents' in data) || (data.taxComponents is list && data.taxComponents.size() <= 6)) &&
+            (!('promoCode' in data) || (data.promoCode is string && data.promoCode.size() <= 40)) &&
+            (!('billingName' in data) || (data.billingName is string && data.billingName.size() <= 100)) &&
+            (!('billingAddress' in data) || (data.billingAddress is string && data.billingAddress.size() <= 240)) &&
+            (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 48)) &&
+            (!('relatedInvoiceId' in data) || (data.relatedInvoiceId is string && data.relatedInvoiceId.size() <= 64)) &&
+            data.paymentType in ['TRIAL_30D', 'ONE_TIME', 'RECURRING', 'REFUND', 'CREDIT_NOTE'] &&
+            data.verificationStatus in ['TRIAL', 'VERIFIED', 'REFUNDED'] &&
+            data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+            (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+            data.issuedAtEpochMs is int && data.issuedAtEpochMs >= 0 &&
+            data.periodStartEpochMs is int && data.periodStartEpochMs >= 0 &&
+            data.periodExpiryEpochMs is int && data.periodExpiryEpochMs >= 0 &&
+            data.lifetimeAccess is bool &&
+            (!(data.billingCycle == 'LIFETIME' || data.lifetimeAccess == true) || data.periodExpiryEpochMs == 0) &&
+            isBoundedStringList(data.includedFeatures, 12) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(invoiceId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create: if isSignedIn() && isValidId(invoiceId) &&
-          isValidSubscriptionInvoice(incoming(), companyId) &&
+          isValidSubscriptionInvoice(incoming()) &&
           (
             isSuperAdmin() ||
             (
@@ -1675,15 +1595,48 @@ service cloud.firestore {
       }
 
       match /paymentHistory/{historyId} {
+        function isValidPaymentHistoryEntry(data) {
+          return data.companyId == companyId &&
+            data.eventType in ['CHECKOUT_INITIATED', 'PAYMENT_VERIFIED', 'PAYMENT_FAILED', 'PAYMENT_REFUNDED', 'RENEWAL_REMINDER', 'TRIAL_ACTIVATED'] &&
+            isValidUaeBillingCycle(data.billingCycle) &&
+            data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 6 &&
+            data.amount is number && data.amount >= 0 &&
+            data.paymentProvider is string && data.paymentProvider.size() >= 2 && data.paymentProvider.size() <= 40 &&
+            data.status in ['PENDING_VERIFICATION', 'VERIFIED', 'FAILED', 'REFUNDED', 'TRIAL'] &&
+            (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128)) &&
+            (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 48)) &&
+            (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 128)) &&
+            (!('reason' in data) || (data.reason is string && data.reason.size() <= 240)) &&
+            data.recordedAtEpochMs is int && data.recordedAtEpochMs >= 0 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(historyId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create: if isSignedIn() && isValidId(historyId) &&
-          isValidPaymentHistoryEntry(incoming(), companyId) &&
+          isValidPaymentHistoryEntry(incoming()) &&
           isSuperAdmin();
         allow update, delete: if false;
       }
 
       match /supportGrants/{grantId} {
+        function isValidSupportAccessGrant(data) {
+          return data.companyId == companyId &&
+            data.supportAgentUid is string && data.supportAgentUid.size() >= 1 && data.supportAgentUid.size() <= 128 &&
+            (!('supportAgentEmail' in data) || (data.supportAgentEmail is string && data.supportAgentEmail.size() <= 120)) &&
+            data.authorizedByUid is string && data.authorizedByUid.size() >= 1 && data.authorizedByUid.size() <= 128 &&
+            data.authorizedByName is string && data.authorizedByName.size() >= 1 && data.authorizedByName.size() <= 80 &&
+            data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 240 &&
+            data.status in ['ACTIVE', 'REVOKED', 'EXPIRED'] &&
+            data.grantedAtEpochMs is int && data.grantedAtEpochMs > 0 &&
+            data.expiresAtEpochMs is int && data.expiresAtEpochMs > data.grantedAtEpochMs &&
+            (!('revokedAtEpochMs' in data) || (data.revokedAtEpochMs is int && data.revokedAtEpochMs > 0)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(grantId) && (
           isCompanyMemberStrict(companyId) ||
           (isSuperAdmin() && existing().supportAgentUid == request.auth.uid)
@@ -1693,11 +1646,11 @@ service cloud.firestore {
           (isSuperAdminList() && resource.data.supportAgentUid == request.auth.uid)
         );
         allow create: if isSignedIn() && isValidId(grantId) &&
-          isValidSupportAccessGrant(incoming(), companyId) &&
+          isValidSupportAccessGrant(incoming()) &&
           incoming().authorizedByUid == request.auth.uid &&
           isV2CompanyAdmin(companyId);
         allow update: if isSignedIn() && isValidId(grantId) &&
-          isValidSupportAccessGrant(incoming(), companyId) &&
+          isValidSupportAccessGrant(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().supportAgentUid == existing().supportAgentUid &&
           incoming().createdAt == existing().createdAt &&
@@ -1707,14 +1660,34 @@ service cloud.firestore {
       }
 
       match /backups/{backupId} {
+        function isValidBackupRecord(data) {
+          return data.companyId == companyId &&
+            data.backupLabel is string && data.backupLabel.size() >= 1 && data.backupLabel.size() <= 120 &&
+            data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 40 &&
+            data.scheduleMode in ['MANUAL', 'DAILY', 'WEEKLY'] &&
+            (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 160)) &&
+            data.sha256Checksum is string && data.sha256Checksum.size() >= 32 && data.sha256Checksum.size() <= 128 &&
+            data.encryptionAlg == 'AES-256-GCM' &&
+            data.sizeBytes is int && data.sizeBytes >= 0 &&
+            data.totalRecords is int && data.totalRecords >= 0 &&
+            data.status in ['VERIFIED', 'UPLOADED', 'RESTORED', 'FAILED'] &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+            (!('lastRestoredAtEpochMs' in data) || (data.lastRestoredAtEpochMs is int && data.lastRestoredAtEpochMs > 0)) &&
+            (!('lastRestoredByUid' in data) || (data.lastRestoredByUid is string && data.lastRestoredByUid.size() <= 128)) &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(backupId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(backupId) &&
-          isValidBackupRecord(incoming(), companyId) &&
+          isValidBackupRecord(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           (isV2CompanyAdmin(companyId) || hasCompanyPermission(companyId, 'EXPORT') || hasCompanyPermission(companyId, 'MANAGE_SETTINGS'));
         allow update: if isSignedIn() && isValidId(backupId) &&
-          isValidBackupRecord(incoming(), companyId) &&
+          isValidBackupRecord(incoming()) &&
           incoming().companyId == existing().companyId &&
           incoming().sha256Checksum == existing().sha256Checksum &&
           isV2CompanyAdmin(companyId) &&
@@ -1723,10 +1696,29 @@ service cloud.firestore {
       }
 
       match /customDomains/{domainId} {
+        function isValidCustomDomain(data) {
+          return data.companyId == companyId &&
+            data.hostname is string && data.hostname.size() >= 4 && data.hostname.size() <= 120 &&
+            data.verificationToken is string && data.verificationToken.size() >= 8 && data.verificationToken.size() <= 96 &&
+            data.verificationStatus in ['PENDING_DNS', 'VERIFIED', 'FAILED'] &&
+            data.tlsStatus in ['PENDING_PROVISION', 'ACTIVE', 'ERROR'] &&
+            (!('cnameVerified' in data) || data.cnameVerified is bool) &&
+            (!('txtVerified' in data) || data.txtVerified is bool) &&
+            (!('lastCheckedEpochMs' in data) || (data.lastCheckedEpochMs is int && data.lastCheckedEpochMs >= 0)) &&
+            (!('verifiedAtEpochMs' in data) || data.verifiedAtEpochMs == null || (data.verifiedAtEpochMs is int && data.verifiedAtEpochMs >= 0)) &&
+            (!('sslProvider' in data) || (data.sslProvider is string && data.sslProvider.size() <= 48)) &&
+            data.primaryDomain is bool &&
+            data.redirectToPrimary is bool &&
+            data.configuredByUid is string && data.configuredByUid.size() >= 1 && data.configuredByUid.size() <= 128 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time &&
+            data.updatedAt is timestamp && data.updatedAt <= request.time;
+        }
+
         allow get: if isValidId(domainId) && (isCompanyMember(companyId) || isSuperAdmin());
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isSuperAdminList());
         allow create: if isSignedIn() && isValidId(domainId) &&
-          isValidCustomDomain(incoming(), companyId) &&
+          isValidCustomDomain(incoming()) &&
           (
             isSuperAdmin() ||
             (
@@ -1739,7 +1731,7 @@ service cloud.firestore {
             )
           );
         allow update: if isSignedIn() && isValidId(domainId) &&
-          isValidCustomDomain(incoming(), companyId) &&
+          isValidCustomDomain(incoming()) &&
           incoming().companyId == existing().companyId &&
           (
             isSuperAdmin() ||
@@ -1755,10 +1747,22 @@ service cloud.firestore {
       }
 
       match /announcements/{announcementId} {
+        function isValidAnnouncement(data) {
+          return data.companyId == companyId &&
+            data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+            data.body is string && data.body.size() >= 3 && data.body.size() <= 500 &&
+            data.category is string && data.category.size() >= 2 && data.category.size() <= 32 &&
+            data.priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
+            data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+            data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+            isBoundedStringList(data.memberUids, 50) &&
+            data.createdAt is timestamp && data.createdAt <= request.time;
+        }
+
         allow get: if isValidId(announcementId) && isCompanyMember(companyId);
         allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || hasActiveSupportGrant(companyId));
         allow create: if isSignedIn() && isValidId(announcementId) &&
-          isValidAnnouncement(incoming(), companyId) &&
+          isValidAnnouncement(incoming()) &&
           incoming().createdByUid == request.auth.uid &&
           isV2CompanyAdmin(companyId);
         allow update, delete: if false;

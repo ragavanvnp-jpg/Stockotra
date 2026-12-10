@@ -456,7 +456,7 @@ fun DashboardScreen(
             }
         }
 
-        if (snapshot.isViewOnlyOwner) {
+        if (snapshot.isViewOnlyOwner || snapshot.isViewOnlySupervisor) {
             item {
                 Surface(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
@@ -473,8 +473,21 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Default.Visibility, contentDescription = null, tint = stockoraInfoColor())
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.ownerViewOnlyBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = stockoraInfoColor())
-                            Text("Read-only access enabled for business performance, balances, reports, and audit logs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = if (snapshot.isViewOnlyOwner) strings.ownerViewOnlyBadge else "Supervisor • View-Only Access",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = stockoraInfoColor()
+                            )
+                            Text(
+                                text = if (snapshot.isViewOnlyOwner) {
+                                    "Read-only access enabled for business performance, balances, reports, and audit logs."
+                                } else {
+                                    "View-only operational access enabled. User creation, PIN resets, and Admin mutations are restricted."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -482,7 +495,7 @@ fun DashboardScreen(
         }
 
         val currentStaff = verifiedOperatorMember ?: snapshot.activeMember
-        if (!snapshot.isCompanyAdmin && !snapshot.isViewOnlyOwner && currentStaff != null) {
+        if (!snapshot.isCompanyAdmin && !snapshot.isViewOnlyUser && currentStaff != null) {
             val staffVehicle = snapshot.vehicles.firstOrNull { it.id == currentStaff.primaryVehicleId }
             val staffShift = snapshot.shiftConfigs.firstOrNull { it.id == currentStaff.assignedShiftId }
             val assignedDeliveryCount = snapshot.deliveries.count {

@@ -85,7 +85,7 @@
             <div class="auth-tabs" role="tablist">
               <button type="button" class="auth-tab active" data-auth-tab="google">Google Sign-In</button>
               <button type="button" class="auth-tab" data-auth-tab="email">Email Sign In / Register</button>
-              <button type="button" class="auth-tab" data-auth-tab="pin">Staff PIN Login</button>
+              <button type="button" class="auth-tab" data-auth-tab="pin">Secure PIN Login</button>
               <button type="button" class="auth-tab" data-auth-tab="config">Connection Setup</button>
             </div>
 
@@ -117,23 +117,32 @@
             </form>
 
             <form id="authPane-pin" class="stack-form hidden">
-              <label>
-                <span>Company ID</span>
-                <input id="pinCompanyId" type="text" placeholder="cmp_..." required />
-              </label>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <h3 style="margin:0;">STOCKORA Secure PIN Login</h3>
+                <span class="pill pill-cyan">Owner • Admin • Supervisor • Staff</span>
+              </div>
+              <p class="muted" style="margin:0;">
+                Sign in with your globally unique Employee ID and individual PIN (4–8 digits). Your company workspace is identified automatically.
+              </p>
               <label>
                 <span>Employee ID</span>
-                <input id="pinEmployeeId" type="text" placeholder="EMP-001" required />
+                <input id="pinEmployeeId" type="text" placeholder="e.g. STK-482190" autocomplete="username" required />
               </label>
               <label>
-                <span>Staff PIN</span>
-                <input id="pinSecret" type="password" placeholder="4–8 digit PIN" required />
+                <span>Individual PIN (4–8 digits)</span>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input id="pinSecret" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digit PIN" autocomplete="current-password" required style="flex:1;" />
+                  <button id="pinToggleVisBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Show or hide PIN">Show</button>
+                </div>
               </label>
-              <label>
-                <span>Staff Auth Function URL</span>
-                <input id="pinFunctionUrl" type="text" value="https://us-central1-gen-lang-client-0012111168.cloudfunctions.net/staffPinLogin" required />
-              </label>
-              <button type="submit" class="btn btn-primary">Verify Staff PIN</button>
+              <div id="pinAuthError" class="banner banner-warning hidden" role="alert"></div>
+              <div class="form-actions" style="justify-content:space-between;align-items:center;">
+                <button id="pinSignInBtn" type="submit" class="btn btn-primary">Sign In with PIN</button>
+                <button id="pinForgotBtn" type="button" class="btn btn-ghost btn-sm">Forgot PIN?</button>
+              </div>
+              <div id="pinForgotBanner" class="banner banner-info hidden">
+                Forgot your PIN? Contact your Company Admin to securely reset your PIN.
+              </div>
             </form>
 
             <form id="authPane-config" class="stack-form hidden">
@@ -518,6 +527,47 @@
               <button type="submit" class="btn btn-primary write-gated" data-i18n="save_company_btn">Save Company Configuration</button>
             </div>
           </form>
+
+          <!-- Settings -> Users & Role Security -->
+          <div id="usersSecurityCard" class="subcard" style="margin-top: 20px;">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <div>
+                <h3 style="margin:0;">Users &amp; Role Security</h3>
+                <div class="muted">Individual PIN authentication (never stored or shown in plain text), role permissions, lockouts &amp; login audit trail.</div>
+              </div>
+              <div class="form-actions">
+                <button id="changeOwnPinBtn" type="button" class="btn btn-ghost btn-sm">Change My PIN</button>
+                <button id="migrateEmployeeIdsBtn" type="button" class="btn btn-ghost btn-sm admin-only-gated hidden">Upgrade Legacy IDs</button>
+                <button id="addUserSecurityBtn" type="button" class="btn btn-primary btn-sm admin-only-gated">+ Add New User</button>
+              </div>
+            </div>
+            <div id="usersSecurityRoleBanner" class="banner banner-info hidden" style="margin-bottom: 12px;"></div>
+            <div class="table-wrap" style="margin-bottom: 16px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Employee ID</th>
+                    <th>Role</th>
+                    <th>PIN Status</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="usersSecurityTbody"></tbody>
+              </table>
+            </div>
+            <div class="subgrid">
+              <div class="subcard">
+                <h3>Login History &amp; PIN Security Events</h3>
+                <ul id="securityEventsList" class="clean-list"></ul>
+              </div>
+              <div id="adminAuditHistoryCard" class="subcard">
+                <h3>Admin Audit History</h3>
+                <ul id="auditLogsList" class="clean-list"></ul>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- TAB 7: DEVICES, SUPPORT GRANTS & DOMAINS -->
