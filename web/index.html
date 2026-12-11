@@ -118,30 +118,34 @@
 
             <form id="authPane-pin" class="stack-form hidden">
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                <h3 style="margin:0;">STOCKORA Secure PIN Login</h3>
+                <h3 style="margin:0;">STOCKORA Secure Login</h3>
                 <span class="pill pill-cyan">Owner • Admin • Supervisor • Staff</span>
               </div>
               <p class="muted" style="margin:0;">
-                Sign in with your globally unique Employee ID and individual PIN (4–8 digits). Your company workspace is identified automatically.
+                Sign in with your globally unique Employee ID, Username, or Work Email using your Individual PIN (4–8 digits) or Password. Company workspace is identified automatically.
               </p>
+              <div class="form-actions" style="gap:8px;">
+                <button id="loginModePinBtn" type="button" class="btn btn-primary btn-sm">Individual PIN</button>
+                <button id="loginModePwdBtn" type="button" class="btn btn-ghost btn-sm">Password</button>
+              </div>
               <label>
-                <span>Employee ID</span>
+                <span id="pinIdentifierLabel">Employee ID</span>
                 <input id="pinEmployeeId" type="text" placeholder="e.g. STK-482190" autocomplete="username" required />
               </label>
               <label>
-                <span>Individual PIN (4–8 digits)</span>
+                <span id="pinSecretLabel">Individual PIN (4–8 digits)</span>
                 <div style="display:flex;gap:8px;align-items:center;">
                   <input id="pinSecret" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digit PIN" autocomplete="current-password" required style="flex:1;" />
-                  <button id="pinToggleVisBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Show or hide PIN">Show</button>
+                  <button id="pinToggleVisBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Show or hide credential">Show</button>
                 </div>
               </label>
               <div id="pinAuthError" class="banner banner-warning hidden" role="alert"></div>
               <div class="form-actions" style="justify-content:space-between;align-items:center;">
                 <button id="pinSignInBtn" type="submit" class="btn btn-primary">Sign In with PIN</button>
-                <button id="pinForgotBtn" type="button" class="btn btn-ghost btn-sm">Forgot PIN?</button>
+                <button id="pinForgotBtn" type="button" class="btn btn-ghost btn-sm">Forgot PIN or Password?</button>
               </div>
               <div id="pinForgotBanner" class="banner banner-info hidden">
-                Forgot your PIN? Contact your Company Admin to securely reset your PIN.
+                Forgot your PIN or Password? Contact your Company Admin to securely reset your credentials.
               </div>
             </form>
 
@@ -530,26 +534,43 @@
 
           <!-- Settings -> Users & Role Security -->
           <div id="usersSecurityCard" class="subcard" style="margin-top: 20px;">
-            <div class="card-header" style="margin-bottom: 10px;">
+            <div class="card-header" style="margin-bottom: 10px; align-items:flex-start;">
               <div>
                 <h3 style="margin:0;">Users &amp; Role Security</h3>
-                <div class="muted">Individual PIN authentication (never stored or shown in plain text), role permissions, lockouts &amp; login audit trail.</div>
+                <div class="muted">Individual PIN &amp; Password authentication (PBKDF2 hashed, never shown in plain text), role permissions, lockouts, safe soft deletion &amp; login audit trail.</div>
               </div>
-              <div class="form-actions">
+              <div class="form-actions" style="flex-wrap:wrap;">
                 <button id="changeOwnPinBtn" type="button" class="btn btn-ghost btn-sm">Change My PIN</button>
+                <button id="changeOwnPasswordBtn" type="button" class="btn btn-ghost btn-sm">Change My Password</button>
                 <button id="migrateEmployeeIdsBtn" type="button" class="btn btn-ghost btn-sm admin-only-gated hidden">Upgrade Legacy IDs</button>
+                <button id="createAdminBtn" type="button" class="btn btn-cyan btn-sm admin-only-gated">Create Admin</button>
+                <button id="createOwnerBtn" type="button" class="btn btn-cyan btn-sm admin-only-gated">Create Owner</button>
+                <button id="createSupervisorBtn" type="button" class="btn btn-cyan btn-sm admin-only-gated">Create Supervisor</button>
+                <button id="createStaffBtn" type="button" class="btn btn-cyan btn-sm admin-only-gated">Create Staff</button>
                 <button id="addUserSecurityBtn" type="button" class="btn btn-primary btn-sm admin-only-gated">+ Add New User</button>
               </div>
             </div>
             <div id="usersSecurityRoleBanner" class="banner banner-info hidden" style="margin-bottom: 12px;"></div>
+            <div class="form-actions" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+              <input id="usersSearchInput" type="search" placeholder="Search name, Employee ID, username, role, department..." style="flex:1;min-width:200px;" />
+              <select id="usersStatusFilter" class="select" aria-label="Filter user status" style="max-width:190px;">
+                <option value="NON_DELETED">Active &amp; Inactive</option>
+                <option value="ACTIVE">Active Only</option>
+                <option value="INACTIVE">Inactive Only</option>
+                <option value="SUSPENDED">Suspended Only</option>
+                <option value="DELETED">Deleted (Archived)</option>
+              </select>
+            </div>
             <div class="table-wrap" style="margin-bottom: 16px;">
               <table>
                 <thead>
                   <tr>
                     <th>Name</th>
                     <th>Employee ID</th>
+                    <th>Username</th>
                     <th>Role</th>
                     <th>PIN Status</th>
+                    <th>Password Status</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -559,7 +580,7 @@
             </div>
             <div class="subgrid">
               <div class="subcard">
-                <h3>Login History &amp; PIN Security Events</h3>
+                <h3>Login History &amp; Security Events</h3>
                 <ul id="securityEventsList" class="clean-list"></ul>
               </div>
               <div id="adminAuditHistoryCard" class="subcard">

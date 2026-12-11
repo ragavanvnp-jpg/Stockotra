@@ -426,7 +426,8 @@ enum class StaffAccountStatus(val label: String) {
     ACTIVE("Active"),
     INACTIVE("Inactive"),
     SUSPENDED("Suspended"),
-    RESIGNED("Resigned");
+    RESIGNED("Resigned"),
+    DELETED("Deleted");
 
     companion object {
         fun fromRaw(raw: String?): StaffAccountStatus =

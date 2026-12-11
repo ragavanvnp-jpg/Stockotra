@@ -84,6 +84,11 @@ data class WorkspaceSnapshot(
     val isUsingLocalCacheFallback: Boolean = false,
     val cloudSyncError: String? = null
 ) {
+    val nonDeletedMembers: List<CompanyMemberDoc>
+        get() = members.filter {
+            !it.softDeleted && StaffAccountStatus.fromRaw(it.accountStatus) != StaffAccountStatus.DELETED
+        }
+
     val activeMember: CompanyMemberDoc?
         get() = members.firstOrNull { it.userId == userProfile?.userId }
 
@@ -104,7 +109,7 @@ data class WorkspaceSnapshot(
         get() = isViewOnlyOwner || isViewOnlySupervisor
 
     val isCompanyAdmin: Boolean
-        get() = activeRole == CompanyRole.COMPANY_ADMIN ||
+        get() = (activeRole == CompanyRole.COMPANY_ADMIN && activeMember?.isCurrentlyActive() != false) ||
             (activeMember == null && activeCompany?.ownerId == userProfile?.userId)
 
     val canAccessAdminSettings: Boolean
@@ -1153,12 +1158,23 @@ class StockoraViewModel(
         member: CompanyMemberDoc,
         existingMembers: List<CompanyMemberDoc>,
         newRawPin: String?,
-        forcePinChange: Boolean
+        forcePinChange: Boolean,
+        newRawPassword: String? = null,
+        forcePasswordChange: Boolean = false
     ) {
         val ent = enterpriseRepository ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            val res = ent.saveStaffMember(company, member, existingMembers, newRawPin, forcePinChange, currentUserDisplayName)
+            val res = ent.saveStaffMember(
+                company = company,
+                member = member,
+                existingMembers = existingMembers,
+                newRawPin = newRawPin,
+                forcePinChangeOnNext = forcePinChange,
+                actorName = currentUserDisplayName,
+                newRawPassword = newRawPassword,
+                forcePasswordChangeOnNext = forcePasswordChange
+            )
             _isBusy.value = false
             res.onSuccess { empId -> _bannerMessage.value = "User '${member.displayName}' ($empId) saved." }
                 .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to save user." }
@@ -1177,14 +1193,92 @@ class StockoraViewModel(
         }
     }
 
-    fun toggleMemberActiveStatus(company: CompanyDoc, member: CompanyMemberDoc, makeActive: Boolean) {
+    fun toggleMemberActiveStatus(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        makeActive: Boolean,
+        existingMembers: List<CompanyMemberDoc> = emptyList()
+    ) {
         val ent = enterpriseRepository ?: return
         viewModelScope.launch {
-            val res = ent.toggleMemberActiveStatus(company, member, makeActive, currentUserDisplayName)
+            val res = ent.toggleMemberActiveStatus(
+                company = company,
+                member = member,
+                makeActive = makeActive,
+                actorName = currentUserDisplayName,
+                existingMembers = existingMembers
+            )
             res.onSuccess {
                 _bannerMessage.value = "${member.displayName} is now ${if (makeActive) "ACTIVE" else "INACTIVE"}."
             }.onFailure {
                 _bannerMessage.value = it.localizedMessage ?: "Failed to update account status."
+            }
+        }
+    }
+
+    fun setOrResetMemberPassword(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        newRawPassword: String,
+        forcePasswordChange: Boolean
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.setOrResetMemberPassword(
+                company = company,
+                member = member,
+                newRawPassword = newRawPassword,
+                forcePasswordChangeOnNext = forcePasswordChange,
+                actorName = currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Password updated securely for ${member.displayName}." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to update password." }
+        }
+    }
+
+    fun changeOwnPassword(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        currentPassword: String?,
+        newPassword: String
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.changeOwnPassword(
+                company = company,
+                member = member,
+                currentPassword = currentPassword,
+                newPassword = newPassword,
+                actorName = currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess { _bannerMessage.value = "Password updated securely." }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Failed to update password." }
+        }
+    }
+
+    fun softDeleteMember(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        existingMembers: List<CompanyMemberDoc>
+    ) {
+        val ent = enterpriseRepository ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ent.softDeleteMember(
+                company = company,
+                member = member,
+                existingMembers = existingMembers,
+                actorName = currentUserDisplayName
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _bannerMessage.value = "User '${member.displayName}' removed. Historical records preserved."
+            }.onFailure {
+                _bannerMessage.value = it.localizedMessage ?: "Failed to delete user."
             }
         }
     }

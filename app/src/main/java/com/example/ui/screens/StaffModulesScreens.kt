@@ -34,7 +34,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.core.media.PodMediaManager
-import com.example.data.remote.StockoraEnterpriseRepository
+import com.example.domain.logic.PasswordStatus
 import com.example.domain.logic.PinAttemptEvaluation
 import com.example.domain.logic.PinSecurity
 import com.example.domain.logic.PinStatus
@@ -45,188 +45,7 @@ import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.WorkspaceSnapshot
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
 import java.util.Date
-
-/**
- * Unified pre-authentication STOCKORA Secure PIN Login Dialog launched from AuthScreen.
- * Supports Company Owner, Admin, Supervisor, and Staff via globally unique Employee ID + PIN.
- * Resolves Company / Tenant ID automatically in the backend — never prompts for Tenant ID.
- */
-@Composable
-fun StaffPinLoginDialog(
-    onDismiss: () -> Unit,
-    onAuthSuccess: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var employeeId by remember { mutableStateOf("") }
-    var rawPin by remember { mutableStateOf("") }
-    var pinVisible by remember { mutableStateOf(false) }
-    var isSubmitting by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var showForgotPinHelp by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Default.Security, contentDescription = null, tint = stockoraHighlightTextColor())
-                Text("STOCKORA Secure PIN Login", fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "Sign in with your unique Employee ID and 4–8 digit individual PIN (Company Owner, Admin, Supervisor, or Staff).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = employeeId,
-                    onValueChange = { employeeId = it.uppercase(); errorMsg = null },
-                    label = { Text("Employee ID *") },
-                    placeholder = { Text("e.g. STK-4A1-8K2P") },
-                    leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("pin_login_employee_input")
-                )
-                OutlinedTextField(
-                    value = rawPin,
-                    onValueChange = { input ->
-                        if (input.length <= 8 && input.all { it.isDigit() }) {
-                            rawPin = input
-                            errorMsg = null
-                        }
-                    },
-                    label = { Text("Individual PIN (4–8 digits) *") },
-                    leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null) },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { pinVisible = !pinVisible },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("pin_login_toggle_visibility")
-                        ) {
-                            Icon(
-                                imageVector = if (pinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
-                            )
-                        }
-                    },
-                    singleLine = true,
-                    visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth().testTag("pin_login_pin_input")
-                )
-
-                TextButton(
-                    onClick = { showForgotPinHelp = !showForgotPinHelp },
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.testTag("pin_login_forgot_link")
-                ) {
-                    Text("Forgot PIN?", color = stockoraAccentSubtextColor())
-                }
-                if (showForgotPinHelp) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = stockoraInfoBg(),
-                        border = BorderStroke(1.dp, StatusInfo.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth().testTag("pin_login_forgot_banner")
-                    ) {
-                        Text(
-                            "Forgot your PIN? Contact your Company Admin to securely reset your PIN.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = stockoraInfoColor(),
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-
-                errorMsg?.let { msg ->
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = stockoraDangerBg(),
-                        modifier = Modifier.fillMaxWidth().testTag("pin_login_error_banner")
-                    ) {
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = stockoraDangerColor(),
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !isSubmitting,
-                modifier = Modifier.testTag("pin_login_submit_button"),
-                onClick = {
-                    val firebaseReady = FirebaseApp.getApps(context).isNotEmpty()
-                    if (!firebaseReady) {
-                        errorMsg = "Firebase is not initialized on this device."
-                        return@Button
-                    }
-                    val normEmp = PinSecurity.normalizeEmployeeId(employeeId)
-                    if (normEmp.isBlank()) {
-                        errorMsg = "Please enter your Employee ID."
-                        return@Button
-                    }
-                    if (!PinSecurity.isValidPinFormat(rawPin)) {
-                        errorMsg = "Individual PIN must be 4 to 8 numeric digits."
-                        return@Button
-                    }
-                    isSubmitting = true
-                    errorMsg = null
-                    scope.launch {
-                        val res = StockoraEnterpriseRepository.performStaffPinRemoteLogin(
-                            auth = Firebase.auth,
-                            employeeId = normEmp,
-                            rawPin = rawPin
-                        )
-                        isSubmitting = false
-                        res.onSuccess { loginResult ->
-                            PinSessionStore.savePinSession(
-                                context = context,
-                                userId = loginResult.memberUid,
-                                companyId = loginResult.companyId,
-                                employeeId = loginResult.employeeId.ifBlank { normEmp },
-                                role = loginResult.role,
-                                expiresAtEpochMs = loginResult.sessionExpiresAtEpochMs
-                            )
-                            rawPin = ""
-                            onAuthSuccess()
-                        }.onFailure { err ->
-                            errorMsg = err.localizedMessage ?: "PIN login failed."
-                        }
-                    }
-                }
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Signing In...")
-                } else {
-                    Text("Sign In with PIN")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
-        }
-    )
-}
 
 /**
  * In-workspace Staff Operator PIN Verifier / Switcher for shared warehouse/van tablets.
@@ -277,7 +96,7 @@ fun StaffPinSwitcherDialog(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    snapshot.members.filter { !it.employeeId.isNullOrBlank() }.forEach { m ->
+                    snapshot.nonDeletedMembers.filter { !it.employeeId.isNullOrBlank() && it.isCurrentlyActive() }.forEach { m ->
                         val emp = m.employeeId.orEmpty()
                         FilterChip(
                             selected = employeeIdInput.equals(emp, ignoreCase = true),
@@ -466,6 +285,7 @@ fun AdminPinSetResetDialog(
     var confirmPin by remember { mutableStateOf("") }
     var pinVisible by remember { mutableStateOf(false) }
     var forceChange by remember { mutableStateOf(pinStatus != PinStatus.NO_PIN) }
+    var confirmChecked by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -521,6 +341,14 @@ fun AdminPinSetResetDialog(
                     Checkbox(checked = forceChange, onCheckedChange = { forceChange = it })
                     Text("Require PIN change on next login", style = MaterialTheme.typography.bodySmall)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = confirmChecked,
+                        onCheckedChange = { confirmChecked = it; errorMsg = null },
+                        modifier = Modifier.testTag("admin_pin_confirm_checkbox")
+                    )
+                    Text("Confirm saving new salted PIN hash", style = MaterialTheme.typography.bodySmall)
+                }
                 errorMsg?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
             }
         },
@@ -531,6 +359,10 @@ fun AdminPinSetResetDialog(
                     val err = PinSecurity.validateNewPinWithConfirmation(newPin, confirmPin)
                     if (err != null) {
                         errorMsg = err
+                        return@Button
+                    }
+                    if (!confirmChecked) {
+                        errorMsg = "Please confirm saving the PIN before proceeding."
                         return@Button
                     }
                     onSavePin(newPin.trim(), forceChange)
@@ -548,13 +380,16 @@ fun StaffMasterScreen(
     snapshot: WorkspaceSnapshot,
     verifiedOperatorMember: CompanyMemberDoc?,
     onBack: () -> Unit,
-    onSaveStaff: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean) -> Unit,
+    onSaveStaff: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean, newRawPassword: String?, forcePasswordChange: Boolean) -> Unit,
     onUnlockOrRevokeSession: (CompanyMemberDoc, unlockPin: Boolean, revokeSession: Boolean) -> Unit,
     onToggleMemberStatus: (CompanyMemberDoc, makeActive: Boolean) -> Unit = { _, _ -> },
     onMigrateLegacyIds: () -> Unit = {},
     onVerifyPinSession: (CompanyMemberDoc, String, (PinAttemptEvaluation) -> Unit) -> Unit,
     onClearVerifiedOperator: () -> Unit,
     onChangeOwnPin: (CompanyMemberDoc, currentPin: String?, newPin: String) -> Unit,
+    onSetOrResetPassword: (CompanyMemberDoc, newPassword: String, forceChange: Boolean) -> Unit = { _, _, _ -> },
+    onChangeOwnPassword: (CompanyMemberDoc, currentPassword: String?, newPassword: String) -> Unit = { _, _, _ -> },
+    onDeleteMember: (CompanyMemberDoc) -> Unit = {},
     onShowMessage: (String) -> Unit
 ) {
     BackHandler { onBack() }
@@ -566,22 +401,27 @@ fun StaffMasterScreen(
     var statusFilter by remember { mutableStateOf<StaffAccountStatus?>(null) }
     var editingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var pinDialogMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var passwordDialogMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var viewingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var deletingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var showPinSwitcher by remember { mutableStateOf(false) }
     var changingOwnPinFor by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var changingOwnPasswordFor by remember { mutableStateOf<CompanyMemberDoc?>(null) }
 
     val canManage = snapshot.canManageStaffMaster
     val canViewAllUsers = snapshot.isCompanyAdmin || snapshot.isViewOnlyOwner || snapshot.isViewOnlySupervisor
     val currentUid = snapshot.userProfile?.userId
     val nowMs = System.currentTimeMillis()
-    val visibleBaseMembers = remember(snapshot.members, canViewAllUsers, currentUid) {
-        if (canViewAllUsers) snapshot.members
-        else snapshot.members.filter { it.userId == currentUid }
+    val visibleBaseMembers = remember(snapshot.members, canViewAllUsers, currentUid, statusFilter) {
+        val pool = if (statusFilter == StaffAccountStatus.DELETED) snapshot.members else snapshot.nonDeletedMembers
+        if (canViewAllUsers) pool else pool.filter { it.userId == currentUid }
     }
     val filteredMembers = remember(visibleBaseMembers, search, statusFilter) {
         visibleBaseMembers.filter { m ->
             val matchesQuery = search.isBlank() ||
                 m.displayName.contains(search, ignoreCase = true) ||
                 (m.employeeId?.contains(search, ignoreCase = true) == true) ||
+                (m.username?.contains(search, ignoreCase = true) == true) ||
                 CompanyRole.fromRaw(m.role).label.contains(search, ignoreCase = true) ||
                 (m.designation?.contains(search, ignoreCase = true) == true) ||
                 (m.department?.contains(search, ignoreCase = true) == true) ||
@@ -591,13 +431,16 @@ fun StaffMasterScreen(
         }
     }
 
-    val activeStaffCount = remember(visibleBaseMembers) { visibleBaseMembers.count { it.isCurrentlyActive() } }
-    val lockedCount = remember(visibleBaseMembers, nowMs) {
-        visibleBaseMembers.count { PinSecurity.getPinStatus(it, nowMs) == PinStatus.LOCKED }
+    val nonDeletedVisible = remember(snapshot.nonDeletedMembers, canViewAllUsers, currentUid) {
+        if (canViewAllUsers) snapshot.nonDeletedMembers else snapshot.nonDeletedMembers.filter { it.userId == currentUid }
     }
-    val legacyMissingIdCount = remember(snapshot.members) {
+    val activeStaffCount = remember(nonDeletedVisible) { nonDeletedVisible.count { it.isCurrentlyActive() } }
+    val lockedCount = remember(nonDeletedVisible, nowMs) {
+        nonDeletedVisible.count { PinSecurity.getPinStatus(it, nowMs) == PinStatus.LOCKED }
+    }
+    val legacyMissingIdCount = remember(snapshot.nonDeletedMembers) {
         val seen = HashSet<String>()
-        snapshot.members.count { m ->
+        snapshot.nonDeletedMembers.count { m ->
             val norm = PinSecurity.normalizeEmployeeId(m.employeeId)
             norm.isBlank() || !seen.add(norm)
         }
@@ -657,7 +500,7 @@ fun StaffMasterScreen(
 
             if (subTab == 0) {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("staff_master_list"),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -685,6 +528,7 @@ fun StaffMasterScreen(
 
                     snapshot.activeMember?.let { me ->
                         val myPinStatus = PinSecurity.getPinStatus(me, nowMs)
+                        val myPwdStatus = PinSecurity.getPasswordStatus(me, nowMs)
                         item {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
@@ -692,35 +536,75 @@ fun StaffMasterScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "My Account • ${me.displayName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Employee ID: ${me.employeeId ?: "Pending"} • ${CompanyRole.fromRaw(me.role).label} • ${myPinStatus.label} • ${myPwdStatus.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = stockoraHighlightTextColor()
+                                    )
+                                    pinSessionExpiry?.let { exp ->
                                         Text(
-                                            text = "My Account • ${me.displayName}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
+                                            text = "Session valid until ${DateFormat.format("yyyy-MM-dd HH:mm", Date(exp))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Text(
-                                            text = "Employee ID: ${me.employeeId ?: "Pending"} • ${CompanyRole.fromRaw(me.role).label} • ${myPinStatus.label}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = stockoraHighlightTextColor()
-                                        )
-                                        pinSessionExpiry?.let { exp ->
-                                            Text(
-                                                text = "PIN session valid until ${DateFormat.format("yyyy-MM-dd HH:mm", Date(exp))}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(
+                                            onClick = { changingOwnPinFor = me },
+                                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("change_my_pin_button")
+                                        ) {
+                                            Text("Change My PIN")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { changingOwnPasswordFor = me },
+                                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("change_my_password_button")
+                                        ) {
+                                            Text("Change My Password")
                                         }
                                     }
-                                    FilledTonalButton(
-                                        onClick = { changingOwnPinFor = me },
-                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("change_my_pin_button")
-                                    ) {
-                                        Text("Change My PIN")
+                                }
+                            }
+                        }
+                    }
+
+                    if (canManage) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Quick Create Account by Role", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val roleButtons = listOf(
+                                        Triple(CompanyRole.COMPANY_ADMIN, "Create Admin", "create_admin_button"),
+                                        Triple(CompanyRole.COMPANY_OWNER, "Create Owner", "create_owner_button"),
+                                        Triple(CompanyRole.SUPERVISOR, "Create Supervisor", "create_supervisor_button"),
+                                        Triple(CompanyRole.STAFF, "Create Staff", "create_staff_button")
+                                    )
+                                    roleButtons.forEach { (role, label, tag) ->
+                                        FilledTonalButton(
+                                            onClick = {
+                                                editingMember = CompanyMemberDoc(
+                                                    companyId = company.id,
+                                                    role = role.name,
+                                                    permissions = Permission.defaultsFor(role)
+                                                )
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag(tag)
+                                        ) {
+                                            Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(label)
+                                        }
                                     }
                                 }
                             }
@@ -839,10 +723,18 @@ fun StaffMasterScreen(
                             val st = StaffAccountStatus.fromRaw(member.accountStatus)
                             val role = CompanyRole.fromRaw(member.role)
                             val pinStatus = PinSecurity.getPinStatus(member, nowMs)
+                            val pwdStatus = PinSecurity.getPasswordStatus(member, nowMs)
                             val isActive = member.isCurrentlyActive()
+                            val isDeleted = member.softDeleted || st == StaffAccountStatus.DELETED
                             val shiftName = snapshot.shiftConfigs.firstOrNull { it.id == member.assignedShiftId }?.name
                             val primaryVeh = snapshot.vehicles.firstOrNull { it.id == member.primaryVehicleId }
                             val photoFile = remember(member.photoRef) { PodMediaManager.resolvePrivateMediaFile(context, member.photoRef) }
+                            val deactivateCheck = remember(company, snapshot.members, member, currentUid) {
+                                PinSecurity.canDeactivateOrDeleteMember(company, snapshot.members, member, currentUid.orEmpty(), isDeletion = false)
+                            }
+                            val deleteCheck = remember(company, snapshot.members, member, currentUid) {
+                                PinSecurity.canDeactivateOrDeleteMember(company, snapshot.members, member, currentUid.orEmpty(), isDeletion = true)
+                            }
 
                             Surface(
                                 shape = MaterialTheme.shapes.medium,
@@ -888,8 +780,9 @@ fun StaffMasterScreen(
                                             Text(
                                                 text = listOfNotNull(
                                                     member.employeeId?.takeIf { it.isNotBlank() } ?: "NO EMPLOYEE ID",
+                                                    member.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
                                                     role.label,
-                                                    member.designation
+                                                    member.department?.takeIf { it.isNotBlank() } ?: member.designation
                                                 ).joinToString(" | "),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -897,7 +790,6 @@ fun StaffMasterScreen(
                                         }
                                     }
 
-                                    // Name | Employee ID | Role | PIN Status | Status badges
                                     Row(
                                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -917,12 +809,28 @@ fun StaffMasterScreen(
                                             }
                                         )
                                         StatusPill(
-                                            text = if (isActive) "ACTIVE" else st.label,
+                                            text = pwdStatus.label,
+                                            containerColor = when (pwdStatus) {
+                                                PasswordStatus.LOCKED -> stockoraDangerBg()
+                                                PasswordStatus.NO_PASSWORD -> stockoraWarningBg()
+                                                PasswordStatus.PASSWORD_SET -> stockoraSuccessBg()
+                                            },
+                                            contentColor = when (pwdStatus) {
+                                                PasswordStatus.LOCKED -> stockoraDangerColor()
+                                                PasswordStatus.NO_PASSWORD -> stockoraWarningColor()
+                                                PasswordStatus.PASSWORD_SET -> stockoraSuccessColor()
+                                            }
+                                        )
+                                        StatusPill(
+                                            text = if (isDeleted) "DELETED" else if (isActive) "ACTIVE" else st.label,
                                             containerColor = if (isActive) stockoraSuccessBg() else stockoraDangerBg(),
                                             contentColor = if (isActive) stockoraSuccessColor() else stockoraDangerColor()
                                         )
                                         if (member.forcePinChange) {
                                             StatusPill("PIN Change Required", stockoraWarningBg(), stockoraWarningColor())
+                                        }
+                                        if (member.forcePasswordChange) {
+                                            StatusPill("Password Change Required", stockoraWarningBg(), stockoraWarningColor())
                                         }
                                         shiftName?.let { AssistChip(onClick = {}, label = { Text("Shift: $it") }) }
                                         primaryVeh?.let { AssistChip(onClick = {}, label = { Text("Vehicle: ${it.registrationNumber}") }) }
@@ -930,28 +838,40 @@ fun StaffMasterScreen(
 
                                     member.lastLoginEpochMs?.let { lastLogin ->
                                         Text(
-                                            "Last PIN login: ${DateFormat.format("yyyy-MM-dd HH:mm", Date(lastLogin))}",
+                                            "Last login: ${DateFormat.format("yyyy-MM-dd HH:mm", Date(lastLogin))}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
-                                    if (canManage) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { viewingMember = member },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("view_user_${member.userId}")
                                         ) {
-                                            FilledTonalButton(
-                                                onClick = { pinDialogMember = member },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Text(if (pinStatus == PinStatus.NO_PIN) "Create PIN" else "Reset PIN")
-                                            }
+                                            Text("View")
+                                        }
+                                        if (canManage && !isDeleted) {
                                             OutlinedButton(
                                                 onClick = { editingMember = member },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("edit_user_${member.userId}")
                                             ) {
-                                                Text("Edit / Role")
+                                                Text("Edit")
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { pinDialogMember = member },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("pin_user_${member.userId}")
+                                            ) {
+                                                Text(if (pinStatus == PinStatus.NO_PIN) "Set PIN" else "Reset PIN")
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { passwordDialogMember = member },
+                                                modifier = Modifier.minimumInteractiveComponentSize().testTag("password_user_${member.userId}")
+                                            ) {
+                                                Text(if (pwdStatus == PasswordStatus.NO_PASSWORD) "Set Password" else "Reset Password")
                                             }
                                             if (pinStatus == PinStatus.LOCKED || member.failedPinAttempts > 0) {
                                                 Button(
@@ -962,7 +882,7 @@ fun StaffMasterScreen(
                                                     Text("Unlock Account")
                                                 }
                                             }
-                                            if (member.userId != currentUid) {
+                                            if (!isActive || deactivateCheck.allowed) {
                                                 OutlinedButton(
                                                     onClick = { onToggleMemberStatus(member, !isActive) },
                                                     modifier = Modifier.minimumInteractiveComponentSize()
@@ -973,7 +893,16 @@ fun StaffMasterScreen(
                                                     )
                                                 }
                                             }
-                                            if (!member.activeSessionId.isNullOrBlank()) {
+                                            if (deleteCheck.allowed) {
+                                                OutlinedButton(
+                                                    onClick = { deletingMember = member },
+                                                    border = BorderStroke(1.dp, stockoraDangerColor().copy(alpha = 0.55f)),
+                                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("delete_user_${member.userId}")
+                                                ) {
+                                                    Text("Delete", color = stockoraDangerColor())
+                                                }
+                                            }
+                                            if (!member.activeSessionId.isNullOrBlank() && !member.activeSessionId.startsWith("revoked_")) {
                                                 TextButton(
                                                     onClick = { onUnlockOrRevokeSession(member, false, true) }
                                                 ) {
@@ -1048,8 +977,8 @@ fun StaffMasterScreen(
             shifts = snapshot.shiftConfigs,
             vehicles = snapshot.vehicles,
             onDismiss = { editingMember = null },
-            onSave = { updated, rawPin, forceChange ->
-                onSaveStaff(updated, rawPin, forceChange)
+            onSave = { updated, rawPin, forcePin, rawPwd, forcePwd ->
+                onSaveStaff(updated, rawPin, forcePin, rawPwd, forcePwd)
                 editingMember = null
             },
             onShowMessage = onShowMessage
@@ -1061,8 +990,37 @@ fun StaffMasterScreen(
             member = target,
             onDismiss = { pinDialogMember = null },
             onSavePin = { newPin, forceChange ->
-                onSaveStaff(target, newPin, forceChange)
+                onSaveStaff(target, newPin, forceChange, null, false)
                 pinDialogMember = null
+            }
+        )
+    }
+
+    passwordDialogMember?.let { target ->
+        AdminPasswordSetResetDialog(
+            member = target,
+            onDismiss = { passwordDialogMember = null },
+            onSavePassword = { newPwd, forceChange ->
+                onSetOrResetPassword(target, newPwd, forceChange)
+                passwordDialogMember = null
+            }
+        )
+    }
+
+    viewingMember?.let { target ->
+        UserDetailViewDialog(
+            member = target,
+            onDismiss = { viewingMember = null }
+        )
+    }
+
+    deletingMember?.let { target ->
+        DeleteUserConfirmDialog(
+            member = target,
+            onDismiss = { deletingMember = null },
+            onConfirmDelete = {
+                onDeleteMember(target)
+                deletingMember = null
             }
         )
     }
@@ -1085,366 +1043,13 @@ fun StaffMasterScreen(
             onChangePin = { cur, next -> onChangeOwnPin(me, cur, next) }
         )
     }
-}
 
-@Composable
-fun UserSecurityEditorDialog(
-    companyId: String,
-    initial: CompanyMemberDoc,
-    existingMembers: List<CompanyMemberDoc>,
-    shifts: List<ShiftConfigDoc>,
-    vehicles: List<VehicleDoc>,
-    onDismiss: () -> Unit,
-    onSave: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean) -> Unit,
-    onShowMessage: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val isNewUser = initial.userId.isBlank()
-    val generatedUid = remember(initial.userId) { initial.userId.ifBlank { PinSecurity.generateMemberUid() } }
-    val generatedEmployeeId = remember(companyId, initial.employeeId) {
-        initial.employeeId?.takeIf { it.isNotBlank() }
-            ?: PinSecurity.generateGlobalEmployeeId(companyId, existingMembers)
+    changingOwnPasswordFor?.let { me ->
+        ForcePasswordChangeDialog(
+            member = me,
+            isForced = false,
+            onDismiss = { changingOwnPasswordFor = null },
+            onChangePassword = { cur, next -> onChangeOwnPassword(me, cur, next) }
+        )
     }
-
-    var userId by remember { mutableStateOf(generatedUid) }
-    var displayName by remember { mutableStateOf(initial.displayName) }
-    var employeeId by remember { mutableStateOf(generatedEmployeeId) }
-    var email by remember { mutableStateOf(initial.email.orEmpty()) }
-    var mobile by remember { mutableStateOf(initial.mobile.orEmpty()) }
-    var designation by remember { mutableStateOf(initial.designation.orEmpty()) }
-    var department by remember { mutableStateOf(initial.department.orEmpty()) }
-    var notes by remember { mutableStateOf(initial.notes.orEmpty()) }
-    var photoRef by remember { mutableStateOf(initial.photoRef) }
-    var selectedRole by remember { mutableStateOf(CompanyRole.fromRaw(initial.role)) }
-    var selectedStatus by remember { mutableStateOf(StaffAccountStatus.fromRaw(initial.accountStatus)) }
-    var selectedShiftId by remember { mutableStateOf(initial.assignedShiftId) }
-    var primaryVehicleId by remember { mutableStateOf(initial.primaryVehicleId) }
-    var secondaryVehicleId by remember { mutableStateOf(initial.secondaryVehicleId) }
-    var newPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var pinVisible by remember { mutableStateOf(false) }
-    var forcePinChange by remember { mutableStateOf(initial.forcePinChange) }
-    var showAdvanced by remember { mutableStateOf(!isNewUser) }
-    val selectedModules = remember {
-        mutableStateListOf<String>().apply {
-            if (initial.assignedModules.isNotEmpty()) addAll(initial.assignedModules)
-        }
-    }
-    var validationError by remember { mutableStateOf<String?>(null) }
-
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            val staffKey = userId.trim().ifBlank { employeeId.trim().ifBlank { "staff_${System.currentTimeMillis()}" } }
-            PodMediaManager.saveStaffPhotoFromUri(context, companyId, staffKey, uri)
-                .onSuccess { res ->
-                    photoRef = res.relativeRef
-                    onShowMessage("Profile photo saved privately inside app storage.")
-                }
-                .onFailure { err ->
-                    onShowMessage(err.localizedMessage ?: "Failed to store photo.")
-                }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isNewUser) "Add New User" else "Edit User: ${initial.displayName}", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // 1. Employee Full Name
-                OutlinedTextField(
-                    value = displayName,
-                    onValueChange = { displayName = it; validationError = null },
-                    label = { Text("1. Full Name *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("staff_name_input")
-                )
-
-                // 2. Auto-generated Globally Unique Employee ID
-                OutlinedTextField(
-                    value = employeeId,
-                    onValueChange = { employeeId = it.uppercase(); validationError = null },
-                    label = { Text("2. Unique Employee ID *") },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                employeeId = PinSecurity.generateGlobalEmployeeId(companyId, existingMembers)
-                                validationError = null
-                            }
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Regenerate unique Employee ID")
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("staff_employee_id_input")
-                )
-
-                // 3. Assigned Role
-                Text("3. Select Role *", style = MaterialTheme.typography.labelLarge)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        CompanyRole.COMPANY_OWNER,
-                        CompanyRole.COMPANY_ADMIN,
-                        CompanyRole.SUPERVISOR,
-                        CompanyRole.STAFF,
-                        CompanyRole.MANAGER
-                    ).forEach { role ->
-                        FilterChip(
-                            selected = selectedRole == role,
-                            onClick = { selectedRole = role },
-                            label = { Text(role.label) }
-                        )
-                    }
-                }
-                Text(
-                    text = when (selectedRole) {
-                        CompanyRole.COMPANY_OWNER -> "View-only company dashboards, reports, users & audit logs."
-                        CompanyRole.COMPANY_ADMIN -> "Full access: manage users, PINs, settings & audit history."
-                        CompanyRole.SUPERVISOR -> "View-only operational access; cannot manage users or other PINs."
-                        CompanyRole.STAFF -> "Assigned operational modules only; cannot access Admin settings."
-                        else -> "Operational role permissions."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                // 4. Set Individual PIN
-                OutlinedTextField(
-                    value = newPin,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) newPin = it; validationError = null },
-                    label = {
-                        Text(
-                            if (initial.pinHash.isNullOrBlank()) "4. Set Individual PIN (4–8 digits) *"
-                            else "4. Reset PIN (leave blank to keep existing)"
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { pinVisible = !pinVisible }) {
-                            Icon(
-                                if (pinVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
-                            )
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth().testTag("staff_pin_set_input")
-                )
-
-                // 5. Confirm PIN
-                OutlinedTextField(
-                    value = confirmPin,
-                    onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) confirmPin = it; validationError = null },
-                    label = { Text("5. Confirm Individual PIN") },
-                    singleLine = true,
-                    visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.fillMaxWidth().testTag("staff_pin_confirm_input")
-                )
-
-                Text("Account Status", style = MaterialTheme.typography.labelLarge)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(StaffAccountStatus.ACTIVE, StaffAccountStatus.INACTIVE).forEach { st ->
-                        FilterChip(
-                            selected = selectedStatus == st,
-                            onClick = { selectedStatus = st },
-                            label = { Text(st.label) }
-                        )
-                    }
-                }
-
-                TextButton(
-                    onClick = { showAdvanced = !showAdvanced },
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Text(if (showAdvanced) "Hide Details, Linked UID & Modules" else "Show Details, Linked UID & Modules")
-                }
-
-                if (showAdvanced) {
-                    OutlinedTextField(
-                        value = userId,
-                        onValueChange = { userId = it.trim(); validationError = null },
-                        enabled = isNewUser,
-                        label = { Text("Account UID (Auto-generated or Firebase UID)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("staff_uid_input")
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = email,
-                            onValueChange = { email = it },
-                            label = { Text("Work Email") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = mobile,
-                            onValueChange = { mobile = it },
-                            label = { Text("Mobile") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = designation,
-                            onValueChange = { designation = it },
-                            label = { Text("Designation") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = department,
-                            onValueChange = { department = it },
-                            label = { Text("Department") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (photoRef.isNullOrBlank()) "No profile photo" else "Private photo attached",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
-                        ) {
-                            Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Pick Photo")
-                        }
-                    }
-
-                    if (shifts.isNotEmpty()) {
-                        Text("Assigned Shift", style = MaterialTheme.typography.labelLarge)
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = selectedShiftId == null, onClick = { selectedShiftId = null }, label = { Text("None") })
-                            shifts.forEach { sh ->
-                                FilterChip(selected = selectedShiftId == sh.id, onClick = { selectedShiftId = sh.id }, label = { Text(sh.name) })
-                            }
-                        }
-                    }
-
-                    if (vehicles.isNotEmpty()) {
-                        Text("Primary Assigned Vehicle", style = MaterialTheme.typography.labelLarge)
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = primaryVehicleId == null, onClick = { primaryVehicleId = null }, label = { Text("Unassigned") })
-                            vehicles.filter { it.active }.forEach { v ->
-                                FilterChip(selected = primaryVehicleId == v.id, onClick = { primaryVehicleId = v.id }, label = { Text(v.registrationNumber) })
-                            }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = forcePinChange, onCheckedChange = { forcePinChange = it })
-                        Text("Require PIN change on next login", style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Text("Permitted Modules (empty = role/company defaults)", style = MaterialTheme.typography.labelLarge)
-                    val quickModules = listOf(
-                        SaasModule.SALES, SaasModule.CUSTOMERS, SaasModule.DELIVERIES,
-                        SaasModule.VEHICLES, SaasModule.INVENTORY, SaasModule.QR_BARCODE,
-                        SaasModule.PURCHASES, SaasModule.STAFF_ATTENDANCE, SaasModule.ACCOUNTS_EXPENSES, SaasModule.REPORTS
-                    )
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        quickModules.forEach { mod ->
-                            val enabled = mod.name in selectedModules
-                            FilterChip(
-                                selected = enabled,
-                                onClick = {
-                                    if (enabled) selectedModules.remove(mod.name) else selectedModules.add(mod.name)
-                                },
-                                label = { Text(mod.title) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = notes,
-                        onValueChange = { notes = it },
-                        label = { Text("Notes / License Info") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                validationError?.let { Text(it, color = stockoraDangerColor(), style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = {
-            Button(
-                modifier = Modifier.testTag("staff_save_submit_button"),
-                onClick = {
-                    val normEmp = PinSecurity.normalizeEmployeeId(employeeId)
-                    if (displayName.trim().length < 2) {
-                        validationError = "Full Name is required (min 2 characters)."
-                        return@Button
-                    }
-                    if (normEmp.isBlank()) {
-                        validationError = "Unique Employee ID is required."
-                        return@Button
-                    }
-                    val duplicateEmp = existingMembers.any {
-                        it.userId != userId.trim() && it.employeeId?.trim()?.equals(normEmp, ignoreCase = true) == true
-                    }
-                    if (duplicateEmp) {
-                        validationError = "Employee ID '$normEmp' is already used. Tap refresh to generate a unique ID."
-                        return@Button
-                    }
-                    if (isNewUser && newPin.isBlank()) {
-                        validationError = "Set an individual 4–8 digit PIN for the new user."
-                        return@Button
-                    }
-                    if (newPin.isNotBlank() || confirmPin.isNotBlank()) {
-                        val pinErr = PinSecurity.validateNewPinWithConfirmation(newPin, confirmPin)
-                        if (pinErr != null) {
-                            validationError = pinErr
-                            return@Button
-                        }
-                    }
-                    val perms = if (!isNewUser && initial.permissions.isNotEmpty() && initial.role == selectedRole.name) {
-                        initial.permissions
-                    } else {
-                        Permission.defaultsFor(selectedRole)
-                    }
-                    onSave(
-                        initial.copy(
-                            companyId = companyId,
-                            userId = userId.trim().ifBlank { PinSecurity.generateMemberUid() },
-                            employeeId = normEmp,
-                            displayName = displayName.trim(),
-                            email = email.trim().ifBlank { null },
-                            mobile = mobile.trim().ifBlank { null },
-                            photoRef = photoRef,
-                            designation = designation.trim().ifBlank { null },
-                            department = department.trim().ifBlank { null },
-                            joiningDateEpochMs = initial.joiningDateEpochMs ?: System.currentTimeMillis(),
-                            role = selectedRole.name,
-                            permissions = perms,
-                            accountStatus = selectedStatus.name,
-                            active = selectedStatus == StaffAccountStatus.ACTIVE,
-                            assignedShiftId = selectedShiftId,
-                            primaryVehicleId = primaryVehicleId,
-                            secondaryVehicleId = secondaryVehicleId,
-                            assignedModules = selectedModules.toList(),
-                            notes = notes.trim().ifBlank { null }
-                        ),
-                        newPin.ifBlank { null },
-                        forcePinChange
-                    )
-                }
-            ) { Text("6. Save Employee") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }

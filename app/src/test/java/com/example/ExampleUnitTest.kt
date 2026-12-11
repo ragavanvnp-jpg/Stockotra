@@ -1227,4 +1227,163 @@ class ExampleUnitTest {
         assertFalse(createMap.containsKey("id"))
         assertFalse(createMap.values.any { it.toString().contains("246810") })
     }
+
+    @Test
+    fun userAccountAndPasswordSecurity_verifiesPasswordHashingLockoutUsernameAndSoftDeleteGuards() {
+        val now = 1_785_000_000_000L
+
+        // 1. Password format & confirmation validation
+        assertNotNull(com.example.domain.logic.PinSecurity.validateNewPasswordWithConfirmation("12345", "12345"))
+        assertNotNull(com.example.domain.logic.PinSecurity.validateNewPasswordWithConfirmation("Secret#123", "Mismatch#123"))
+        assertNull(com.example.domain.logic.PinSecurity.validateNewPasswordWithConfirmation("Stockora#2026", "Stockora#2026"))
+
+        // 2. Username normalization & format rules
+        assertEquals("ahmed.sales_1", com.example.domain.logic.PinSecurity.normalizeUsername("  Ahmed.Sales_1! "))
+        assertTrue(com.example.domain.logic.PinSecurity.isValidUsernameFormat(""))
+        assertTrue(com.example.domain.logic.PinSecurity.isValidUsernameFormat("ahmed.sales-1"))
+        assertFalse(com.example.domain.logic.PinSecurity.isValidUsernameFormat("ab"))
+
+        // 3. Salted PBKDF2 password hashing (100k iterations) + verification + serialization hygiene
+        val salt = com.example.domain.logic.PinSecurity.generateSalt()
+        val pwdHash = com.example.domain.logic.PinSecurity.hashPassword("Stockora#2026", salt)
+        assertTrue(pwdHash.startsWith("pbkdf2\$100000\$"))
+        assertFalse(pwdHash.contains("Stockora#2026"))
+        assertTrue(com.example.domain.logic.PinSecurity.verifyPassword("Stockora#2026", pwdHash, salt))
+        assertFalse(com.example.domain.logic.PinSecurity.verifyPassword("WrongPass!", pwdHash, salt))
+
+        // 4. PasswordStatus + 5-attempt lockout + softDeleted rejection
+        var staff = CompanyMemberDoc(
+            companyId = "cmp_sec",
+            userId = "u_staff_1",
+            employeeId = "STK-SEC-0001",
+            username = "nadia.ops",
+            displayName = "Nadia Ops",
+            role = CompanyRole.STAFF.name,
+            department = "Logistics",
+            active = true,
+            accountStatus = StaffAccountStatus.ACTIVE.name
+        )
+        assertEquals(com.example.domain.logic.PasswordStatus.NO_PASSWORD, com.example.domain.logic.PinSecurity.getPasswordStatus(staff, now))
+
+        staff = staff.copy(passwordHash = pwdHash, passwordSalt = salt)
+        assertEquals(com.example.domain.logic.PasswordStatus.PASSWORD_SET, com.example.domain.logic.PinSecurity.getPasswordStatus(staff, now))
+        assertTrue(com.example.domain.logic.PinSecurity.evaluateStaffPasswordLogin(staff, "Stockora#2026", now).allowed)
+
+        repeat(4) { attempt ->
+            val eval = com.example.domain.logic.PinSecurity.evaluateStaffPasswordLogin(staff, "BadPass!", now + attempt)
+            assertFalse(eval.allowed)
+            assertNull(eval.lockedUntilEpochMs)
+            staff = staff.copy(failedPinAttempts = eval.updatedFailedAttempts)
+        }
+        val lockedEval = com.example.domain.logic.PinSecurity.evaluateStaffPasswordLogin(staff, "BadPass!", now + 10)
+        assertFalse(lockedEval.allowed)
+        assertNotNull(lockedEval.lockedUntilEpochMs)
+        staff = staff.copy(failedPinAttempts = lockedEval.updatedFailedAttempts, lockedUntilEpochMs = lockedEval.lockedUntilEpochMs)
+        assertEquals(com.example.domain.logic.PasswordStatus.LOCKED, com.example.domain.logic.PinSecurity.getPasswordStatus(staff, now + 20))
+        assertFalse(com.example.domain.logic.PinSecurity.evaluateStaffPasswordLogin(staff, "Stockora#2026", now + 30).allowed)
+
+        // Unlock & then soft-delete: deleted accounts are permanently blocked from PIN & Password sign-in
+        val deletedStaff = staff.copy(
+            failedPinAttempts = 0,
+            lockedUntilEpochMs = null,
+            active = false,
+            accountStatus = StaffAccountStatus.DELETED.name,
+            softDeleted = true,
+            deletedAtEpochMs = now + 50,
+            deletedByUid = "u_admin_1"
+        )
+        assertFalse(com.example.domain.logic.PinSecurity.evaluateStaffPasswordLogin(deletedStaff, "Stockora#2026", now + 60).allowed)
+        assertFalse(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(deletedStaff, "1234", now + 60).allowed)
+
+        val staffMap = deletedStaff.toCreateMap()
+        assertEquals("nadia.ops", staffMap["username"])
+        assertEquals(true, staffMap["softDeleted"])
+        assertFalse(staffMap.values.any { it.toString().contains("Stockora#2026") })
+
+        // 5. Last active Admin, primary Company Owner, and self-deletion protections
+        val company = CompanyDoc(id = "cmp_sec", name = "Sec Corp", ownerId = "u_owner_primary")
+        val primaryOwner = CompanyMemberDoc(
+            companyId = company.id,
+            userId = "u_owner_primary",
+            displayName = "Owner",
+            role = CompanyRole.COMPANY_OWNER.name,
+            active = true
+        )
+        val soleAdmin = CompanyMemberDoc(
+            companyId = company.id,
+            userId = "u_admin_1",
+            displayName = "Admin One",
+            role = CompanyRole.COMPANY_ADMIN.name,
+            active = true
+        )
+        val secondAdmin = CompanyMemberDoc(
+            companyId = company.id,
+            userId = "u_admin_2",
+            displayName = "Admin Two",
+            role = CompanyRole.COMPANY_ADMIN.name,
+            active = true
+        )
+        val regularStaff = CompanyMemberDoc(
+            companyId = company.id,
+            userId = "u_staff_active",
+            displayName = "Active Staff",
+            role = CompanyRole.STAFF.name,
+            active = true
+        )
+
+        val singleAdminRoster = listOf(primaryOwner, soleAdmin, regularStaff, deletedStaff)
+        assertFalse(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, singleAdminRoster, soleAdmin, actorUid = "u_admin_2", isDeletion = true
+            ).allowed
+        )
+        assertFalse(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, singleAdminRoster, soleAdmin, actorUid = "u_admin_2", isDeletion = false
+            ).allowed
+        )
+        assertFalse(
+            com.example.domain.logic.PinSecurity.canChangeMemberRole(
+                singleAdminRoster, soleAdmin, CompanyRole.STAFF
+            ).allowed
+        )
+        assertFalse(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, singleAdminRoster, primaryOwner, actorUid = "u_admin_1", isDeletion = true
+            ).allowed
+        )
+        assertFalse(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, listOf(primaryOwner, soleAdmin, secondAdmin, regularStaff), soleAdmin, actorUid = "u_admin_1", isDeletion = true
+            ).allowed
+        )
+
+        // When 2 active Admins exist, Admin 2 can delete Admin 1 or regular Staff
+        val twoAdminRoster = listOf(primaryOwner, soleAdmin, secondAdmin, regularStaff, deletedStaff)
+        assertTrue(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, twoAdminRoster, soleAdmin, actorUid = "u_admin_2", isDeletion = true
+            ).allowed
+        )
+        assertTrue(
+            com.example.domain.logic.PinSecurity.canDeactivateOrDeleteMember(
+                company, twoAdminRoster, regularStaff, actorUid = "u_admin_1", isDeletion = true
+            ).allowed
+        )
+
+        // 6. WorkspaceSnapshot excludes soft-deleted members & blocks inactive Admin privileges
+        val inactiveAdminSnap = com.example.ui.viewmodel.WorkspaceSnapshot(
+            userProfile = UserProfileDoc(userId = "u_admin_1"),
+            activeCompany = company,
+            members = listOf(
+                soleAdmin.copy(active = false, accountStatus = StaffAccountStatus.INACTIVE.name),
+                regularStaff,
+                deletedStaff
+            )
+        )
+        assertEquals(2, inactiveAdminSnap.nonDeletedMembers.size)
+        assertFalse(inactiveAdminSnap.isCompanyAdmin)
+        assertFalse(inactiveAdminSnap.canManageStaffMaster)
+    }
 }
+

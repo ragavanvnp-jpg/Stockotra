@@ -124,6 +124,7 @@ data class CompanyMemberDoc(
     val companyId: String = "",
     val userId: String = "",
     val email: String? = null,
+    val username: String? = null,
     val displayName: String = "",
     val role: String = CompanyRole.STAFF.name,
     val permissions: List<String> = emptyList(),
@@ -131,6 +132,8 @@ data class CompanyMemberDoc(
     val active: Boolean = true,
     val pinHash: String? = null,
     val pinSalt: String? = null,
+    val passwordHash: String? = null,
+    val passwordSalt: String? = null,
     val assignedShiftId: String? = null,
     val assignedModules: List<String> = emptyList(),
     val employeeId: String? = null,
@@ -145,6 +148,10 @@ data class CompanyMemberDoc(
     val failedPinAttempts: Int = 0,
     val lockedUntilEpochMs: Long? = null,
     val forcePinChange: Boolean = false,
+    val forcePasswordChange: Boolean = false,
+    val softDeleted: Boolean = false,
+    val deletedAtEpochMs: Long? = null,
+    val deletedByUid: String? = null,
     val lastLoginEpochMs: Long? = null,
     val activeSessionId: String? = null,
     val sessionExpiresAtEpochMs: Long? = null,
@@ -154,20 +161,23 @@ data class CompanyMemberDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun isCurrentlyActive(): Boolean =
-        active && StaffAccountStatus.fromRaw(accountStatus) == StaffAccountStatus.ACTIVE
+        !softDeleted && active && StaffAccountStatus.fromRaw(accountStatus) == StaffAccountStatus.ACTIVE
 
     fun toCreateMap(): Map<String, Any> {
         return mapOf(
             "companyId" to companyId,
             "userId" to userId,
             "email" to email?.takeIf { it.isNotBlank() }?.take(120),
+            "username" to username?.takeIf { it.isNotBlank() }?.trim()?.lowercase()?.take(40),
             "displayName" to displayName.take(80).ifBlank { "Member" },
             "role" to CompanyRole.fromRaw(role).name,
             "permissions" to permissions.distinct().take(20),
             "branchId" to branchId?.takeIf { it.isNotBlank() }?.take(128),
-            "active" to active,
+            "active" to (active && !softDeleted && StaffAccountStatus.fromRaw(accountStatus) != StaffAccountStatus.DELETED),
             "pinHash" to pinHash?.takeIf { it.isNotBlank() }?.take(128),
             "pinSalt" to pinSalt?.takeIf { it.isNotBlank() }?.take(64),
+            "passwordHash" to passwordHash?.takeIf { it.isNotBlank() }?.take(128),
+            "passwordSalt" to passwordSalt?.takeIf { it.isNotBlank() }?.take(64),
             "assignedShiftId" to assignedShiftId?.takeIf { it.isNotBlank() }?.take(128),
             "assignedModules" to assignedModules.takeIf { it.isNotEmpty() }?.distinct()?.take(30),
             "employeeId" to employeeId?.takeIf { it.isNotBlank() }?.trim()?.uppercase()?.take(32),
@@ -182,6 +192,10 @@ data class CompanyMemberDoc(
             "failedPinAttempts" to failedPinAttempts.coerceAtLeast(0),
             "lockedUntilEpochMs" to lockedUntilEpochMs?.takeIf { it > 0L },
             "forcePinChange" to forcePinChange,
+            "forcePasswordChange" to forcePasswordChange,
+            "softDeleted" to softDeleted,
+            "deletedAtEpochMs" to deletedAtEpochMs?.takeIf { it > 0L },
+            "deletedByUid" to deletedByUid?.takeIf { it.isNotBlank() }?.take(128),
             "lastLoginEpochMs" to lastLoginEpochMs?.takeIf { it > 0L },
             "activeSessionId" to activeSessionId?.takeIf { it.isNotBlank() }?.take(64),
             "sessionExpiresAtEpochMs" to sessionExpiresAtEpochMs?.takeIf { it > 0L },

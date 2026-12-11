@@ -2631,5 +2631,229 @@ test("Unified PIN & 4-Role Security: Owner/Supervisor view-only, Staff blocked f
   );
 });
 
+test("User Account, Password/PIN Hashing & Safe Soft-Delete: Admin lifecycle, self-password rules, Owner/self guards, and historical record preservation", async () => {
+  const OWNER_UID = "acct_owner_1";
+  const ADMIN_UID = "acct_admin_1";
+  const ADMIN2_UID = "acct_admin_2";
+  const SUP_UID = "acct_sup_1";
+  const STAFF_UID = "acct_staff_1";
+  const membersList = [OWNER_UID, ADMIN_UID, ADMIN2_UID, SUP_UID, STAFF_UID];
+  const t = pastTime(100);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("companies").doc("cmp_acct").set({
+      name: "STOCKORA Enterprise Trading",
+      industryType: "WHOLESALE",
+      ownerId: OWNER_UID,
+      memberUids: membersList,
+      status: "ACTIVE",
+      subscriptionPlan: "ENTERPRISE",
+      currencyCode: "AED",
+      taxRatePercent: 5,
+      languageCode: "en",
+      enabledModules: ["DASHBOARD", "PRODUCT_MASTER", "SALES", "USERS_ROLES", "STAFF_MASTER"],
+      createdAt: t,
+      updatedAt: t,
+    });
+    const seedMember = (uid, role, perms, empId, extra = {}) =>
+      db.collection("companies").doc("cmp_acct").collection("members").doc(uid).set({
+        companyId: "cmp_acct",
+        userId: uid,
+        displayName: role,
+        role,
+        permissions: perms,
+        employeeId: empId,
+        accountStatus: "ACTIVE",
+        active: true,
+        pinHash: "pbkdf2$12000$abcd1234",
+        pinSalt: "pinsalt1",
+        passwordHash: "pbkdf2$100000$abcd5678",
+        passwordSalt: "pwdsalt1",
+        failedPinAttempts: 0,
+        softDeleted: false,
+        memberUids: membersList,
+        createdAt: t,
+        updatedAt: t,
+        ...extra,
+      });
+
+    await seedMember(OWNER_UID, "COMPANY_OWNER", ["VIEW", "EXPORT"], "STK-ACT-OWN1");
+    await seedMember(ADMIN_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "MANAGE_USERS", "MANAGE_SETTINGS"], "STK-ACT-ADM1");
+    await seedMember(ADMIN2_UID, "COMPANY_ADMIN", ["VIEW", "CREATE", "EDIT", "DELETE", "MANAGE_USERS", "MANAGE_SETTINGS"], "STK-ACT-ADM2");
+    await seedMember(SUP_UID, "SUPERVISOR", ["VIEW", "EXPORT"], "STK-ACT-SUP1");
+    await seedMember(STAFF_UID, "STAFF", ["VIEW", "CREATE", "PRINT"], "STK-ACT-STF1");
+
+    // Existing historical transaction and audit record authored by STAFF_UID
+    await db.collection("companies").doc("cmp_acct").collection("transactions").doc("tx_hist_staff_1").set({
+      companyId: "cmp_acct",
+      docNumber: "SAL-2026-001",
+      type: "SALE",
+      status: "COMPLETED",
+      productId: "prd_1",
+      productName: "Steel Pipe",
+      quantity: 5,
+      unitPrice: 100,
+      discountAmount: 0,
+      taxRatePercent: 5,
+      taxAmount: 25,
+      netTotal: 525,
+      paidAmount: 525,
+      createdByUid: STAFF_UID,
+      createdByName: "STAFF",
+      memberUids: membersList,
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("companies").doc("cmp_acct").collection("auditLogs").doc("aud_hist_staff_1").set({
+      companyId: "cmp_acct",
+      action: "SALE_CREATED",
+      entityType: "TRANSACTION",
+      entityId: "tx_hist_staff_1",
+      detail: "Historical sale by staff",
+      actorUid: STAFF_UID,
+      actorName: "STAFF",
+      memberUids: membersList,
+      createdAt: t,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const supDb = testEnv.authenticatedContext(SUP_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+
+  // 1. Admin creates a new employee with username, department, passwordHash, and pinHash
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_acct").collection("members").doc("usr_created_1").set({
+      companyId: "cmp_acct",
+      userId: "usr_created_1",
+      displayName: "Mariam Sales",
+      username: "mariam.sales",
+      department: "Retail Counter",
+      role: "STAFF",
+      permissions: ["VIEW", "CREATE", "PRINT"],
+      employeeId: "STK-ACT-NEW1",
+      pinHash: "pbkdf2$12000$hashpin1",
+      pinSalt: "saltpin1",
+      passwordHash: "pbkdf2$100000$hashpwd1",
+      passwordSalt: "saltpwd1",
+      forcePasswordChange: true,
+      accountStatus: "ACTIVE",
+      active: true,
+      failedPinAttempts: 0,
+      softDeleted: false,
+      memberUids: membersList,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // 2. Admin edits user details (Full Name, Username, Department, editable Employee ID)
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_acct").collection("members").doc("usr_created_1").update({
+      displayName: "Mariam Al Mansoori",
+      employeeId: "STK-ACT-M001",
+      username: "mariam.mansoori",
+      department: "Key Accounts",
+      updatedAt: pastTime(60),
+    })
+  );
+
+  // 3. Active user CAN change their own passwordHash/passwordSalt/forcePasswordChange
+  await assertSucceeds(
+    staffDb.collection("companies").doc("cmp_acct").collection("members").doc(STAFF_UID).update({
+      passwordHash: "pbkdf2$100000$selfupdatedhash",
+      passwordSalt: "selfnewsalt",
+      forcePasswordChange: false,
+      updatedAt: pastTime(50),
+    })
+  );
+
+  // 4. Owner and Supervisor CANNOT modify any user's password or PIN, and Staff CANNOT touch others
+  await assertFails(
+    ownerDb.collection("companies").doc("cmp_acct").collection("members").doc(STAFF_UID).update({
+      passwordHash: "pbkdf2$100000$owneroverride",
+      updatedAt: pastTime(40),
+    })
+  );
+  await assertFails(
+    supDb.collection("companies").doc("cmp_acct").collection("members").doc(STAFF_UID).update({
+      pinHash: "pbkdf2$12000$supoverride",
+      updatedAt: pastTime(40),
+    })
+  );
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_acct").collection("members").doc(SUP_UID).update({
+      passwordHash: "pbkdf2$100000$staffhack",
+      updatedAt: pastTime(40),
+    })
+  );
+
+  // 5. Admin CANNOT soft-delete self or primary Company Owner
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_acct").collection("members").doc(ADMIN_UID).update({
+      active: false,
+      accountStatus: "DELETED",
+      softDeleted: true,
+      deletedAtEpochMs: Date.now(),
+      deletedByUid: ADMIN_UID,
+      updatedAt: pastTime(30),
+    })
+  );
+  await assertFails(
+    adminDb.collection("companies").doc("cmp_acct").collection("members").doc(OWNER_UID).update({
+      active: false,
+      accountStatus: "DELETED",
+      softDeleted: true,
+      deletedAtEpochMs: Date.now(),
+      deletedByUid: ADMIN_UID,
+      updatedAt: pastTime(30),
+    })
+  );
+
+  // 6. Admin CAN safely soft-delete STAFF_UID + revoke active session + log USER_DELETED audit event
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_acct").collection("members").doc(STAFF_UID).update({
+      active: false,
+      accountStatus: "DELETED",
+      softDeleted: true,
+      deletedAtEpochMs: Date.now(),
+      deletedByUid: ADMIN_UID,
+      activeSessionId: "revoked_1234",
+      sessionExpiresAtEpochMs: 0,
+      updatedAt: pastTime(20),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_acct").collection("auditLogs").doc("aud_del_staff_1").set({
+      companyId: "cmp_acct",
+      action: "USER_DELETED",
+      entityType: "MEMBER",
+      entityId: STAFF_UID,
+      summary: "Soft-deleted staff account; historical records preserved",
+      actorUid: ADMIN_UID,
+      actorName: "COMPANY_ADMIN",
+      memberUids: membersList,
+      createdAt: t,
+    })
+  );
+
+  // 7. Once soft-deleted, STAFF_UID CANNOT change own password or write transactions, while historical transactions & audit logs stay intact
+  await assertFails(
+    staffDb.collection("companies").doc("cmp_acct").collection("members").doc(STAFF_UID).update({
+      passwordHash: "pbkdf2$100000$zombiechange",
+      updatedAt: pastTime(10),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("companies").doc("cmp_acct").collection("transactions").doc("tx_hist_staff_1").get()
+  );
+  await assertSucceeds(
+    adminDb.collection("companies").doc("cmp_acct").collection("auditLogs").doc("aud_hist_staff_1").get()
+  );
+});
+
+
 
 

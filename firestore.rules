@@ -89,33 +89,42 @@ service cloud.firestore {
         get(/databases/$(database)/documents/companies/$(companyId)).data.status in ['EXPIRED', 'SUSPENDED', 'CANCELLED'];
     }
 
+    function isActiveMemberData(m) {
+      return m.active == true &&
+        m.get('softDeleted', false) == false &&
+        m.get('accountStatus', 'ACTIVE') == 'ACTIVE';
+    }
+
     function isV2CompanyAdmin(companyId) {
+      let hasM = hasMemberDoc(companyId);
+      let m = hasM ? memberDoc(companyId) : {};
       return isSignedIn() && (
-        (hasMemberDoc(companyId) &&
-          memberDoc(companyId).active == true &&
-          memberDoc(companyId).role == 'COMPANY_ADMIN') ||
-        (isCompanyOwner(companyId) &&
-          (!hasMemberDoc(companyId) || (memberDoc(companyId).role != 'COMPANY_OWNER' && memberDoc(companyId).active == true)))
+        (hasM && isActiveMemberData(m) && m.role == 'COMPANY_ADMIN') ||
+        (isCompanyOwner(companyId) && (!hasM || (m.role == 'COMPANY_ADMIN' && m.active == true && m.get('softDeleted', false) == false)))
       );
     }
 
     function hasCompanyPermission(companyId, perm) {
+      let hasM = hasMemberDoc(companyId);
+      let m = hasM ? memberDoc(companyId) : {};
       return isSignedIn() && (
-        isV2CompanyAdmin(companyId) ||
-        (hasMemberDoc(companyId) &&
-          memberDoc(companyId).active == true &&
-          !(memberDoc(companyId).role in ['COMPANY_OWNER', 'SUPERVISOR']) &&
-          perm in memberDoc(companyId).permissions)
+        (hasM && isActiveMemberData(m) && (
+          m.role == 'COMPANY_ADMIN' ||
+          (!(m.role in ['COMPANY_OWNER', 'SUPERVISOR']) && perm in m.permissions)
+        )) ||
+        (!hasM && isCompanyOwner(companyId))
       );
     }
 
     function hasAnyV2OperationalPerm(companyId, perms) {
+      let hasM = hasMemberDoc(companyId);
+      let m = hasM ? memberDoc(companyId) : {};
       return isSignedIn() && (
-        isV2CompanyAdmin(companyId) ||
-        (hasMemberDoc(companyId) &&
-          memberDoc(companyId).active == true &&
-          !(memberDoc(companyId).role in ['COMPANY_OWNER', 'SUPERVISOR']) &&
-          memberDoc(companyId).permissions.hasAny(perms))
+        (hasM && isActiveMemberData(m) && (
+          m.role == 'COMPANY_ADMIN' ||
+          (!(m.role in ['COMPANY_OWNER', 'SUPERVISOR']) && m.permissions.hasAny(perms))
+        )) ||
+        (!hasM && isCompanyOwner(companyId))
       );
     }
 
@@ -323,6 +332,7 @@ service cloud.firestore {
           return data.companyId == companyId &&
             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+            (!('username' in data) || (data.username is string && data.username.size() <= 40)) &&
             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
             data.role in ['COMPANY_OWNER', 'COMPANY_ADMIN', 'MANAGER', 'SUPERVISOR', 'STAFF', 'CUSTOM'] &&
             isBoundedStringList(data.permissions, 20) &&
@@ -330,6 +340,8 @@ service cloud.firestore {
             data.active is bool &&
             (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
             (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() <= 64)) &&
+            (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+            (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
             (!('assignedShiftId' in data) || (data.assignedShiftId is string && data.assignedShiftId.size() <= 128)) &&
             (!('assignedModules' in data) || isBoundedStringList(data.assignedModules, 30)) &&
             (!('employeeId' in data) || (data.employeeId is string && data.employeeId.size() <= 32)) &&
@@ -340,10 +352,14 @@ service cloud.firestore {
             (!('joiningDateEpochMs' in data) || (data.joiningDateEpochMs is int && data.joiningDateEpochMs >= 0)) &&
             (!('primaryVehicleId' in data) || (data.primaryVehicleId is string && data.primaryVehicleId.size() <= 128)) &&
             (!('secondaryVehicleId' in data) || (data.secondaryVehicleId is string && data.secondaryVehicleId.size() <= 128)) &&
-            (!('accountStatus' in data) || (data.accountStatus in ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'RESIGNED'])) &&
+            (!('accountStatus' in data) || (data.accountStatus in ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'RESIGNED', 'DELETED'])) &&
             (!('failedPinAttempts' in data) || (data.failedPinAttempts is int && data.failedPinAttempts >= 0 && data.failedPinAttempts <= 100)) &&
             (!('lockedUntilEpochMs' in data) || (data.lockedUntilEpochMs is int && data.lockedUntilEpochMs >= 0)) &&
             (!('forcePinChange' in data) || (data.forcePinChange is bool)) &&
+            (!('forcePasswordChange' in data) || (data.forcePasswordChange is bool)) &&
+            (!('softDeleted' in data) || (data.softDeleted is bool)) &&
+            (!('deletedAtEpochMs' in data) || (data.deletedAtEpochMs is int && data.deletedAtEpochMs >= 0)) &&
+            (!('deletedByUid' in data) || (data.deletedByUid is string && data.deletedByUid.size() <= 128)) &&
             (!('lastLoginEpochMs' in data) || (data.lastLoginEpochMs is int && data.lastLoginEpochMs >= 0)) &&
             (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 64)) &&
             (!('sessionExpiresAtEpochMs' in data) || (data.sessionExpiresAtEpochMs is int && data.sessionExpiresAtEpochMs >= 0)) &&
@@ -361,13 +377,17 @@ service cloud.firestore {
             (memberId == request.auth.uid && isCompanyOwner(companyId) && incoming().userId == request.auth.uid && incoming().role == 'COMPANY_ADMIN')
           ) &&
           isValidCompanyMember(incoming()) &&
+          incoming().get('softDeleted', false) == false &&
           incoming().keys().hasAll(['companyId', 'userId', 'displayName', 'role', 'permissions', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly([
-            'companyId', 'userId', 'email', 'displayName', 'role', 'permissions',
-            'branchId', 'active', 'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
+            'companyId', 'userId', 'email', 'username', 'displayName', 'role', 'permissions',
+            'branchId', 'active', 'pinHash', 'pinSalt', 'passwordHash', 'passwordSalt',
+            'assignedShiftId', 'assignedModules',
             'employeeId', 'mobile', 'photoRef', 'designation', 'department', 'joiningDateEpochMs',
             'primaryVehicleId', 'secondaryVehicleId', 'accountStatus', 'failedPinAttempts',
-            'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+            'lockedUntilEpochMs', 'forcePinChange', 'forcePasswordChange',
+            'softDeleted', 'deletedAtEpochMs', 'deletedByUid',
+            'lastLoginEpochMs', 'activeSessionId',
             'sessionExpiresAtEpochMs', 'notes', 'memberUids', 'createdAt', 'updatedAt'
           ]) &&
           (
@@ -381,6 +401,14 @@ service cloud.firestore {
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           (
+            !(incoming().get('softDeleted', false) == true || incoming().get('accountStatus', 'ACTIVE') == 'DELETED') ||
+            (
+              memberId != request.auth.uid &&
+              memberId != get(/databases/$(database)/documents/companies/$(companyId)).data.ownerId &&
+              incoming().active == false
+            )
+          ) &&
+          (
             (
               (
                 isV2CompanyAdmin(companyId) ||
@@ -390,11 +418,14 @@ service cloud.firestore {
                   !(incoming().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']))
               ) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'email', 'displayName', 'role', 'permissions', 'branchId', 'active',
-                'pinHash', 'pinSalt', 'assignedShiftId', 'assignedModules',
+                'email', 'username', 'displayName', 'role', 'permissions', 'branchId', 'active',
+                'pinHash', 'pinSalt', 'passwordHash', 'passwordSalt',
+                'assignedShiftId', 'assignedModules',
                 'employeeId', 'mobile', 'photoRef', 'designation', 'department', 'joiningDateEpochMs',
                 'primaryVehicleId', 'secondaryVehicleId', 'accountStatus', 'failedPinAttempts',
-                'lockedUntilEpochMs', 'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+                'lockedUntilEpochMs', 'forcePinChange', 'forcePasswordChange',
+                'softDeleted', 'deletedAtEpochMs', 'deletedByUid',
+                'lastLoginEpochMs', 'activeSessionId',
                 'sessionExpiresAtEpochMs', 'notes', 'memberUids', 'updatedAt'
               ])
             ) ||
@@ -402,10 +433,13 @@ service cloud.firestore {
               request.auth.uid == memberId &&
               isCompanyMemberStrict(companyId) &&
               existing().active == true &&
+              existing().get('softDeleted', false) == false &&
               !('lockedUntilEpochMs' in existing() && existing().lockedUntilEpochMs != null && existing().lockedUntilEpochMs > request.time.toMillis()) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'pinHash', 'pinSalt', 'failedPinAttempts', 'lockedUntilEpochMs',
-                'forcePinChange', 'lastLoginEpochMs', 'activeSessionId',
+                'pinHash', 'pinSalt', 'passwordHash', 'passwordSalt',
+                'failedPinAttempts', 'lockedUntilEpochMs',
+                'forcePinChange', 'forcePasswordChange',
+                'lastLoginEpochMs', 'activeSessionId',
                 'sessionExpiresAtEpochMs', 'updatedAt'
               ]) &&
               (
@@ -419,6 +453,8 @@ service cloud.firestore {
           );
         allow delete: if isSignedIn() && isValidId(memberId) &&
           !isCompanyWriteRestricted(companyId) &&
+          memberId != request.auth.uid &&
+          memberId != get(/databases/$(database)/documents/companies/$(companyId)).data.ownerId &&
           (
             isV2CompanyAdmin(companyId) ||
             (hasCompanyPermission(companyId, 'MANAGE_USERS') && !(existing().role in ['COMPANY_ADMIN', 'COMPANY_OWNER']))

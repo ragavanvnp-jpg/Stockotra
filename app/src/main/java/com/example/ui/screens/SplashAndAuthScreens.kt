@@ -502,7 +502,7 @@ fun AuthScreen(
             ) {
                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("STOCKORA Secure PIN Login", fontWeight = FontWeight.SemiBold)
+                Text("STOCKORA Secure Login (PIN / Password)", fontWeight = FontWeight.SemiBold)
             }
         }
     }

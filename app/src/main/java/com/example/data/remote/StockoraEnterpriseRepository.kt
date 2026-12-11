@@ -39,11 +39,14 @@ data class StaffPinRemoteLoginResult(
     val memberUid: String,
     val sessionId: String,
     val forcePinChange: Boolean,
+    val forcePasswordChange: Boolean = false,
     val companyId: String = "",
     val companyName: String = "",
     val role: String = CompanyRole.STAFF.name,
     val employeeId: String = "",
+    val username: String? = null,
     val displayName: String = "",
+    val authMethod: String = "PIN",
     val sessionExpiresAtEpochMs: Long = 0L
 )
 
@@ -196,14 +199,43 @@ class StockoraEnterpriseRepository(
             employeeId: String,
             rawPin: String,
             companyId: String = ""
+        ): Result<StaffPinRemoteLoginResult> =
+            performStaffCredentialRemoteLogin(
+                auth = auth,
+                identifier = employeeId,
+                secret = rawPin,
+                usePassword = false,
+                companyId = companyId
+            )
+
+        suspend fun performStaffCredentialRemoteLogin(
+            auth: FirebaseAuth,
+            identifier: String,
+            secret: String,
+            usePassword: Boolean,
+            companyId: String = ""
         ): Result<StaffPinRemoteLoginResult> = withContext(Dispatchers.IO) {
             val endpoint = BuildConfig.STAFF_PIN_AUTH_URL.trim().ifBlank { DEFAULT_STAFF_PIN_AUTH_URL }
-            val cleanEmp = PinSecurity.normalizeEmployeeId(employeeId)
+            val cleanIdentifier = identifier.trim()
+            val cleanEmp = PinSecurity.normalizeEmployeeId(cleanIdentifier)
             val cleanCompany = companyId.trim()
-            if (cleanEmp.isBlank() || !PinSecurity.isValidPinFormat(rawPin)) {
+            if (cleanIdentifier.isBlank()) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("Enter a valid Employee ID and 4–8 digit PIN.")
+                    IllegalArgumentException("Enter your Employee ID, Username, or Work Email.")
                 )
+            }
+            if (usePassword) {
+                if (!PinSecurity.isValidPasswordFormat(secret)) {
+                    return@withContext Result.failure(
+                        IllegalArgumentException("Password must be 6 to 64 characters.")
+                    )
+                }
+            } else {
+                if (cleanEmp.isBlank() || !PinSecurity.isValidPinFormat(secret)) {
+                    return@withContext Result.failure(
+                        IllegalArgumentException("Enter a valid Employee ID and 4–8 digit PIN.")
+                    )
+                }
             }
 
             try {
@@ -215,8 +247,15 @@ class StockoraEnterpriseRepository(
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 }
                 val payload = JSONObject().apply {
-                    put("employeeId", cleanEmp)
-                    put("pin", rawPin.trim())
+                    put("identifier", cleanIdentifier)
+                    if (!usePassword) {
+                        put("employeeId", cleanEmp)
+                        put("pin", secret.trim())
+                        put("authMode", "PIN")
+                    } else {
+                        put("password", secret)
+                        put("authMode", "PASSWORD")
+                    }
                     if (cleanCompany.isNotBlank()) {
                         put("companyId", cleanCompany)
                     }
@@ -230,7 +269,7 @@ class StockoraEnterpriseRepository(
                 val json = runCatching { JSONObject(body) }.getOrNull()
                 if (status !in 200..299 || json == null) {
                     val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "PIN login failed (HTTP $status)."
+                        ?: "Login failed (HTTP $status)."
                     return@withContext Result.failure(IllegalStateException(errMsg))
                 }
                 val token = json.optString("customToken")
@@ -243,11 +282,14 @@ class StockoraEnterpriseRepository(
                         memberUid = json.optString("memberUid"),
                         sessionId = json.optString("sessionId"),
                         forcePinChange = json.optBoolean("forcePinChange", false),
+                        forcePasswordChange = json.optBoolean("forcePasswordChange", false),
                         companyId = json.optString("companyId"),
                         companyName = json.optString("companyName"),
                         role = json.optString("role", CompanyRole.STAFF.name),
                         employeeId = json.optString("employeeId", cleanEmp),
+                        username = json.optString("username").takeIf { it.isNotBlank() },
                         displayName = json.optString("displayName"),
+                        authMethod = json.optString("authMethod", if (usePassword) "PASSWORD" else "PIN"),
                         sessionExpiresAtEpochMs = json.optLong("sessionExpiresAtEpochMs", System.currentTimeMillis() + PinSecurity.PIN_SESSION_TTL_MS)
                     )
                 )
@@ -302,7 +344,9 @@ class StockoraEnterpriseRepository(
         existingMembers: List<CompanyMemberDoc>,
         newRawPin: String?,
         forcePinChangeOnNext: Boolean,
-        actorName: String
+        actorName: String,
+        newRawPassword: String? = null,
+        forcePasswordChangeOnNext: Boolean = false
     ): Result<String> {
         val actorUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         val isNewUser = member.userId.isBlank() || existingMembers.none { it.userId == member.userId.trim() }
@@ -323,6 +367,53 @@ class StockoraEnterpriseRepository(
                 return Result.failure(IllegalStateException("Employee ID '$normEmpId' is already assigned in this company."))
             }
 
+            val rawUsername = member.username.orEmpty().trim()
+            if (rawUsername.isNotEmpty()) {
+                require(PinSecurity.isValidUsernameFormat(rawUsername)) {
+                    "Username must be 3 to 40 characters (letters, digits, dot, underscore, dash)."
+                }
+            }
+            val normUsername = PinSecurity.normalizeUsername(rawUsername).ifBlank { null }
+            if (normUsername != null) {
+                val dupUser = existingMembers.any {
+                    it.userId != targetUid && !it.softDeleted &&
+                        it.username?.trim()?.equals(normUsername, ignoreCase = true) == true
+                }
+                if (dupUser) {
+                    return Result.failure(IllegalStateException("Username '$normUsername' is already used in this company."))
+                }
+            }
+
+            val previousMember = existingMembers.firstOrNull { it.userId == targetUid }
+            val status = StaffAccountStatus.fromRaw(member.accountStatus)
+            val isEffectiveActive = !member.softDeleted && member.active && status == StaffAccountStatus.ACTIVE
+            val effectiveStatus = when {
+                member.softDeleted || status == StaffAccountStatus.DELETED -> StaffAccountStatus.DELETED
+                isEffectiveActive -> StaffAccountStatus.ACTIVE
+                status == StaffAccountStatus.SUSPENDED -> StaffAccountStatus.SUSPENDED
+                else -> StaffAccountStatus.INACTIVE
+            }
+            val role = CompanyRole.fromRaw(member.role)
+
+            if (previousMember != null) {
+                val roleEligibility = PinSecurity.canChangeMemberRole(existingMembers, previousMember, role)
+                if (!roleEligibility.allowed) {
+                    return Result.failure(IllegalStateException(roleEligibility.reason))
+                }
+                if (!isEffectiveActive && previousMember.isCurrentlyActive()) {
+                    val deactivateEligibility = PinSecurity.canDeactivateOrDeleteMember(
+                        company = company,
+                        members = existingMembers,
+                        targetMember = previousMember,
+                        actorUid = actorUid,
+                        isDeletion = false
+                    )
+                    if (!deactivateEligibility.allowed) {
+                        return Result.failure(IllegalStateException(deactivateEligibility.reason))
+                    }
+                }
+            }
+
             var pinHash = member.pinHash
             var pinSalt = member.pinSalt
             val hadExistingPin = !member.pinHash.isNullOrBlank() && !member.pinSalt.isNullOrBlank()
@@ -334,39 +425,52 @@ class StockoraEnterpriseRepository(
                 pinHash = PinSecurity.hashPin(newRawPin, salt)
             }
 
+            var passwordHash = member.passwordHash
+            var passwordSalt = member.passwordSalt
+            val hadExistingPwd = !member.passwordHash.isNullOrBlank() && !member.passwordSalt.isNullOrBlank()
+            val pwdWasUpdated = !newRawPassword.isNullOrBlank()
+            if (pwdWasUpdated) {
+                require(PinSecurity.isValidPasswordFormat(newRawPassword!!)) {
+                    "Password must be ${PinSecurity.MIN_PASSWORD_LENGTH} to ${PinSecurity.MAX_PASSWORD_LENGTH} characters."
+                }
+                val pSalt = PinSecurity.generateSalt()
+                passwordSalt = pSalt
+                passwordHash = PinSecurity.hashPassword(newRawPassword, pSalt)
+            }
+
             val updatedMemberUids = (company.memberUids + targetUid).distinct().take(50)
-            if (targetUid !in company.memberUids) {
+            if (targetUid !in company.memberUids && !member.softDeleted) {
                 db.collection("companies").document(company.id).update(
                     mapOf("memberUids" to updatedMemberUids, "updatedAt" to FieldValue.serverTimestamp())
                 ).await()
             }
 
-            val previousMember = existingMembers.firstOrNull { it.userId == targetUid }
-            val status = StaffAccountStatus.fromRaw(member.accountStatus)
-            val isEffectiveActive = member.active && status == StaffAccountStatus.ACTIVE
-            val effectiveStatus = if (isEffectiveActive) StaffAccountStatus.ACTIVE else StaffAccountStatus.INACTIVE
-            val role = CompanyRole.fromRaw(member.role)
-            val effectivePerms = if (member.permissions.isNotEmpty() && previousMember?.role == role.name) {
-                member.permissions
+            val effectivePerms = if (member.permissions.isNotEmpty()) {
+                member.permissions.distinct()
             } else {
                 Permission.defaultsFor(role)
             }
 
-            val revokeTargetSession = hadExistingPin && pinWasUpdated && targetUid != actorUid && !member.activeSessionId.isNullOrBlank()
+            val revokeTargetSession = ((hadExistingPin && pinWasUpdated) || (hadExistingPwd && pwdWasUpdated) || !isEffectiveActive) &&
+                targetUid != actorUid && !member.activeSessionId.isNullOrBlank()
             val clean = member.copy(
                 companyId = company.id,
                 userId = targetUid,
                 employeeId = normEmpId,
+                username = normUsername,
                 role = role.name,
                 permissions = effectivePerms,
                 pinHash = pinHash,
                 pinSalt = pinSalt,
+                passwordHash = passwordHash,
+                passwordSalt = passwordSalt,
                 accountStatus = effectiveStatus.name,
                 active = isEffectiveActive,
-                failedPinAttempts = if (pinWasUpdated) 0 else member.failedPinAttempts,
-                lockedUntilEpochMs = if (pinWasUpdated) 0L else member.lockedUntilEpochMs,
+                failedPinAttempts = if (pinWasUpdated || pwdWasUpdated) 0 else member.failedPinAttempts,
+                lockedUntilEpochMs = if (pinWasUpdated || pwdWasUpdated) 0L else member.lockedUntilEpochMs,
                 forcePinChange = if (pinWasUpdated) forcePinChangeOnNext else member.forcePinChange,
-                activeSessionId = if (revokeTargetSession) "" else member.activeSessionId,
+                forcePasswordChange = if (pwdWasUpdated) forcePasswordChangeOnNext else member.forcePasswordChange,
+                activeSessionId = if (revokeTargetSession) "revoked_${UUID.randomUUID().toString().replace("-", "").take(8)}" else member.activeSessionId,
                 sessionExpiresAtEpochMs = if (revokeTargetSession) 0L else member.sessionExpiresAtEpochMs,
                 memberUids = updatedMemberUids
             )
@@ -375,6 +479,11 @@ class StockoraEnterpriseRepository(
             if (snap.exists()) {
                 val map = clean.toCreateMap().toMutableMap()
                 map.remove("createdAt")
+                if (clean.username.isNullOrBlank()) map["username"] = FieldValue.delete()
+                if (clean.department.isNullOrBlank()) map["department"] = FieldValue.delete()
+                if (clean.designation.isNullOrBlank()) map["designation"] = FieldValue.delete()
+                if (clean.email.isNullOrBlank()) map["email"] = FieldValue.delete()
+                if (clean.mobile.isNullOrBlank()) map["mobile"] = FieldValue.delete()
                 docRef.update(map).await()
             } else {
                 docRef.set(clean.toCreateMap()).await()
@@ -382,20 +491,28 @@ class StockoraEnterpriseRepository(
 
             val secEventType = when {
                 isNewUser -> "USER_CREATED"
+                pwdWasUpdated && !hadExistingPwd -> "PASSWORD_SET"
+                pwdWasUpdated && hadExistingPwd -> "PASSWORD_RESET"
                 pinWasUpdated && !hadExistingPin -> "PIN_CREATED"
                 pinWasUpdated && hadExistingPin -> "PIN_RESET"
                 previousMember != null && previousMember.role != role.name -> "ROLE_CHANGED"
                 previousMember != null && previousMember.active != isEffectiveActive -> if (isEffectiveActive) "USER_ACTIVATED" else "USER_DEACTIVATED"
-                else -> "PROFILE_UPDATED"
+                else -> "USER_EDITED"
             }
+            val credsSummary = listOfNotNull(
+                if (pinWasUpdated) "PIN" else null,
+                if (pwdWasUpdated) "Password" else null
+            ).joinToString(" & ")
             val secDetail = when (secEventType) {
-                "USER_CREATED" -> "Created ${role.label} user ${clean.displayName} ($normEmpId)${if (pinWasUpdated) " with individual PIN" else ""}"
+                "USER_CREATED" -> "Created ${role.label} user ${clean.displayName} ($normEmpId)${if (credsSummary.isNotBlank()) " with $credsSummary" else ""}"
+                "PASSWORD_SET" -> "Admin set individual password for ${clean.displayName} ($normEmpId)"
+                "PASSWORD_RESET" -> "Admin reset individual password for ${clean.displayName} ($normEmpId)"
                 "PIN_CREATED" -> "Admin created individual PIN for ${clean.displayName} ($normEmpId)"
                 "PIN_RESET" -> "Admin reset individual PIN for ${clean.displayName} ($normEmpId)"
                 "ROLE_CHANGED" -> "Role changed from ${previousMember?.role} to ${role.name} for ${clean.displayName}"
                 "USER_ACTIVATED" -> "Activated account for ${clean.displayName} ($normEmpId)"
                 "USER_DEACTIVATED" -> "Deactivated account for ${clean.displayName} ($normEmpId)"
-                else -> "Updated user profile (${effectiveStatus.name})"
+                else -> "Updated user details for ${clean.displayName} ($normEmpId, ${effectiveStatus.name})"
             }
             recordSecurityEventInternal(
                 companyId = company.id,
@@ -464,10 +581,23 @@ class StockoraEnterpriseRepository(
         company: CompanyDoc,
         member: CompanyMemberDoc,
         makeActive: Boolean,
-        actorName: String
+        actorName: String,
+        existingMembers: List<CompanyMemberDoc> = emptyList()
     ): Result<Unit> {
         val actorUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
         return try {
+            if (!makeActive) {
+                val eligibility = PinSecurity.canDeactivateOrDeleteMember(
+                    company = company,
+                    members = existingMembers.ifEmpty { listOf(member) },
+                    targetMember = member,
+                    actorUid = actorUid,
+                    isDeletion = false
+                )
+                if (!eligibility.allowed) {
+                    return Result.failure(IllegalStateException(eligibility.reason))
+                }
+            }
             val nextStatus = if (makeActive) StaffAccountStatus.ACTIVE.name else StaffAccountStatus.INACTIVE.name
             val updates = mutableMapOf<String, Any>(
                 "active" to makeActive,
@@ -475,7 +605,7 @@ class StockoraEnterpriseRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!makeActive) {
-                updates["activeSessionId"] = ""
+                updates["activeSessionId"] = "revoked_${UUID.randomUUID().toString().replace("-", "").take(8)}"
                 updates["sessionExpiresAtEpochMs"] = 0L
             }
             db.collection("companies").document(company.id)
@@ -489,6 +619,156 @@ class StockoraEnterpriseRepository(
                 eventType, summary, actorUid, memberUids
             )
             appendAudit(company.id, memberUids, actorName, eventType, "Member", member.userId, summary)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setOrResetMemberPassword(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        newRawPassword: String,
+        forcePasswordChangeOnNext: Boolean,
+        actorName: String
+    ): Result<Unit> {
+        val actorUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            require(PinSecurity.isValidPasswordFormat(newRawPassword)) {
+                "Password must be ${PinSecurity.MIN_PASSWORD_LENGTH} to ${PinSecurity.MAX_PASSWORD_LENGTH} characters."
+            }
+            val hadExistingPwd = !member.passwordHash.isNullOrBlank() && !member.passwordSalt.isNullOrBlank()
+            val salt = PinSecurity.generateSalt()
+            val hash = PinSecurity.hashPassword(newRawPassword, salt)
+            val updates = mutableMapOf<String, Any>(
+                "passwordHash" to hash,
+                "passwordSalt" to salt,
+                "forcePasswordChange" to forcePasswordChangeOnNext,
+                "failedPinAttempts" to 0,
+                "lockedUntilEpochMs" to 0L,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (hadExistingPwd && member.userId != actorUid && !member.activeSessionId.isNullOrBlank()) {
+                updates["activeSessionId"] = "revoked_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+                updates["sessionExpiresAtEpochMs"] = 0L
+            }
+            db.collection("companies").document(company.id)
+                .collection("members").document(member.userId)
+                .update(updates).await()
+            val eventType = if (hadExistingPwd) "PASSWORD_RESET" else "PASSWORD_SET"
+            val summary = "Admin ${if (hadExistingPwd) "reset" else "set"} individual password for ${member.displayName} (${member.employeeId ?: member.userId})"
+            val memberUids = company.memberUids.ifEmpty { listOf(actorUid) }
+            recordSecurityEventInternal(
+                company.id, member.userId, member.employeeId.orEmpty(), member.displayName,
+                eventType, summary, actorUid, memberUids
+            )
+            appendAudit(company.id, memberUids, actorName, eventType, "Member", member.userId, summary)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun changeOwnPassword(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        currentPassword: String?,
+        newPassword: String,
+        actorName: String
+    ): Result<Unit> {
+        val actorUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            require(PinSecurity.isValidPasswordFormat(newPassword)) {
+                "Password must be ${PinSecurity.MIN_PASSWORD_LENGTH} to ${PinSecurity.MAX_PASSWORD_LENGTH} characters."
+            }
+            val lockedUntil = member.lockedUntilEpochMs
+            require(lockedUntil == null || lockedUntil <= System.currentTimeMillis()) {
+                "Account is locked. Ask your Company Admin to unlock it first."
+            }
+            if (!member.passwordHash.isNullOrBlank() && !member.passwordSalt.isNullOrBlank()) {
+                require(!currentPassword.isNullOrEmpty()) { "Current password is required." }
+                val ok = PinSecurity.verifyPassword(currentPassword, member.passwordHash, member.passwordSalt)
+                require(ok) { "Current password does not match." }
+            }
+            val salt = PinSecurity.generateSalt()
+            val hash = PinSecurity.hashPassword(newPassword, salt)
+            db.collection("companies").document(company.id).collection("members").document(member.userId)
+                .update(
+                    mapOf(
+                        "passwordHash" to hash,
+                        "passwordSalt" to salt,
+                        "forcePasswordChange" to false,
+                        "failedPinAttempts" to 0,
+                        "lockedUntilEpochMs" to 0L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            val memberUids = company.memberUids.ifEmpty { listOf(actorUid) }
+            recordSecurityEventInternal(
+                company.id, member.userId, member.employeeId.orEmpty(), member.displayName,
+                "PASSWORD_CHANGED", "User updated personal password", actorUid, memberUids
+            )
+            appendAudit(company.id, memberUids, actorName, "PASSWORD_CHANGED", "Member", member.userId, "${member.displayName} updated password")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun softDeleteMember(
+        company: CompanyDoc,
+        member: CompanyMemberDoc,
+        existingMembers: List<CompanyMemberDoc>,
+        actorName: String
+    ): Result<Unit> {
+        val actorUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not authenticated"))
+        return try {
+            val eligibility = PinSecurity.canDeactivateOrDeleteMember(
+                company = company,
+                members = existingMembers,
+                targetMember = member,
+                actorUid = actorUid,
+                isDeletion = true
+            )
+            if (!eligibility.allowed) {
+                return Result.failure(IllegalStateException(eligibility.reason))
+            }
+            val now = System.currentTimeMillis()
+            val remainingMemberUids = (company.memberUids - member.userId).ifEmpty { listOf(actorUid) }
+            db.collection("companies").document(company.id)
+                .collection("members").document(member.userId)
+                .update(
+                    mapOf(
+                        "active" to false,
+                        "accountStatus" to StaffAccountStatus.DELETED.name,
+                        "softDeleted" to true,
+                        "deletedAtEpochMs" to now,
+                        "deletedByUid" to actorUid,
+                        "activeSessionId" to "revoked_${UUID.randomUUID().toString().replace("-", "").take(8)}",
+                        "sessionExpiresAtEpochMs" to 0L,
+                        "memberUids" to remainingMemberUids,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            db.collection("companies").document(company.id)
+                .update(
+                    mapOf(
+                        "memberUids" to FieldValue.arrayRemove(member.userId),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            val summary = "Soft-deleted user ${member.displayName} (${member.employeeId ?: member.userId}, ${member.role}); active sessions revoked and historical business records preserved"
+            recordSecurityEventInternal(
+                company.id, member.userId, member.employeeId.orEmpty(), member.displayName,
+                "USER_DELETED", summary, actorUid, remainingMemberUids
+            )
+            appendAudit(company.id, remainingMemberUids, actorName, "USER_DELETED", "Member", member.userId, summary)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

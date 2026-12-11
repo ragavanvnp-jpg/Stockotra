@@ -27,7 +27,8 @@ const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const VALID_MEMBER_ROLES = new Set(["COMPANY_OWNER", "COMPANY_ADMIN", "MANAGER", "SUPERVISOR", "STAFF", "CUSTOM"]);
-const VALID_ACCOUNT_STATUSES = new Set(["ACTIVE", "INACTIVE", "SUSPENDED", "RESIGNED"]);
+const VALID_ACCOUNT_STATUSES = new Set(["ACTIVE", "INACTIVE", "SUSPENDED", "RESIGNED", "DELETED"]);
+const PASSWORD_PBKDF2_ITERATIONS = 100000;
 
 function getStockoraDb() {
   try {
@@ -47,12 +48,39 @@ function generatePinCredential(rawPin) {
   return { salt, hash: hashPinPbkdf2(rawPin, salt) };
 }
 
+function hashPasswordPbkdf2(rawPassword, salt) {
+  const derived = crypto.pbkdf2Sync(String(rawPassword), Buffer.from(String(salt), "utf8"), PASSWORD_PBKDF2_ITERATIONS, 32, "sha256").toString("hex");
+  return `pbkdf2$${PASSWORD_PBKDF2_ITERATIONS}$${derived}`;
+}
+
+function generatePasswordCredential(rawPassword) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return { salt, hash: hashPasswordPbkdf2(rawPassword, salt) };
+}
+
 function isValidPinFormat(rawPin) {
   return typeof rawPin === "string" && /^\d{4,8}$/.test(rawPin.trim());
 }
 
+function isValidPasswordFormat(rawPassword) {
+  if (typeof rawPassword !== "string") return false;
+  if (!rawPassword.trim()) return false;
+  if (rawPassword.length < 6 || rawPassword.length > 64) return false;
+  return !/[\x00-\x1F\x7F]/.test(rawPassword);
+}
+
 function normalizeEmployeeId(rawId) {
   return String(rawId || "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 32);
+}
+
+function normalizeUsername(rawUsername) {
+  return String(rawUsername || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 40);
+}
+
+function isValidUsernameFormat(rawUsername) {
+  const clean = String(rawUsername || "").trim();
+  if (!clean) return true;
+  return /^[a-z0-9._-]{3,40}$/.test(clean.toLowerCase());
 }
 
 async function generateGloballyUniqueEmployeeId(db, companyId) {
@@ -98,6 +126,19 @@ function verifyPin(rawPin, salt, storedHash) {
   }
   const shaHex = crypto.createHash("sha256").update(`${salt}:${rawPin}`, "utf8").digest("hex");
   return shaHex === storedHash;
+}
+
+function verifyPassword(rawPassword, salt, storedHash) {
+  if (!rawPassword || !salt || !storedHash) return false;
+  if (!isValidPasswordFormat(rawPassword)) return false;
+  if (!storedHash.startsWith("pbkdf2$")) return false;
+  const parts = storedHash.split("$");
+  const iterations = parseInt(parts[1] || String(PASSWORD_PBKDF2_ITERATIONS), 10);
+  const expectedHex = parts[2] || "";
+  if (!Number.isFinite(iterations) || iterations < 1000 || !expectedHex) return false;
+  const derived = crypto.pbkdf2Sync(rawPassword, Buffer.from(salt, "utf8"), iterations, 32, "sha256").toString("hex");
+  if (derived.length !== expectedHex.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(derived, "hex"), Buffer.from(expectedHex, "hex"));
 }
 
 function isValidDocId(id) {
@@ -319,8 +360,8 @@ async function authenticateBearer(req, db = null) {
       throw { status: 401, message: "Session member record no longer exists." };
     }
     const m = memberSnap.data() || {};
-    if (!m.active || (m.accountStatus && m.accountStatus !== "ACTIVE")) {
-      throw { status: 403, message: "Staff account has been deactivated." };
+    if (!m.active || m.softDeleted === true || (m.accountStatus && m.accountStatus !== "ACTIVE")) {
+      throw { status: 403, message: "Staff account has been deactivated or deleted." };
     }
     if (m.sessionExpiresAtEpochMs && Date.now() > Number(m.sessionExpiresAtEpochMs)) {
       throw { status: 401, message: "PIN session expired. Please sign in again." };
@@ -402,34 +443,61 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
   if (!(await enforceRateLimit(db, req, res, { scope: "staffPinLogin", maxRequests: 20, windowMs: 300_000 }))) {
     return;
   }
-  const { companyId: optionalCompanyId, employeeId, pin } = req.body || {};
-  const normEmployeeId = normalizeEmployeeId(employeeId);
+  const body = req.body || {};
+  const { companyId: optionalCompanyId, employeeId, identifier, username, email, pin, password, authMode } = body;
+  const rawIdentifier = String(identifier || employeeId || username || email || "").trim();
+  const isPasswordMode = String(authMode || "").toUpperCase() === "PASSWORD" ||
+    (typeof password === "string" && password.length > 0 && !String(pin || "").trim());
+
   const rawPin = String(pin || "").trim();
-  if (!normEmployeeId || !isValidPinFormat(rawPin)) {
+  const rawPassword = typeof password === "string" ? password : "";
+
+  if (!rawIdentifier) {
+    return res.status(400).json({ error: "Employee ID, username, or email is required." });
+  }
+  if (isPasswordMode) {
+    if (!isValidPasswordFormat(rawPassword)) {
+      return res.status(400).json({ error: "Valid password (6–64 characters) is required." });
+    }
+  } else if (!isValidPinFormat(rawPin)) {
     return res.status(400).json({ error: "Valid Employee ID and 4–8 digit PIN are required." });
   }
 
+  const normEmployeeId = normalizeEmployeeId(rawIdentifier);
+  const normUsername = normalizeUsername(rawIdentifier);
+  const normEmail = rawIdentifier.includes("@") ? rawIdentifier.toLowerCase() : "";
+
   try {
     let memberDoc = null;
+    const findMemberInScope = async (scopeRef, isGroup) => {
+      if (normEmployeeId && !rawIdentifier.includes("@")) {
+        const empSnap = await scopeRef.where("employeeId", "==", normEmployeeId).limit(5).get();
+        if (empSnap.size > 1) return { conflict: "employeeId" };
+        if (empSnap.size === 1) return { doc: empSnap.docs[0] };
+      }
+      if (normUsername && !rawIdentifier.includes("@")) {
+        const usrSnap = await scopeRef.where("username", "==", normUsername).limit(5).get();
+        if (usrSnap.size > 1) return { conflict: isGroup ? "username" : null, doc: usrSnap.docs[0] };
+        if (usrSnap.size === 1) return { doc: usrSnap.docs[0] };
+      }
+      if (normEmail) {
+        const emlSnap = await scopeRef.where("email", "==", normEmail).limit(5).get();
+        if (emlSnap.size > 1) return { conflict: "email" };
+        if (emlSnap.size === 1) return { doc: emlSnap.docs[0] };
+      }
+      return { doc: null };
+    };
+
     if (optionalCompanyId && isValidDocId(String(optionalCompanyId).trim())) {
       const explicitCompanyId = String(optionalCompanyId).trim();
-      const explicitSnap = await db
-        .collection("companies")
-        .doc(explicitCompanyId)
-        .collection("members")
-        .where("employeeId", "==", normEmployeeId)
-        .limit(1)
-        .get();
-      if (!explicitSnap.empty) {
-        memberDoc = explicitSnap.docs[0];
-      }
+      const found = await findMemberInScope(
+        db.collection("companies").doc(explicitCompanyId).collection("members"),
+        false
+      );
+      memberDoc = found.doc || null;
     } else {
-      const globalSnap = await db
-        .collectionGroup("members")
-        .where("employeeId", "==", normEmployeeId)
-        .limit(5)
-        .get();
-      if (globalSnap.size > 1) {
+      const found = await findMemberInScope(db.collectionGroup("members"), true);
+      if (found.conflict === "employeeId") {
         await recordSecurityAudit(db, {
           action: "PIN_LOGIN_DUPLICATE_EMPLOYEE_ID",
           outcome: "CONFLICT",
@@ -441,20 +509,25 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
           error: "Duplicate legacy Employee ID detected across workspaces. Contact your Company Admin to upgrade your Employee ID.",
         });
       }
-      if (globalSnap.size === 1) {
-        memberDoc = globalSnap.docs[0];
+      if (found.conflict === "username" || found.conflict === "email") {
+        return res.status(409).json({
+          error: "Multiple accounts share this login identifier. Sign in using your globally unique Employee ID instead.",
+        });
       }
+      memberDoc = found.doc || null;
     }
 
     if (!memberDoc) {
       await recordSecurityAudit(db, {
-        action: "PIN_LOGIN_UNKNOWN_EMPLOYEE",
+        action: isPasswordMode ? "PASSWORD_LOGIN_UNKNOWN_USER" : "PIN_LOGIN_UNKNOWN_EMPLOYEE",
         outcome: "DENIED",
         severity: "INFO",
         req,
-        detail: `No account matched Employee ID ${normEmployeeId}`,
+        detail: `No account matched identifier ${rawIdentifier.slice(0, 64)}`,
       });
-      return res.status(401).json({ error: "Invalid Employee ID or PIN." });
+      return res.status(401).json({
+        error: isPasswordMode ? "Invalid login credentials." : "Invalid Employee ID or PIN.",
+      });
     }
 
     const member = memberDoc.data() || {};
@@ -470,6 +543,11 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
     const company = companySnap.data() || {};
     const now = Date.now();
 
+    if (member.softDeleted === true || member.accountStatus === "DELETED") {
+      return res.status(403).json({
+        error: "This user account has been removed/revoked. Contact your Company Admin.",
+      });
+    }
     if (!member.active || (member.accountStatus && member.accountStatus !== "ACTIVE")) {
       return res.status(403).json({
         error: `Account is ${member.accountStatus || "INACTIVE"}. Contact your Company Admin.`,
@@ -482,14 +560,24 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
         lockedUntilEpochMs: member.lockedUntilEpochMs,
       });
     }
-    if (!member.pinHash || !member.pinSalt) {
+
+    if (isPasswordMode) {
+      if (!member.passwordHash || !member.passwordSalt) {
+        return res.status(401).json({
+          error: "Individual password has not been set for this account yet. Use PIN login or contact your Company Admin.",
+        });
+      }
+    } else if (!member.pinHash || !member.pinSalt) {
       return res.status(401).json({
-        error: "Individual PIN has not been set for this account yet. Contact your Company Admin.",
+        error: "Individual PIN has not been set for this account yet. Use Password login or contact your Company Admin.",
       });
     }
 
-    const ok = verifyPin(rawPin, member.pinSalt, member.pinHash);
+    const ok = isPasswordMode
+      ? verifyPassword(rawPassword, member.passwordSalt, member.passwordHash)
+      : verifyPin(rawPin, member.pinSalt, member.pinHash);
     const memberUid = String(member.userId || memberDoc.id);
+    const effectiveEmpId = member.employeeId || normEmployeeId || memberUid;
     const memberUids = Array.isArray(member.memberUids) && member.memberUids.length
       ? member.memberUids
       : (Array.isArray(company.memberUids) ? company.memberUids : [memberUid]);
@@ -505,13 +593,15 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
       await db.collection(`companies/${resolvedCompanyId}/staffSecurityEvents`).add({
         companyId: resolvedCompanyId,
         memberUid,
-        employeeId: member.employeeId || normEmployeeId,
+        employeeId: effectiveEmpId,
         displayName: member.displayName || "Employee",
-        eventType: lockedUntil ? "PIN_LOCKED" : "PIN_FAILED",
+        eventType: lockedUntil
+          ? (isPasswordMode ? "PASSWORD_LOCKED" : "PIN_LOCKED")
+          : (isPasswordMode ? "PASSWORD_FAILED" : "PIN_FAILED"),
         success: false,
         detail: lockedUntil
-          ? `Account locked for 15m after ${nextAttempts}/${MAX_ATTEMPTS} invalid PIN attempts`
-          : `Failed PIN attempt ${nextAttempts}/${MAX_ATTEMPTS}`,
+          ? `Account locked for 15m after ${nextAttempts}/${MAX_ATTEMPTS} invalid ${isPasswordMode ? "password" : "PIN"} attempts`
+          : `Failed ${isPasswordMode ? "password" : "PIN"} attempt ${nextAttempts}/${MAX_ATTEMPTS}`,
         actorUid: memberUid,
         memberUids,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -520,19 +610,19 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
         await db.collection(`companies/${resolvedCompanyId}/auditLogs`).add({
           companyId: resolvedCompanyId,
           actorUid: memberUid,
-          actorName: member.displayName || normEmployeeId,
+          actorName: member.displayName || effectiveEmpId,
           action: "ACCOUNT_LOCKED",
           entityType: "CompanyMember",
           entityId: memberUid,
-          summary: `Account ${member.displayName || normEmployeeId} (${normEmployeeId}) locked after ${MAX_ATTEMPTS} failed PIN attempts`,
+          summary: `Account ${member.displayName || effectiveEmpId} (${effectiveEmpId}) locked after ${MAX_ATTEMPTS} failed ${isPasswordMode ? "password" : "PIN"} attempts`,
           memberUids,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
       }
       return res.status(lockedUntil ? 423 : 401).json({
         error: lockedUntil
-          ? "Too many incorrect PIN attempts. Account locked for 15 minutes."
-          : `Invalid Employee ID or PIN (${Math.max(0, MAX_ATTEMPTS - nextAttempts)} attempt(s) left).`,
+          ? `Too many incorrect ${isPasswordMode ? "password" : "PIN"} attempts. Account locked for 15 minutes.`
+          : `Invalid credentials (${Math.max(0, MAX_ATTEMPTS - nextAttempts)} attempt(s) left).`,
         remainingAttempts: Math.max(0, MAX_ATTEMPTS - nextAttempts),
         lockedUntilEpochMs: lockedUntil,
       });
@@ -548,14 +638,13 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
       sessionExpiresAtEpochMs,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
-    if (!String(member.pinHash).startsWith("pbkdf2$")) {
+    if (!isPasswordMode && !String(member.pinHash).startsWith("pbkdf2$")) {
       const upgraded = generatePinCredential(rawPin);
       memberUpdates.pinSalt = upgraded.salt;
       memberUpdates.pinHash = upgraded.hash;
     }
     await memberDoc.ref.update(memberUpdates);
 
-    // Ensure company.memberUids includes memberUid and update activeCompanyId for seamless resume
     if (!Array.isArray(company.memberUids) || !company.memberUids.includes(memberUid)) {
       await companySnap.ref.update({
         memberUids: admin.firestore.FieldValue.arrayUnion(memberUid),
@@ -571,7 +660,7 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
       if (!existingProfile.displayName) {
-        profileUpdate.displayName = member.displayName || normEmployeeId;
+        profileUpdate.displayName = member.displayName || effectiveEmpId;
       }
       if (!existingProfile.email && member.email) {
         profileUpdate.email = member.email;
@@ -580,7 +669,7 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
     } else {
       await profileRef.set({
         userId: memberUid,
-        displayName: member.displayName || normEmployeeId,
+        displayName: member.displayName || effectiveEmpId,
         email: member.email || null,
         activeCompanyId: resolvedCompanyId,
         languageCode: company.languageCode || "en",
@@ -593,12 +682,12 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
     await db.collection(`companies/${resolvedCompanyId}/staffSecurityEvents`).add({
       companyId: resolvedCompanyId,
       memberUid,
-      employeeId: member.employeeId || normEmployeeId,
+      employeeId: effectiveEmpId,
       displayName: member.displayName || "Employee",
       eventType: "LOGIN_SUCCESS",
       success: true,
       sessionId,
-      detail: `Signed in with Individual PIN (${member.role || "STAFF"})`,
+      detail: `Signed in with ${isPasswordMode ? "Individual Password" : "Individual PIN"} (${member.role || "STAFF"})`,
       actorUid: memberUid,
       memberUids,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -606,11 +695,11 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
     await db.collection(`companies/${resolvedCompanyId}/auditLogs`).add({
       companyId: resolvedCompanyId,
       actorUid: memberUid,
-      actorName: member.displayName || normEmployeeId,
-      action: "PIN_LOGIN_SUCCESS",
+      actorName: member.displayName || effectiveEmpId,
+      action: isPasswordMode ? "PASSWORD_LOGIN_SUCCESS" : "PIN_LOGIN_SUCCESS",
       entityType: "CompanyMember",
       entityId: memberUid,
-      summary: `${member.displayName || normEmployeeId} (${normEmployeeId}, ${member.role || "STAFF"}) signed in via PIN`,
+      summary: `${member.displayName || effectiveEmpId} (${effectiveEmpId}, ${member.role || "STAFF"}) signed in via ${isPasswordMode ? "Password" : "PIN"}`,
       memberUids,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -618,7 +707,7 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
     const customToken = await admin.auth().createCustomToken(memberUid, {
       companyId: resolvedCompanyId,
       role: member.role || "STAFF",
-      employeeId: member.employeeId || normEmployeeId,
+      employeeId: effectiveEmpId,
       sessionId,
       sessionExpiresAtEpochMs,
     });
@@ -628,12 +717,15 @@ exports.staffPinLogin = onRequest({ cors: false }, async (req, res) => {
       companyId: resolvedCompanyId,
       companyName: company.name || resolvedCompanyId,
       role: member.role || "STAFF",
-      employeeId: member.employeeId || normEmployeeId,
-      displayName: member.displayName || normEmployeeId,
+      employeeId: effectiveEmpId,
+      username: member.username || null,
+      displayName: member.displayName || effectiveEmpId,
       memberUid,
       sessionId,
       sessionExpiresAtEpochMs,
+      authMethod: isPasswordMode ? "PASSWORD" : "PIN",
       forcePinChange: Boolean(member.forcePinChange),
+      forcePasswordChange: Boolean(member.forcePasswordChange),
       databaseId: FIRESTORE_DB_ID,
     });
   } catch (err) {
@@ -701,8 +793,8 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       : company.ownerId === decoded.uid;
 
     if (action === "CHANGE_OWN_PIN") {
-      if (!actorMember) {
-        return res.status(404).json({ error: "Member profile not found in workspace." });
+      if (!actorMember || actorMember.softDeleted === true || actorMember.accountStatus === "DELETED" || actorMember.active === false) {
+        return res.status(403).json({ error: "Active member profile not found in workspace." });
       }
       const now = Date.now();
       if (actorMember.lockedUntilEpochMs && actorMember.lockedUntilEpochMs > now) {
@@ -756,6 +848,62 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       return res.status(200).json({ updated: true, memberUid: decoded.uid });
     }
 
+    if (action === "CHANGE_OWN_PASSWORD") {
+      if (!actorMember || actorMember.softDeleted === true || actorMember.accountStatus === "DELETED" || actorMember.active === false) {
+        return res.status(403).json({ error: "Active member profile not found in workspace." });
+      }
+      const now = Date.now();
+      if (actorMember.lockedUntilEpochMs && actorMember.lockedUntilEpochMs > now) {
+        return res.status(423).json({ error: "Locked accounts cannot change password. Contact your Company Admin to unlock first." });
+      }
+      const currentPassword = typeof payload.currentPassword === "string" ? payload.currentPassword : "";
+      const newPassword = typeof payload.newPassword === "string" ? payload.newPassword : "";
+      const confirmPassword = payload.confirmPassword !== undefined ? String(payload.confirmPassword) : newPassword;
+      if (!isValidPasswordFormat(newPassword)) {
+        return res.status(400).json({ error: "New password must be 6–64 characters." });
+      }
+      if (newPassword !== confirmPassword) {
+        return res.status(400).json({ error: "New password and Confirm password do not match." });
+      }
+      if (actorMember.passwordHash && actorMember.passwordSalt && !verifyPassword(currentPassword, actorMember.passwordSalt, actorMember.passwordHash)) {
+        return res.status(401).json({ error: "Current password verification failed." });
+      }
+      const cred = generatePasswordCredential(newPassword);
+      const memberUids = Array.isArray(company.memberUids) ? company.memberUids : [decoded.uid];
+      await companyRef.collection("members").doc(decoded.uid).update({
+        passwordSalt: cred.salt,
+        passwordHash: cred.hash,
+        forcePasswordChange: false,
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: decoded.uid,
+        employeeId: actorMember.employeeId || "",
+        displayName: actorMember.displayName || "Employee",
+        eventType: "PASSWORD_CHANGED",
+        success: true,
+        detail: "User updated own individual password",
+        actorUid: decoded.uid,
+        memberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember.displayName || decoded.uid,
+        action: "PASSWORD_CHANGED",
+        entityType: "CompanyMember",
+        entityId: decoded.uid,
+        summary: `Updated individual password for ${actorMember.displayName || decoded.uid}`,
+        memberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true, memberUid: decoded.uid });
+    }
+
     if (!actorIsAdmin) {
       await recordSecurityAudit(db, {
         companyId,
@@ -766,7 +914,7 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         req,
         detail: `Role ${actorRole} attempted Admin security action ${action}`,
       });
-      return res.status(403).json({ error: `Role '${actorRole}' is not authorized to perform Admin user/PIN security operations.` });
+      return res.status(403).json({ error: `Role '${actorRole}' is not authorized to perform Admin user/credential security operations.` });
     }
 
     const baseMembers = Array.from(new Set([...(Array.isArray(company.memberUids) ? company.memberUids : []), decoded.uid]));
@@ -775,16 +923,37 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       const displayName = String(payload.displayName || "").trim().slice(0, 80);
       const role = VALID_MEMBER_ROLES.has(payload.role) ? payload.role : "STAFF";
       const rawPin = String(payload.pin || "").trim();
-      const confirmPin = String(payload.confirmPin || "").trim();
+      const confirmPin = payload.confirmPin !== undefined ? String(payload.confirmPin).trim() : rawPin;
+      const rawPassword = typeof payload.password === "string" ? payload.password : "";
+      const confirmPassword = payload.confirmPassword !== undefined ? String(payload.confirmPassword) : rawPassword;
+      const rawUsername = String(payload.username || "").trim();
+
       if (displayName.length < 2) {
         return res.status(400).json({ error: "Full Name is required (min 2 chars)." });
       }
-      if (!isValidPinFormat(rawPin)) {
-        return res.status(400).json({ error: "Individual PIN must be 4–8 numeric digits." });
+      if (!isValidUsernameFormat(rawUsername)) {
+        return res.status(400).json({ error: "Username must be 3–40 characters (letters, digits, dot, underscore, dash)." });
       }
-      if (rawPin !== confirmPin) {
-        return res.status(400).json({ error: "PIN and Confirm PIN do not match." });
+      if (!rawPin && !rawPassword) {
+        return res.status(400).json({ error: "Provide an Individual PIN (4–8 digits) or Password (6–64 chars)." });
       }
+      if (rawPin) {
+        if (!isValidPinFormat(rawPin)) {
+          return res.status(400).json({ error: "Individual PIN must be 4–8 numeric digits." });
+        }
+        if (rawPin !== confirmPin) {
+          return res.status(400).json({ error: "PIN and Confirm PIN do not match." });
+        }
+      }
+      if (rawPassword) {
+        if (!isValidPasswordFormat(rawPassword)) {
+          return res.status(400).json({ error: "Password must be 6–64 characters." });
+        }
+        if (rawPassword !== confirmPassword) {
+          return res.status(400).json({ error: "Password and Confirm Password do not match." });
+        }
+      }
+
       const targetUid = isValidDocId(String(payload.userId || "").trim())
         ? String(payload.userId).trim()
         : `usr_${crypto.randomBytes(6).toString("hex")}`;
@@ -797,7 +966,21 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
           return res.status(409).json({ error: `Employee ID ${employeeId} already exists. Generate a unique Employee ID.` });
         }
       }
-      const cred = generatePinCredential(rawPin);
+      const normUsername = normalizeUsername(rawUsername);
+      if (normUsername) {
+        const dupUserSnap = await companyRef.collection("members").where("username", "==", normUsername).limit(5).get();
+        const activeDup = dupUserSnap.docs.some((d) => !(d.data() || {}).softDeleted);
+        if (activeDup) {
+          return res.status(409).json({ error: `Username '${normUsername}' is already taken in this company.` });
+        }
+      }
+
+      const pinCred = rawPin ? generatePinCredential(rawPin) : null;
+      const pwdCred = rawPassword ? generatePasswordCredential(rawPassword) : null;
+      const requestedStatus = VALID_ACCOUNT_STATUSES.has(payload.accountStatus) && payload.accountStatus !== "DELETED"
+        ? payload.accountStatus
+        : "ACTIVE";
+      const isActive = requestedStatus === "ACTIVE";
       const nextMemberUids = Array.from(new Set([...baseMembers, targetUid])).slice(0, 50);
       const permissions = Array.isArray(payload.permissions) && payload.permissions.length
         ? payload.permissions
@@ -805,7 +988,8 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       const memberDocData = {
         companyId,
         userId: targetUid,
-        email: String(payload.email || "").trim().slice(0, 120) || null,
+        email: String(payload.email || "").trim().toLowerCase().slice(0, 120) || null,
+        username: normUsername || null,
         displayName,
         role,
         permissions,
@@ -813,13 +997,17 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         mobile: String(payload.mobile || "").trim().slice(0, 32) || null,
         designation: String(payload.designation || "").trim().slice(0, 80) || null,
         department: String(payload.department || "").trim().slice(0, 80) || null,
-        accountStatus: "ACTIVE",
-        active: true,
-        pinSalt: cred.salt,
-        pinHash: cred.hash,
+        accountStatus: requestedStatus,
+        active: isActive,
+        pinSalt: pinCred ? pinCred.salt : null,
+        pinHash: pinCred ? pinCred.hash : null,
+        passwordSalt: pwdCred ? pwdCred.salt : null,
+        passwordHash: pwdCred ? pwdCred.hash : null,
         failedPinAttempts: 0,
         lockedUntilEpochMs: null,
         forcePinChange: Boolean(payload.forcePinChange),
+        forcePasswordChange: Boolean(payload.forcePasswordChange),
+        softDeleted: false,
         assignedModules: Array.isArray(payload.assignedModules) ? payload.assignedModules.slice(0, 30) : [],
         memberUids: nextMemberUids,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -831,6 +1019,7 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         memberUids: nextMemberUids,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+      const credLabel = [pinCred ? "PIN" : null, pwdCred ? "Password" : null].filter(Boolean).join(" & ");
       await companyRef.collection("staffSecurityEvents").add({
         companyId,
         memberUid: targetUid,
@@ -838,7 +1027,7 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         displayName,
         eventType: "USER_CREATED",
         success: true,
-        detail: `Created ${role} user ${displayName} (${employeeId}) with individual salted PIN`,
+        detail: `Created ${role} user ${displayName} (${employeeId}) with salted ${credLabel}`,
         actorUid: decoded.uid,
         memberUids: nextMemberUids,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -850,7 +1039,7 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         action: "USER_CREATED",
         entityType: "CompanyMember",
         entityId: targetUid,
-        summary: `Created user ${displayName} (${employeeId}, ${role}) with PIN`,
+        summary: `Created user ${displayName} (${employeeId}, ${role}) with ${credLabel}`,
         memberUids: nextMemberUids,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
@@ -899,34 +1088,124 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
     }
     const target = targetSnap.data() || {};
 
+    const countOtherActiveAdmins = async () => {
+      const snap = await companyRef.collection("members").get();
+      return snap.docs.filter((d) => {
+        if (d.id === targetUid) return false;
+        const m = d.data() || {};
+        return !m.softDeleted && m.active !== false && m.accountStatus === "ACTIVE" && m.role === "COMPANY_ADMIN";
+      }).length;
+    };
+
     if (action === "UPDATE_USER") {
       const nextRole = VALID_MEMBER_ROLES.has(payload.role) ? payload.role : target.role;
       const roleChanged = nextRole !== target.role;
-      const nextPerms = Array.isArray(payload.permissions) && payload.permissions.length
-        ? payload.permissions
-        : (roleChanged ? roleDefaultPermissions(nextRole) : target.permissions);
+      const nextStatus = VALID_ACCOUNT_STATUSES.has(payload.accountStatus) && payload.accountStatus !== "DELETED"
+        ? payload.accountStatus
+        : (target.accountStatus || "ACTIVE");
+      const nextActive = nextStatus === "ACTIVE";
       const nextName = String(payload.displayName || target.displayName || "").trim().slice(0, 80);
-      await targetRef.update({
-        displayName: nextName || target.displayName,
+      if (nextName.length < 2) {
+        return res.status(400).json({ error: "Full Name is required (min 2 chars)." });
+      }
+
+      if (target.role === "COMPANY_ADMIN" && target.active !== false && !target.softDeleted) {
+        if (nextRole !== "COMPANY_ADMIN" || !nextActive) {
+          const otherAdmins = await countOtherActiveAdmins();
+          if (otherAdmins === 0) {
+            return res.status(409).json({ error: "Cannot downgrade or deactivate the last active Company Admin." });
+          }
+        }
+      }
+      if (targetUid === company.ownerId && !nextActive) {
+        return res.status(403).json({ error: "Primary Company Owner account cannot be deactivated." });
+      }
+
+      let nextEmpId = target.employeeId || "";
+      if (payload.employeeId !== undefined) {
+        const candidateEmpId = normalizeEmployeeId(payload.employeeId);
+        if (!candidateEmpId) {
+          return res.status(400).json({ error: "Employee ID cannot be empty." });
+        }
+        if (candidateEmpId !== normalizeEmployeeId(target.employeeId)) {
+          const dupSnap = await db.collectionGroup("members").where("employeeId", "==", candidateEmpId).limit(2).get();
+          const hasOther = dupSnap.docs.some((d) => d.ref.path !== targetRef.path);
+          if (hasOther) {
+            return res.status(409).json({ error: `Employee ID ${candidateEmpId} is already assigned.` });
+          }
+        }
+        nextEmpId = candidateEmpId;
+      }
+
+      let nextUsername = target.username || null;
+      if (payload.username !== undefined) {
+        const rawUn = String(payload.username || "").trim();
+        if (!isValidUsernameFormat(rawUn)) {
+          return res.status(400).json({ error: "Username must be 3–40 characters (letters, digits, dot, underscore, dash)." });
+        }
+        const normUn = normalizeUsername(rawUn);
+        if (normUn && normUn !== normalizeUsername(target.username)) {
+          const dupUserSnap = await companyRef.collection("members").where("username", "==", normUn).limit(5).get();
+          const hasOther = dupUserSnap.docs.some((d) => d.id !== targetUid && !(d.data() || {}).softDeleted);
+          if (hasOther) {
+            return res.status(409).json({ error: `Username '${normUn}' is already used in this company.` });
+          }
+        }
+        nextUsername = normUn || null;
+      }
+
+      const nextPerms = Array.isArray(payload.permissions) && payload.permissions.length
+        ? payload.permissions.slice(0, 20)
+        : (roleChanged ? roleDefaultPermissions(nextRole) : (target.permissions || roleDefaultPermissions(nextRole)));
+
+      const updateFields = {
+        displayName: nextName,
+        employeeId: nextEmpId || target.employeeId || null,
+        username: nextUsername || admin.firestore.FieldValue.delete(),
+        email: payload.email !== undefined ? (String(payload.email || "").trim().toLowerCase().slice(0, 120) || admin.firestore.FieldValue.delete()) : (target.email || admin.firestore.FieldValue.delete()),
+        mobile: payload.mobile !== undefined ? (String(payload.mobile || "").trim().slice(0, 32) || admin.firestore.FieldValue.delete()) : (target.mobile || admin.firestore.FieldValue.delete()),
+        designation: payload.designation !== undefined ? (String(payload.designation || "").trim().slice(0, 80) || admin.firestore.FieldValue.delete()) : (target.designation || admin.firestore.FieldValue.delete()),
+        department: payload.department !== undefined ? (String(payload.department || "").trim().slice(0, 80) || admin.firestore.FieldValue.delete()) : (target.department || admin.firestore.FieldValue.delete()),
         role: nextRole,
+        accountStatus: nextStatus,
+        active: nextActive,
         permissions: nextPerms,
         assignedModules: Array.isArray(payload.assignedModules) ? payload.assignedModules.slice(0, 30) : (target.assignedModules || []),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (!nextActive && targetUid !== decoded.uid) {
+        updateFields.activeSessionId = `revoked_${crypto.randomBytes(6).toString("hex")}`;
+        updateFields.sessionExpiresAtEpochMs = 0;
+      }
+      await targetRef.update(updateFields);
+      const actType = roleChanged ? "ROLE_CHANGED" : "USER_EDITED";
+      const summary = `${roleChanged ? `Role changed ${target.role} -> ${nextRole} for` : "Updated user details for"} ${nextName} (${nextEmpId || targetUid})`;
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: nextEmpId || "",
+        displayName: nextName,
+        eventType: actType,
+        success: true,
+        detail: summary,
+        actorUid: decoded.uid,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       await companyRef.collection("auditLogs").add({
         companyId,
         actorUid: decoded.uid,
         actorName: actorMember?.displayName || decoded.uid,
-        action: roleChanged ? "ROLE_CHANGED" : "USER_UPDATED",
+        action: actType,
         entityType: "CompanyMember",
         entityId: targetUid,
         previousValue: target.role,
         newValue: nextRole,
-        summary: `${roleChanged ? `Role changed ${target.role} -> ${nextRole}` : "Updated user profile"} for ${nextName || target.displayName} (${target.employeeId || targetUid})`,
+        summary,
         memberUids: baseMembers,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      return res.status(200).json({ updated: true });
+      return res.status(200).json({ updated: true, employeeId: nextEmpId, role: nextRole });
     }
 
     if (action === "SET_PIN" || action === "RESET_PIN") {
@@ -976,6 +1255,57 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
       return res.status(200).json({ updated: true, eventType });
     }
 
+    if (action === "SET_PASSWORD" || action === "RESET_PASSWORD") {
+      const rawPassword = typeof payload.password === "string" ? payload.password : "";
+      const confirmPassword = typeof payload.confirmPassword === "string" ? payload.confirmPassword : "";
+      if (!isValidPasswordFormat(rawPassword)) {
+        return res.status(400).json({ error: "Password must be 6–64 characters." });
+      }
+      if (rawPassword !== confirmPassword) {
+        return res.status(400).json({ error: "Password and Confirm Password do not match." });
+      }
+      const cred = generatePasswordCredential(rawPassword);
+      const hadPwd = Boolean(target.passwordHash);
+      const eventType = hadPwd ? "PASSWORD_RESET" : "PASSWORD_SET";
+      const pwdUpdates = {
+        passwordSalt: cred.salt,
+        passwordHash: cred.hash,
+        failedPinAttempts: 0,
+        lockedUntilEpochMs: admin.firestore.FieldValue.delete(),
+        forcePasswordChange: Boolean(payload.forcePasswordChange),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (hadPwd && targetUid !== decoded.uid && target.activeSessionId) {
+        pwdUpdates.activeSessionId = `revoked_${crypto.randomBytes(6).toString("hex")}`;
+        pwdUpdates.sessionExpiresAtEpochMs = 0;
+      }
+      await targetRef.update(pwdUpdates);
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: target.employeeId || "",
+        displayName: target.displayName || "Employee",
+        eventType,
+        success: true,
+        detail: `Admin ${hadPwd ? "reset" : "set"} individual password for ${target.displayName || targetUid}`,
+        actorUid: decoded.uid,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: eventType,
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary: `Admin ${hadPwd ? "reset" : "set"} individual password for ${target.displayName || targetUid} (${target.employeeId || targetUid})`,
+        memberUids: baseMembers,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ updated: true, eventType });
+    }
+
     if (action === "UNLOCK_ACCOUNT") {
       await targetRef.update({
         failedPinAttempts: 0,
@@ -989,7 +1319,7 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         displayName: target.displayName || "Employee",
         eventType: "PIN_UNLOCKED",
         success: true,
-        detail: `Admin unlocked PIN lockout for ${target.displayName || targetUid}`,
+        detail: `Admin unlocked lockout for ${target.displayName || targetUid}`,
         actorUid: decoded.uid,
         memberUids: baseMembers,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -1009,13 +1339,24 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
     }
 
     if (action === "SET_ACCOUNT_STATUS") {
-      const nextStatus = VALID_ACCOUNT_STATUSES.has(payload.accountStatus) ? payload.accountStatus : "ACTIVE";
+      const nextStatus = VALID_ACCOUNT_STATUSES.has(payload.accountStatus) && payload.accountStatus !== "DELETED"
+        ? payload.accountStatus
+        : "ACTIVE";
       const nextActive = nextStatus === "ACTIVE";
+      if (!nextActive && targetUid === company.ownerId) {
+        return res.status(403).json({ error: "Primary Company Owner account cannot be deactivated." });
+      }
+      if (!nextActive && target.role === "COMPANY_ADMIN" && target.active !== false && !target.softDeleted) {
+        const otherAdmins = await countOtherActiveAdmins();
+        if (otherAdmins === 0) {
+          return res.status(409).json({ error: "Cannot deactivate the last active Company Admin." });
+        }
+      }
       await targetRef.update({
         accountStatus: nextStatus,
         active: nextActive,
-        activeSessionId: nextActive ? target.activeSessionId || null : null,
-        sessionExpiresAtEpochMs: nextActive ? target.sessionExpiresAtEpochMs || null : null,
+        activeSessionId: nextActive ? target.activeSessionId || null : `revoked_${crypto.randomBytes(6).toString("hex")}`,
+        sessionExpiresAtEpochMs: nextActive ? target.sessionExpiresAtEpochMs || null : 0,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       const actName = nextActive ? "USER_ACTIVATED" : "USER_DEACTIVATED";
@@ -1043,6 +1384,63 @@ exports.manageMemberSecurity = onRequest({ cors: false }, async (req, res) => {
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       return res.status(200).json({ updated: true, accountStatus: nextStatus });
+    }
+
+    if (action === "DELETE_USER") {
+      if (targetUid === decoded.uid) {
+        return res.status(400).json({ error: "You cannot delete your own account." });
+      }
+      if (targetUid === company.ownerId) {
+        return res.status(403).json({ error: "Primary Company Owner account cannot be deleted." });
+      }
+      if (target.role === "COMPANY_ADMIN" && target.active !== false && !target.softDeleted) {
+        const otherAdmins = await countOtherActiveAdmins();
+        if (otherAdmins === 0) {
+          return res.status(409).json({ error: "Cannot delete the last active Company Admin." });
+        }
+      }
+      const deletedAt = Date.now();
+      const remainingMemberUids = baseMembers.filter((id) => id !== targetUid);
+      await targetRef.update({
+        active: false,
+        accountStatus: "DELETED",
+        softDeleted: true,
+        deletedAtEpochMs: deletedAt,
+        deletedByUid: decoded.uid,
+        activeSessionId: `revoked_${crypto.randomBytes(6).toString("hex")}`,
+        sessionExpiresAtEpochMs: 0,
+        memberUids: remainingMemberUids,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.update({
+        memberUids: admin.firestore.FieldValue.arrayRemove(targetUid),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      const summary = `Soft-deleted user ${target.displayName || targetUid} (${target.employeeId || targetUid}, ${target.role}); active sessions revoked and historical business records preserved`;
+      await companyRef.collection("staffSecurityEvents").add({
+        companyId,
+        memberUid: targetUid,
+        employeeId: target.employeeId || "",
+        displayName: target.displayName || "Employee",
+        eventType: "USER_DELETED",
+        success: true,
+        detail: summary,
+        actorUid: decoded.uid,
+        memberUids: remainingMemberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await companyRef.collection("auditLogs").add({
+        companyId,
+        actorUid: decoded.uid,
+        actorName: actorMember?.displayName || decoded.uid,
+        action: "USER_DELETED",
+        entityType: "CompanyMember",
+        entityId: targetUid,
+        summary,
+        memberUids: remainingMemberUids,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ deleted: true, softDeleted: true, memberUid: targetUid });
     }
 
     return res.status(400).json({ error: `Unsupported action: ${action}` });

@@ -167,6 +167,7 @@ object OfflineWorkspaceCodec {
                 put("companyId", m.companyId)
                 put("userId", m.userId)
                 putOpt("email", m.email)
+                putOpt("username", m.username)
                 put("displayName", m.displayName)
                 put("role", m.role)
                 put("permissions", JSONArray(m.permissions))
@@ -181,6 +182,8 @@ object OfflineWorkspaceCodec {
                 putOpt("secondaryVehicleId", m.secondaryVehicleId)
                 put("accountStatus", m.accountStatus)
                 put("forcePinChange", m.forcePinChange)
+                put("forcePasswordChange", m.forcePasswordChange)
+                put("softDeleted", m.softDeleted)
             })
         }
         return arr.toString()
@@ -199,6 +202,7 @@ object OfflineWorkspaceCodec {
                             companyId = o.optString("companyId"),
                             userId = o.optString("userId"),
                             email = o.optStringOrNull("email"),
+                            username = o.optStringOrNull("username"),
                             displayName = o.optString("displayName"),
                             role = o.optString("role", CompanyRole.STAFF.name),
                             permissions = o.optJSONArray("permissions")?.toStringList().orEmpty(),
@@ -212,7 +216,9 @@ object OfflineWorkspaceCodec {
                             primaryVehicleId = o.optStringOrNull("primaryVehicleId"),
                             secondaryVehicleId = o.optStringOrNull("secondaryVehicleId"),
                             accountStatus = o.optString("accountStatus", StaffAccountStatus.ACTIVE.name),
-                            forcePinChange = o.optBoolean("forcePinChange", false)
+                            forcePinChange = o.optBoolean("forcePinChange", false),
+                            forcePasswordChange = o.optBoolean("forcePasswordChange", false),
+                            softDeleted = o.optBoolean("softDeleted", false)
                         )
                     )
                 }

@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.i18n.LocalStockoraStrings
+import com.example.domain.logic.PasswordStatus
 import com.example.domain.logic.PinSecurity
 import com.example.domain.logic.PinStatus
 import com.example.domain.model.*
@@ -43,11 +44,14 @@ fun WorkspaceSettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onSaveCompanyCustomization: (CompanyDoc) -> Unit,
     onSaveMember: (CompanyMemberDoc) -> Unit,
-    onSaveStaffSecurity: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean) -> Unit = { m, _, _ -> onSaveMember(m) },
+    onSaveStaffSecurity: (CompanyMemberDoc, newRawPin: String?, forcePinChange: Boolean, newRawPassword: String?, forcePasswordChange: Boolean) -> Unit = { m, _, _, _, _ -> onSaveMember(m) },
     onUnlockOrRevokeSession: (CompanyMemberDoc, unlockPin: Boolean, revokeSession: Boolean) -> Unit = { _, _, _ -> },
     onToggleMemberStatus: (CompanyMemberDoc, makeActive: Boolean) -> Unit = { _, _ -> },
     onMigrateLegacyIds: () -> Unit = {},
     onChangeOwnPin: (CompanyMemberDoc, currentPin: String?, newPin: String) -> Unit = { _, _, _ -> },
+    onSetOrResetPassword: (CompanyMemberDoc, String, Boolean) -> Unit = { _, _, _ -> },
+    onChangeOwnPassword: (CompanyMemberDoc, String?, String) -> Unit = { _, _, _ -> },
+    onDeleteMember: (CompanyMemberDoc) -> Unit = {},
     onSetMemberPin: (CompanyMemberDoc, String, String?, List<String>) -> Unit = { _, _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
     onOpenAttendanceDashboard: () -> Unit = {},
@@ -81,9 +85,10 @@ fun WorkspaceSettingsScreen(
     val canViewAuditHistory = isAdmin || snapshot.isViewOnlyOwner
     val currentUid = snapshot.userProfile?.userId
     val nowMs = System.currentTimeMillis()
-    val legacyMissingIdCount = remember(snapshot.members) {
+    val visibleMembers = snapshot.nonDeletedMembers
+    val legacyMissingIdCount = remember(visibleMembers) {
         val seen = HashSet<String>()
-        snapshot.members.count { m ->
+        visibleMembers.count { m ->
             val norm = PinSecurity.normalizeEmployeeId(m.employeeId)
             norm.isBlank() || !seen.add(norm)
         }
@@ -92,7 +97,11 @@ fun WorkspaceSettingsScreen(
     var showCustomizeCenter by remember { mutableStateOf(false) }
     var editingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var pinDialogMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var passwordDialogMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var viewingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var deletingMember by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var changingOwnPinFor by remember { mutableStateOf<CompanyMemberDoc?>(null) }
+    var changingOwnPasswordFor by remember { mutableStateOf<CompanyMemberDoc?>(null) }
     var showAuditModal by remember { mutableStateOf(false) }
     var showSuperAdminModal by remember { mutableStateOf(false) }
 
@@ -314,7 +323,7 @@ fun WorkspaceSettingsScreen(
                     if (isAdmin || isOwnerOrSupervisor) {
                         SectionHeader(
                             title = "Users & Role Security",
-                            subtitle = "${snapshot.members.size} user(s) • ${snapshot.members.count { PinSecurity.getPinStatus(it, nowMs) == PinStatus.PIN_SET }} PIN set",
+                            subtitle = "${visibleMembers.size} user(s) • ${visibleMembers.count { PinSecurity.getPinStatus(it, nowMs) == PinStatus.PIN_SET }} PIN • ${visibleMembers.count { PinSecurity.getPasswordStatus(it, nowMs) == PasswordStatus.PASSWORD_SET }} Password",
                             actionLabel = if (isAdmin) "+ Add User" else null,
                             onAction = if (isAdmin) {
                                 {
@@ -327,6 +336,33 @@ fun WorkspaceSettingsScreen(
                             } else null
                         )
 
+                        if (isAdmin) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    Triple(CompanyRole.COMPANY_ADMIN, "Create Admin", "settings_create_admin_button"),
+                                    Triple(CompanyRole.COMPANY_OWNER, "Create Owner", "settings_create_owner_button"),
+                                    Triple(CompanyRole.SUPERVISOR, "Create Supervisor", "settings_create_supervisor_button"),
+                                    Triple(CompanyRole.STAFF, "Create Staff", "settings_create_staff_button")
+                                ).forEach { (role, label, tag) ->
+                                    FilledTonalButton(
+                                        onClick = {
+                                            editingMember = CompanyMemberDoc(
+                                                companyId = company.id,
+                                                role = role.name,
+                                                permissions = Permission.defaultsFor(role)
+                                            )
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag(tag)
+                                    ) {
+                                        Text(label)
+                                    }
+                                }
+                            }
+                        }
+
                         if (isAdmin && legacyMissingIdCount > 0) {
                             OutlinedButton(
                                 onClick = onMigrateLegacyIds,
@@ -338,10 +374,13 @@ fun WorkspaceSettingsScreen(
                             }
                         }
 
-                        snapshot.members.forEach { member ->
+                        visibleMembers.forEach { member ->
                             val pinStatus = PinSecurity.getPinStatus(member, nowMs)
+                            val pwdStatus = PinSecurity.getPasswordStatus(member, nowMs)
                             val isActive = member.isCurrentlyActive()
                             val roleLabel = CompanyRole.fromRaw(member.role).label
+                            val deactivateCheck = PinSecurity.canDeactivateOrDeleteMember(company, snapshot.members, member, currentUid.orEmpty(), isDeletion = false)
+                            val deleteCheck = PinSecurity.canDeactivateOrDeleteMember(company, snapshot.members, member, currentUid.orEmpty(), isDeletion = true)
                             Surface(
                                 shape = MaterialTheme.shapes.small,
                                 color = MaterialTheme.colorScheme.surface,
@@ -363,12 +402,18 @@ fun WorkspaceSettingsScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "$roleLabel | ${pinStatus.label} | ${if (isActive) "ACTIVE" else "INACTIVE"}",
+                                                text = listOfNotNull(
+                                                    roleLabel,
+                                                    member.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                                                    pinStatus.label,
+                                                    pwdStatus.label,
+                                                    if (isActive) "ACTIVE" else StaffAccountStatus.fromRaw(member.accountStatus).label
+                                                ).joinToString(" | "),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             StatusPill(
                                                 text = pinStatus.label,
                                                 containerColor = when (pinStatus) {
@@ -382,30 +427,54 @@ fun WorkspaceSettingsScreen(
                                                     PinStatus.PIN_SET -> stockoraSuccessColor()
                                                 }
                                             )
+                                            StatusPill(
+                                                text = pwdStatus.label,
+                                                containerColor = when (pwdStatus) {
+                                                    PasswordStatus.LOCKED -> stockoraDangerBg()
+                                                    PasswordStatus.NO_PASSWORD -> stockoraWarningBg()
+                                                    PasswordStatus.PASSWORD_SET -> stockoraSuccessBg()
+                                                },
+                                                contentColor = when (pwdStatus) {
+                                                    PasswordStatus.LOCKED -> stockoraDangerColor()
+                                                    PasswordStatus.NO_PASSWORD -> stockoraWarningColor()
+                                                    PasswordStatus.PASSWORD_SET -> stockoraSuccessColor()
+                                                }
+                                            )
                                         }
                                     }
-                                    if (isAdmin) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            TextButton(onClick = { pinDialogMember = member }) {
-                                                Text(if (pinStatus == PinStatus.NO_PIN) "Create PIN" else "Reset PIN")
-                                            }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        TextButton(onClick = { viewingMember = member }) {
+                                            Text("View")
+                                        }
+                                        if (isAdmin) {
                                             TextButton(onClick = { editingMember = member }) {
-                                                Text("Edit User")
+                                                Text("Edit")
+                                            }
+                                            TextButton(onClick = { pinDialogMember = member }) {
+                                                Text(if (pinStatus == PinStatus.NO_PIN) "Set PIN" else "Reset PIN")
+                                            }
+                                            TextButton(onClick = { passwordDialogMember = member }) {
+                                                Text(if (pwdStatus == PasswordStatus.NO_PASSWORD) "Set Password" else "Reset Password")
                                             }
                                             if (pinStatus == PinStatus.LOCKED || member.failedPinAttempts > 0) {
                                                 TextButton(onClick = { onUnlockOrRevokeSession(member, true, false) }) {
                                                     Text("Unlock", color = stockoraHighlightTextColor())
                                                 }
                                             }
-                                            if (member.userId != currentUid) {
+                                            if (!isActive || deactivateCheck.allowed) {
                                                 TextButton(onClick = { onToggleMemberStatus(member, !isActive) }) {
                                                     Text(
                                                         if (isActive) "Deactivate" else "Activate",
                                                         color = if (isActive) stockoraDangerColor() else stockoraSuccessColor()
                                                     )
+                                                }
+                                            }
+                                            if (deleteCheck.allowed) {
+                                                TextButton(onClick = { deletingMember = member }) {
+                                                    Text("Delete", color = stockoraDangerColor())
                                                 }
                                             }
                                         }
@@ -415,13 +484,23 @@ fun WorkspaceSettingsScreen(
                         }
 
                         snapshot.activeMember?.let { me ->
-                            OutlinedButton(
-                                onClick = { changingOwnPinFor = me },
-                                modifier = Modifier.fillMaxWidth().testTag("settings_change_own_pin_button")
-                            ) {
-                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Change My PIN")
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { changingOwnPinFor = me },
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_change_own_pin_button")
+                                ) {
+                                    Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Change My PIN")
+                                }
+                                OutlinedButton(
+                                    onClick = { changingOwnPasswordFor = me },
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("settings_change_own_password_button")
+                                ) {
+                                    Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Change My Password")
+                                }
                             }
                         }
                         if (snapshot.canViewAllStaffSelfies && snapshot.isModuleEnabled(SaasModule.STAFF_ATTENDANCE)) {
@@ -440,25 +519,31 @@ fun WorkspaceSettingsScreen(
                             Text("Manage Users, Roles & Login History")
                         }
                     } else {
-                        // Staff / Operational Member scoped view (cannot access Admin user management)
                         SectionHeader(
-                            title = "My Account & PIN Security",
+                            title = "My Account & Security",
                             subtitle = "Operational Role: ${snapshot.activeRole.label}"
                         )
                         snapshot.activeMember?.let { me ->
                             val myPinStatus = PinSecurity.getPinStatus(me, nowMs)
+                            val myPwdStatus = PinSecurity.getPasswordStatus(me, nowMs)
                             Text(
-                                text = "${me.displayName} | ${me.employeeId ?: "No Employee ID"} | ${myPinStatus.label}",
+                                text = "${me.displayName} | ${me.employeeId ?: "No Employee ID"} | ${myPinStatus.label} | ${myPwdStatus.label}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            Button(
-                                onClick = { changingOwnPinFor = me },
-                                modifier = Modifier.fillMaxWidth().testTag("staff_change_own_pin_button")
-                            ) {
-                                Icon(Icons.Default.Pin, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Change My PIN")
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { changingOwnPinFor = me },
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("staff_change_own_pin_button")
+                                ) {
+                                    Text("Change My PIN")
+                                }
+                                OutlinedButton(
+                                    onClick = { changingOwnPasswordFor = me },
+                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("staff_change_own_password_button")
+                                ) {
+                                    Text("Change My Password")
+                                }
                             }
                         }
                         OutlinedButton(
@@ -548,9 +633,9 @@ fun WorkspaceSettingsScreen(
             shifts = snapshot.shiftConfigs,
             vehicles = snapshot.vehicles,
             onDismiss = { editingMember = null },
-            onSave = { updated, rawPin, forceChange ->
+            onSave = { updated, rawPin, forcePin, rawPwd, forcePwd ->
                 editingMember = null
-                onSaveStaffSecurity(updated, rawPin, forceChange)
+                onSaveStaffSecurity(updated, rawPin, forcePin, rawPwd, forcePwd)
             },
             onShowMessage = onShowMessage
         )
@@ -561,8 +646,37 @@ fun WorkspaceSettingsScreen(
             member = target,
             onDismiss = { pinDialogMember = null },
             onSavePin = { newPin, forceChange ->
-                onSaveStaffSecurity(target, newPin, forceChange)
+                onSaveStaffSecurity(target, newPin, forceChange, null, false)
                 pinDialogMember = null
+            }
+        )
+    }
+
+    passwordDialogMember?.let { target ->
+        AdminPasswordSetResetDialog(
+            member = target,
+            onDismiss = { passwordDialogMember = null },
+            onSavePassword = { newPwd, forceChange ->
+                onSetOrResetPassword(target, newPwd, forceChange)
+                passwordDialogMember = null
+            }
+        )
+    }
+
+    viewingMember?.let { target ->
+        UserDetailViewDialog(
+            member = target,
+            onDismiss = { viewingMember = null }
+        )
+    }
+
+    deletingMember?.let { target ->
+        DeleteUserConfirmDialog(
+            member = target,
+            onDismiss = { deletingMember = null },
+            onConfirmDelete = {
+                onDeleteMember(target)
+                deletingMember = null
             }
         )
     }
@@ -573,6 +687,15 @@ fun WorkspaceSettingsScreen(
             isForced = false,
             onDismiss = { changingOwnPinFor = null },
             onChangePin = { cur, next -> onChangeOwnPin(me, cur, next) }
+        )
+    }
+
+    changingOwnPasswordFor?.let { me ->
+        ForcePasswordChangeDialog(
+            member = me,
+            isForced = false,
+            onDismiss = { changingOwnPasswordFor = null },
+            onChangePassword = { cur, next -> onChangeOwnPassword(me, cur, next) }
         )
     }
 

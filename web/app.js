@@ -185,7 +185,12 @@ function canViewAuditLogs() {
 
 function isAdminUser() {
   if (!activeCompany || !currentUser) return false;
-  if (currentMember) return currentMember.role === "COMPANY_ADMIN" && currentMember.active !== false;
+  if (currentMember) {
+    return currentMember.role === "COMPANY_ADMIN" &&
+      currentMember.active !== false &&
+      currentMember.softDeleted !== true &&
+      (!currentMember.accountStatus || currentMember.accountStatus === "ACTIVE");
+  }
   return activeCompany.ownerId === currentUser.uid;
 }
 
@@ -241,6 +246,46 @@ function computePinStatus(member, nowMs = Date.now()) {
   if (member?.lockedUntilEpochMs && Number(member.lockedUntilEpochMs) > nowMs) return "LOCKED";
   if (member?.pinHash) return "PIN SET";
   return "NO PIN";
+}
+
+function computePasswordStatus(member, nowMs = Date.now()) {
+  if (member?.lockedUntilEpochMs && Number(member.lockedUntilEpochMs) > nowMs) return "LOCKED";
+  if (member?.passwordHash) return "PASSWORD SET";
+  return "NO PASSWORD";
+}
+
+function isDeletedMember(member) {
+  return Boolean(member?.softDeleted || member?.accountStatus === "DELETED");
+}
+
+function isMemberActiveNow(member) {
+  return Boolean(
+    member &&
+    !isDeletedMember(member) &&
+    member.active !== false &&
+    (!member.accountStatus || member.accountStatus === "ACTIVE")
+  );
+}
+
+function canDeactivateOrDeleteWebMember(targetMember, isDeletion) {
+  if (!activeCompany || !targetMember) return { allowed: false, reason: "Missing member context." };
+  const targetUid = targetMember.userId || targetMember.id;
+  if (isDeletedMember(targetMember)) return { allowed: false, reason: "User is already deleted." };
+  if (isDeletion && currentUser?.uid && targetUid === currentUser.uid) {
+    return { allowed: false, reason: "You cannot delete your own account." };
+  }
+  if (activeCompany.ownerId && targetUid === activeCompany.ownerId) {
+    return { allowed: false, reason: "Primary Company Owner cannot be deleted or deactivated." };
+  }
+  if (targetMember.role === "COMPANY_ADMIN" && isMemberActiveNow(targetMember)) {
+    const otherActiveAdmins = (state.members || []).filter((m) =>
+      (m.userId || m.id) !== targetUid && m.role === "COMPANY_ADMIN" && isMemberActiveNow(m)
+    ).length;
+    if (otherActiveAdmins === 0) {
+      return { allowed: false, reason: "Cannot delete or deactivate the last active Company Admin." };
+    }
+  }
+  return { allowed: true, reason: "" };
 }
 
 function generateGlobalEmployeeIdCandidate() {
@@ -595,13 +640,15 @@ async function attachCompanyRealtime(company) {
     renderUsersAndRoleSecurity();
     const pinSess = getWebPinSession(currentUser?.uid);
     if (pinSess) {
+      const sid = String(currentMember.activeSessionId || "");
+      const deleted = isDeletedMember(currentMember);
       const deactivated = currentMember.active === false || (currentMember.accountStatus && currentMember.accountStatus !== "ACTIVE");
       const expired = currentMember.sessionExpiresAtEpochMs && Date.now() > Number(currentMember.sessionExpiresAtEpochMs);
-      const revoked = (currentMember.activeSessionId === null || currentMember.activeSessionId === "") && Boolean(currentMember.lastLoginEpochMs);
-      if (deactivated) {
-        performWebLogout("Your account has been deactivated by an Administrator.");
+      const revoked = (sid === "" || sid.startsWith("revoked_")) && Boolean(currentMember.lastLoginEpochMs);
+      if (deleted || deactivated) {
+        performWebLogout("Your account access has been revoked or deactivated by an Administrator.");
       } else if (expired || revoked) {
-        performWebLogout("Your PIN session expired or was revoked. Please sign in again.");
+        performWebLogout("Your session expired or was revoked. Please sign in again.");
       }
     }
   }, () => {});
@@ -1084,6 +1131,27 @@ function renderDevicesAndSecurity() {
 }
 
 // --- SETTINGS -> USERS & ROLE SECURITY ---
+const WEB_PERMISSION_OPTIONS = [
+  { val: "VIEW", label: "View" },
+  { val: "CREATE", label: "Create" },
+  { val: "EDIT", label: "Edit" },
+  { val: "DELETE", label: "Delete" },
+  { val: "APPROVE", label: "Approve" },
+  { val: "EXPORT", label: "Export" },
+  { val: "PRINT", label: "Print" },
+  { val: "SETTINGS", label: "Settings" },
+];
+
+function defaultWebPermsForRole(role) {
+  switch (role) {
+    case "COMPANY_OWNER": return ["VIEW", "EXPORT"];
+    case "COMPANY_ADMIN": return WEB_PERMISSION_OPTIONS.map((p) => p.val);
+    case "MANAGER": return ["VIEW", "CREATE", "EDIT", "APPROVE", "EXPORT", "PRINT"];
+    case "SUPERVISOR": return ["VIEW", "EXPORT", "PRINT"];
+    default: return ["VIEW", "CREATE"];
+  }
+}
+
 function renderUsersAndRoleSecurity() {
   const tbody = el("usersSecurityTbody");
   if (!tbody || !activeCompany) return;
@@ -1094,12 +1162,16 @@ function renderUsersAndRoleSecurity() {
   const staffOnly = isStaffRole();
   const canSeeAll = admin || owner || supervisor;
 
-  el("addUserSecurityBtn")?.classList.toggle("hidden", !admin);
+  ["addUserSecurityBtn", "createAdminBtn", "createOwnerBtn", "createSupervisorBtn", "createStaffBtn"].forEach((id) => {
+    el(id)?.classList.toggle("hidden", !admin);
+  });
   el("adminAuditHistoryCard")?.classList.toggle("hidden", !canViewAuditLogs());
   el("changeOwnPinBtn")?.classList.toggle("hidden", !currentMember);
+  el("changeOwnPasswordBtn")?.classList.toggle("hidden", !currentMember);
 
+  const nonDeleted = (state.members || []).filter((m) => !isDeletedMember(m));
   const seenIds = new Set();
-  const legacyIssues = (state.members || []).filter((m) => {
+  const legacyIssues = nonDeleted.filter((m) => {
     const eid = String(m.employeeId || "").trim().toUpperCase();
     if (!eid || seenIds.has(eid)) return true;
     seenIds.add(eid);
@@ -1114,13 +1186,13 @@ function renderUsersAndRoleSecurity() {
   const roleBanner = el("usersSecurityRoleBanner");
   if (roleBanner) {
     if (owner) {
-      roleBanner.textContent = "Company Owner (View-Only): View company team roles, PIN status, login history, and audit trail. User/PIN changes require Company Admin.";
+      roleBanner.textContent = "Company Owner (View-Only): View company team roles, PIN & Password status, login history, and audit trail. User/credential changes require Company Admin.";
       roleBanner.classList.remove("hidden");
     } else if (supervisor) {
-      roleBanner.textContent = "Supervisor (View-Only): View assigned directory and login events. Creating users or changing another user's PIN is disabled.";
+      roleBanner.textContent = "Supervisor (View-Only): View assigned directory and login events. Creating users or changing another user's credentials is disabled.";
       roleBanner.classList.remove("hidden");
     } else if (staffOnly) {
-      roleBanner.textContent = "Staff Security Scope: Showing your own Employee ID, PIN status, and personal login history.";
+      roleBanner.textContent = "Staff Security Scope: Showing your own Employee ID, PIN & Password status, and personal login history.";
       roleBanner.classList.remove("hidden");
     } else {
       roleBanner.classList.add("hidden");
@@ -1128,11 +1200,23 @@ function renderUsersAndRoleSecurity() {
   }
 
   const nowMs = Date.now();
-  const visibleMembers = canSeeAll
-    ? (state.members || [])
-    : (state.members || []).filter((m) => (m.userId || m.id) === currentUser?.uid);
+  const q = (el("usersSearchInput")?.value || "").trim().toLowerCase();
+  const statusFilter = el("usersStatusFilter")?.value || "NON_DELETED";
+  const basePool = statusFilter === "DELETED" ? (state.members || []) : nonDeleted;
+  const scopedPool = canSeeAll ? basePool : basePool.filter((m) => (m.userId || m.id) === currentUser?.uid);
+  const filtered = scopedPool.filter((m) => {
+    const st = m.softDeleted ? "DELETED" : (m.active === false ? (m.accountStatus || "INACTIVE") : (m.accountStatus || "ACTIVE"));
+    if (statusFilter === "ACTIVE" && !isMemberActiveNow(m)) return false;
+    if (statusFilter === "INACTIVE" && st !== "INACTIVE") return false;
+    if (statusFilter === "SUSPENDED" && st !== "SUSPENDED") return false;
+    if (statusFilter === "DELETED" && !isDeletedMember(m)) return false;
+    if (!q) return true;
+    return [m.displayName, m.employeeId, m.username, m.role, m.department, m.email].some((v) =>
+      String(v || "").toLowerCase().includes(q)
+    );
+  });
 
-  const sortedMembers = [...visibleMembers].sort((a, b) =>
+  const sortedMembers = [...filtered].sort((a, b) =>
     String(a.displayName || "").localeCompare(String(b.displayName || ""))
   );
 
@@ -1140,60 +1224,91 @@ function renderUsersAndRoleSecurity() {
     ? sortedMembers.map((m) => {
       const uid = m.userId || m.id;
       const pinStatus = computePinStatus(m, nowMs);
-      const pinBadgeClass = pinStatus === "PIN SET"
-        ? "pill-success"
-        : (pinStatus === "LOCKED" ? "pill-warning" : "pill-indigo");
-      const active = m.active !== false && (!m.accountStatus || m.accountStatus === "ACTIVE");
-      const statusText = active ? "ACTIVE" : (m.accountStatus || "INACTIVE");
+      const pwdStatus = computePasswordStatus(m, nowMs);
+      const pinBadgeClass = pinStatus === "PIN SET" ? "pill-success" : (pinStatus === "LOCKED" ? "pill-warning" : "pill-indigo");
+      const pwdBadgeClass = pwdStatus === "PASSWORD SET" ? "pill-success" : (pwdStatus === "LOCKED" ? "pill-warning" : "pill-indigo");
+      const deleted = isDeletedMember(m);
+      const active = isMemberActiveNow(m);
+      const statusText = deleted ? "DELETED" : (active ? "ACTIVE" : (m.accountStatus || "INACTIVE"));
       const statusBadgeClass = active ? "pill-success" : "pill-warning";
       const roleLabel = String(m.role || "STAFF").replace("COMPANY_", "");
       const empIdText = m.employeeId ? escapeHtml(m.employeeId) : "<span class=\"muted\">UNASSIGNED</span>";
+      const usernameText = m.username ? `@${escapeHtml(m.username)}` : "<span class=\"muted\">—</span>";
 
-      const actionButtons = [];
-      if (admin) {
+      const actionButtons = [
+        `<button type="button" class="btn btn-ghost btn-sm sec-view-btn" data-uid="${escapeHtml(uid)}">View</button>`,
+      ];
+      if (admin && !deleted) {
         actionButtons.push(
-          `<button type="button" class="btn btn-cyan btn-sm sec-pin-btn" data-uid="${escapeHtml(uid)}">${pinStatus === "NO PIN" ? "Create PIN" : "Reset PIN"}</button>`
+          `<button type="button" class="btn btn-ghost btn-sm sec-edit-btn" data-uid="${escapeHtml(uid)}">Edit</button>`,
+          `<button type="button" class="btn btn-cyan btn-sm sec-pin-btn" data-uid="${escapeHtml(uid)}">${pinStatus === "NO PIN" ? "Set PIN" : "Reset PIN"}</button>`,
+          `<button type="button" class="btn btn-cyan btn-sm sec-pwd-btn" data-uid="${escapeHtml(uid)}">${pwdStatus === "NO PASSWORD" ? "Set Password" : "Reset Password"}</button>`
         );
-        actionButtons.push(
-          `<button type="button" class="btn btn-ghost btn-sm sec-edit-btn" data-uid="${escapeHtml(uid)}">Edit / Role</button>`
-        );
-        if (pinStatus === "LOCKED") {
+        if (pinStatus === "LOCKED" || Number(m.failedPinAttempts || 0) > 0) {
           actionButtons.push(
             `<button type="button" class="btn btn-primary btn-sm sec-unlock-btn" data-uid="${escapeHtml(uid)}">Unlock</button>`
           );
         }
+        const deactCheck = canDeactivateOrDeleteWebMember(m, false);
+        if (!active || deactCheck.allowed) {
+          actionButtons.push(
+            `<button type="button" class="btn btn-ghost btn-sm sec-status-btn" data-uid="${escapeHtml(uid)}" data-next="${active ? "INACTIVE" : "ACTIVE"}">${active ? "Deactivate" : "Activate"}</button>`
+          );
+        }
+        const delCheck = canDeactivateOrDeleteWebMember(m, true);
+        if (delCheck.allowed) {
+          actionButtons.push(
+            `<button type="button" class="btn btn-danger btn-sm sec-delete-btn" data-uid="${escapeHtml(uid)}">Delete</button>`
+          );
+        }
+      } else if (uid === currentUser?.uid && !deleted) {
         actionButtons.push(
-          `<button type="button" class="btn btn-ghost btn-sm sec-status-btn" data-uid="${escapeHtml(uid)}" data-next="${active ? "INACTIVE" : "ACTIVE"}">${active ? "Deactivate" : "Activate"}</button>`
+          `<button type="button" class="btn btn-ghost btn-sm sec-self-pin-btn">Change PIN</button>`,
+          `<button type="button" class="btn btn-ghost btn-sm sec-self-pwd-btn">Change Password</button>`
         );
-      } else if (uid === currentUser?.uid) {
-        actionButtons.push(
-          `<button type="button" class="btn btn-ghost btn-sm sec-self-pin-btn">Change My PIN</button>`
-        );
-      } else {
-        actionButtons.push("<span class=\"muted\">View-Only</span>");
       }
 
       return `<tr>
-        <td><strong>${escapeHtml(m.displayName || uid)}</strong></td>
+        <td><strong>${escapeHtml(m.displayName || uid)}</strong>${m.department ? `<div class="muted" style="font-size:11px;">${escapeHtml(m.department)}</div>` : ""}</td>
         <td><code>${empIdText}</code></td>
+        <td>${usernameText}</td>
         <td><span class="pill pill-indigo">${escapeHtml(roleLabel)}</span></td>
         <td><span class="pill ${pinBadgeClass}">${escapeHtml(pinStatus)}</span></td>
+        <td><span class="pill ${pwdBadgeClass}">${escapeHtml(pwdStatus)}</span></td>
         <td><span class="pill ${statusBadgeClass}">${escapeHtml(statusText)}</span></td>
         <td><div style="display:flex;gap:6px;flex-wrap:wrap;">${actionButtons.join("")}</div></td>
       </tr>`;
     }).join("")
-    : `<tr><td colspan="6" class="muted">No user accounts loaded for this company yet.</td></tr>`;
+    : `<tr><td colspan="8" class="muted">No matching user accounts found for this company.</td></tr>`;
 
+  tbody.querySelectorAll(".sec-view-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
+      if (m) openUserDetailModal(m);
+    });
+  });
   tbody.querySelectorAll(".sec-pin-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
       if (m) openPinSetResetModal(m);
     });
   });
+  tbody.querySelectorAll(".sec-pwd-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
+      if (m) openPasswordSetResetModal(m);
+    });
+  });
   tbody.querySelectorAll(".sec-edit-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
       if (m) openUserSecurityModal(m);
+    });
+  });
+  tbody.querySelectorAll(".sec-delete-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = (state.members || []).find((x) => (x.userId || x.id) === btn.getAttribute("data-uid"));
+      if (m) openDeleteUserConfirmModal(m);
     });
   });
   tbody.querySelectorAll(".sec-unlock-btn").forEach((btn) => {
@@ -1230,8 +1345,11 @@ function renderUsersAndRoleSecurity() {
   tbody.querySelectorAll(".sec-self-pin-btn").forEach((btn) => {
     btn.addEventListener("click", () => openChangeOwnPinModal());
   });
+  tbody.querySelectorAll(".sec-self-pwd-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openChangeOwnPasswordModal());
+  });
 
-  // Render Login & PIN Security Events (scoped to own events for STAFF)
+  // Render Login & Security Events (scoped to own events for STAFF)
   const evList = el("securityEventsList");
   if (evList) {
     const rawEvents = (state.staffSecurityEvents || []).filter((ev) =>
@@ -1244,7 +1362,7 @@ function renderUsersAndRoleSecurity() {
         <div><strong>${escapeHtml(ev.eventType || "EVENT")}</strong> • ${escapeHtml(ev.displayName || ev.memberUid || "")} ${ev.employeeId ? `(<code>${escapeHtml(ev.employeeId)}</code>)` : ""}</div>
         <div class="muted">${escapeHtml(ev.detail || "")} • ${escapeHtml(dt)}</div>
       </li>`;
-    }).join("") || "<li class=\"muted\">No login or PIN security events recorded yet.</li>";
+    }).join("") || "<li class=\"muted\">No login or security events recorded yet.</li>";
   }
 
   // Render Admin / Owner Audit Logs
@@ -1262,84 +1380,165 @@ function renderUsersAndRoleSecurity() {
   }
 }
 
-function openUserSecurityModal(existing = null) {
+function openUserDetailModal(member) {
+  const uid = member.userId || member.id;
+  const nowMs = Date.now();
+  const perms = Array.isArray(member.permissions) && member.permissions.length ? member.permissions : defaultWebPermsForRole(member.role);
+  openModal(`User Profile — ${member.displayName || uid}`, `
+    <div class="stack-form">
+      <div><strong>Full Name:</strong> ${escapeHtml(member.displayName || uid)}</div>
+      <div><strong>Employee ID:</strong> <code>${escapeHtml(member.employeeId || "UNASSIGNED")}</code></div>
+      <div><strong>Username:</strong> ${escapeHtml(member.username || "—")}</div>
+      <div><strong>Role:</strong> ${escapeHtml(member.role || "STAFF")}</div>
+      <div><strong>Department:</strong> ${escapeHtml(member.department || "—")}</div>
+      <div><strong>Work Email:</strong> ${escapeHtml(member.email || "—")}</div>
+      <div><strong>PIN Status:</strong> <span class="pill pill-indigo">${escapeHtml(computePinStatus(member, nowMs))}</span> &nbsp; <strong>Password Status:</strong> <span class="pill pill-indigo">${escapeHtml(computePasswordStatus(member, nowMs))}</span></div>
+      <div><strong>Account Status:</strong> ${escapeHtml(isDeletedMember(member) ? "DELETED" : (member.accountStatus || (member.active !== false ? "ACTIVE" : "INACTIVE")))}</div>
+      <div><strong>Permissions:</strong> ${escapeHtml(perms.join(", "))}</div>
+      <div><strong>Last Sign-In:</strong> ${escapeHtml(member.lastLoginEpochMs ? formatCompanyDateTime(member.lastLoginEpochMs) : "Never")}</div>
+      <div class="muted" style="font-size:12px;">Passwords and PINs are salted PBKDF2-HMAC-SHA256 hashes and are never readable or recoverable.</div>
+    </div>
+  `);
+}
+
+function openUserSecurityModal(existing = null, defaultRole = "STAFF") {
   if (!isAdminUser()) return showToast("Only Company Admin can create or edit users.", true);
   const isNew = !existing;
   const existingUid = existing ? (existing.userId || existing.id) : "";
+  const initialRole = existing?.role || defaultRole;
   const initialEmpId = existing?.employeeId || generateGlobalEmployeeIdCandidate();
+  const initialStatus = isDeletedMember(existing) ? "INACTIVE" : (existing?.accountStatus || (existing?.active === false ? "INACTIVE" : "ACTIVE"));
+  const initialPerms = Array.isArray(existing?.permissions) && existing.permissions.length
+    ? existing.permissions
+    : defaultWebPermsForRole(initialRole);
+
   const roles = [
-    { val: "COMPANY_OWNER", label: "Company Owner (View-Only)" },
+    { val: "COMPANY_OWNER", label: "Owner (View-Only)" },
     { val: "COMPANY_ADMIN", label: "Admin (Full Management)" },
     { val: "SUPERVISOR", label: "Supervisor (View-Only)" },
     { val: "STAFF", label: "Staff (Operational)" },
+    { val: "MANAGER", label: "Manager" },
   ];
   const roleOpts = roles.map((r) =>
-    `<option value="${r.val}" ${(existing?.role || "STAFF") === r.val ? "selected" : ""}>${r.label}</option>`
+    `<option value="${r.val}" ${initialRole === r.val ? "selected" : ""}>${r.label}</option>`
   ).join("");
+  const statusOpts = ["ACTIVE", "INACTIVE", "SUSPENDED"].map((st) =>
+    `<option value="${st}" ${initialStatus === st ? "selected" : ""}>${st}</option>`
+  ).join("");
+  const permBoxes = WEB_PERMISSION_OPTIONS.map((p) => `
+    <label style="flex-direction:row;align-items:center;gap:6px;display:inline-flex;margin-right:10px;">
+      <input type="checkbox" class="usm-perm-cb" value="${p.val}" ${initialPerms.includes(p.val) ? "checked" : ""} style="width:auto;" />
+      <span>${p.label}</span>
+    </label>
+  `).join("");
 
-  openModal(isNew ? "Add New User & Individual PIN" : `Edit User — ${existing.displayName || existingUid}`, `
+  openModal(isNew ? `Create ${initialRole.replace("COMPANY_", "")} User` : `Edit User — ${existing.displayName || existingUid}`, `
     <form id="userSecModalForm" class="stack-form">
-      <label><span>1. Employee Full Name</span><input id="usmName" type="text" required minlength="2" maxlength="80" value="${escapeHtml(existing?.displayName || "")}" /></label>
+      <label><span>Full Name *</span><input id="usmName" type="text" required minlength="2" maxlength="80" value="${escapeHtml(existing?.displayName || "")}" /></label>
       <label>
-        <span>2. Globally Unique Employee ID</span>
+        <span>Unique Employee ID *</span>
         <div style="display:flex;gap:8px;align-items:center;">
-          <input id="usmEmpId" type="text" required maxlength="32" value="${escapeHtml(initialEmpId)}" ${isNew ? "" : "readonly"} style="flex:1;" />
-          ${isNew ? '<button id="usmRegenIdBtn" type="button" class="btn btn-ghost btn-sm">Generate ID</button>' : ""}
+          <input id="usmEmpId" type="text" required maxlength="32" value="${escapeHtml(initialEmpId)}" style="flex:1;" />
+          <button id="usmRegenIdBtn" type="button" class="btn btn-ghost btn-sm">Generate ID</button>
         </div>
       </label>
-      <label><span>3. Assigned Role</span><select id="usmRole" class="select">${roleOpts}</select></label>
-      <label><span>Work Email (Optional — links Google account if needed)</span><input id="usmEmail" type="email" maxlength="120" value="${escapeHtml(existing?.email || "")}" /></label>
-      ${isNew ? `
-        <label>
-          <span>4. Individual PIN (4–8 digits)</span>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input id="usmPin" type="password" inputmode="numeric" maxlength="8" required placeholder="4–8 digits" style="flex:1;" />
-            <button id="usmTogglePinBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
-          </div>
-        </label>
-        <label><span>5. Confirm PIN</span><input id="usmPinConfirm" type="password" inputmode="numeric" maxlength="8" required placeholder="Re-enter PIN" /></label>
-        <label style="flex-direction:row;align-items:center;gap:8px;">
-          <input id="usmForceChange" type="checkbox" style="width:auto;" />
-          <span>Require PIN change on first login</span>
-        </label>
-      ` : `<p class="muted" style="margin:0;">To set or reset this user's PIN, use Create PIN / Reset PIN from the Users &amp; Role Security table.</p>`}
-      <button type="submit" class="btn btn-primary">${isNew ? "6. Save Employee" : "Save User & Role"}</button>
+      <label><span>Username (optional, 3–40 chars)</span><input id="usmUsername" type="text" maxlength="40" placeholder="e.g. ahmed.ops" value="${escapeHtml(existing?.username || "")}" /></label>
+      <label><span>Role *</span><select id="usmRole" class="select">${roleOpts}</select></label>
+      <label><span>Department (optional)</span><input id="usmDepartment" type="text" maxlength="60" value="${escapeHtml(existing?.department || "")}" /></label>
+      <label><span>Account Status *</span><select id="usmStatus" class="select">${statusOpts}</select></label>
+      <label><span>Work Email (optional)</span><input id="usmEmail" type="email" maxlength="120" value="${escapeHtml(existing?.email || "")}" /></label>
+      <div>
+        <div style="font-weight:600;margin-bottom:4px;">Permissions</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;">${permBoxes}</div>
+      </div>
+      <label>
+        <span>${isNew ? "Individual PIN (4–8 digits)" : "Reset PIN (leave blank to keep existing)"}</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="usmPin" type="password" inputmode="numeric" maxlength="8" placeholder="4–8 digits" style="flex:1;" />
+          <button id="usmToggleCredBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+      </label>
+      <label><span>Confirm Individual PIN</span><input id="usmPinConfirm" type="password" inputmode="numeric" maxlength="8" placeholder="Re-enter PIN" /></label>
+      <label><span>${isNew ? "Individual Password (6–64 chars)" : "Reset Password (leave blank to keep existing)"}</span><input id="usmPassword" type="password" maxlength="64" placeholder="Min 6 characters" /></label>
+      <label><span>Confirm Individual Password</span><input id="usmPasswordConfirm" type="password" maxlength="64" placeholder="Re-enter Password" /></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="usmForceChange" type="checkbox" style="width:auto;" />
+        <span>Require PIN change on next login</span>
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="usmForcePwdChange" type="checkbox" style="width:auto;" />
+        <span>Require Password change on next login</span>
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="usmConfirmSave" type="checkbox" required style="width:auto;" />
+        <span>Confirm saving user account &amp; hashed credentials</span>
+      </label>
+      <button type="submit" class="btn btn-primary">${isNew ? "Create User" : "Save User Changes"}</button>
     </form>
   `, () => {
     el("usmRegenIdBtn")?.addEventListener("click", () => {
       el("usmEmpId").value = generateGlobalEmployeeIdCandidate();
     });
-    el("usmTogglePinBtn")?.addEventListener("click", () => {
-      const inp = el("usmPin");
-      const conf = el("usmPinConfirm");
-      const show = inp.type === "password";
-      inp.type = show ? "text" : "password";
-      if (conf) conf.type = show ? "text" : "password";
-      el("usmTogglePinBtn").textContent = show ? "Hide" : "Show";
+    el("usmRole")?.addEventListener("change", (ev) => {
+      const defaults = defaultWebPermsForRole(ev.target.value);
+      document.querySelectorAll(".usm-perm-cb").forEach((cb) => {
+        cb.checked = defaults.includes(cb.value);
+      });
+    });
+    el("usmToggleCredBtn")?.addEventListener("click", () => {
+      const show = el("usmPin").type === "password";
+      ["usmPin", "usmPinConfirm", "usmPassword", "usmPasswordConfirm"].forEach((id) => {
+        if (el(id)) el(id).type = show ? "text" : "password";
+      });
+      el("usmToggleCredBtn").textContent = show ? "Hide" : "Show";
     });
     el("userSecModalForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        if (isNew) {
-          const pin = el("usmPin").value.trim();
-          const confirmPin = el("usmPinConfirm").value.trim();
+        if (!el("usmConfirmSave")?.checked) throw new Error("Please confirm saving before submitting.");
+        const pin = el("usmPin").value.trim();
+        const confirmPin = el("usmPinConfirm").value.trim();
+        const password = el("usmPassword").value;
+        const confirmPassword = el("usmPasswordConfirm").value;
+        const username = el("usmUsername").value.trim().toLowerCase() || null;
+        if (username && !/^[a-z0-9._-]{3,40}$/.test(username)) {
+          throw new Error("Username must be 3–40 chars (letters, digits, dot, underscore, dash).");
+        }
+        if (isNew && !pin && !password) {
+          throw new Error("Provide an Individual PIN (4–8 digits) or Password (6+ chars) for a new user.");
+        }
+        if (pin || confirmPin) {
           if (!/^\d{4,8}$/.test(pin)) throw new Error("PIN must be 4–8 numeric digits.");
           if (pin !== confirmPin) throw new Error("PIN and Confirm PIN do not match.");
+        }
+        if (password || confirmPassword) {
+          if (password.length < 6 || password.length > 64) throw new Error("Password must be 6–64 characters.");
+          if (password !== confirmPassword) throw new Error("Password and Confirm Password do not match.");
+        }
+        const permissions = Array.from(document.querySelectorAll(".usm-perm-cb:checked")).map((cb) => cb.value);
+        if (isNew) {
           const res = await callBillingFunction("manageMemberSecurity", {
             companyId: activeCompany.id,
             action: "CREATE_USER",
             payload: {
               displayName: el("usmName").value.trim(),
               employeeId: el("usmEmpId").value.trim().toUpperCase(),
+              username,
+              department: el("usmDepartment").value.trim() || null,
               role: el("usmRole").value,
+              accountStatus: el("usmStatus").value,
+              permissions,
               email: el("usmEmail").value.trim() || null,
-              pin,
-              confirmPin,
+              pin: pin || null,
+              confirmPin: confirmPin || null,
+              password: password || null,
+              confirmPassword: confirmPassword || null,
               forcePinChange: Boolean(el("usmForceChange")?.checked),
+              forcePasswordChange: Boolean(el("usmForcePwdChange")?.checked),
             },
           });
           closeModal();
-          showToast(`Employee created with ID ${res.employeeId} and hashed PIN.`);
+          showToast(`User created with ID ${res.employeeId}.`);
         } else {
           await callBillingFunction("manageMemberSecurity", {
             companyId: activeCompany.id,
@@ -1347,11 +1546,31 @@ function openUserSecurityModal(existing = null) {
             payload: {
               memberUid: existingUid,
               displayName: el("usmName").value.trim(),
+              employeeId: el("usmEmpId").value.trim().toUpperCase(),
+              username,
+              department: el("usmDepartment").value.trim() || null,
+              email: el("usmEmail").value.trim() || null,
               role: el("usmRole").value,
+              accountStatus: el("usmStatus").value,
+              permissions,
             },
           });
+          if (pin) {
+            await callBillingFunction("manageMemberSecurity", {
+              companyId: activeCompany.id,
+              action: existing?.pinHash ? "RESET_PIN" : "SET_PIN",
+              payload: { memberUid: existingUid, pin, confirmPin, forcePinChange: Boolean(el("usmForceChange")?.checked) },
+            });
+          }
+          if (password) {
+            await callBillingFunction("manageMemberSecurity", {
+              companyId: activeCompany.id,
+              action: existing?.passwordHash ? "RESET_PASSWORD" : "SET_PASSWORD",
+              payload: { memberUid: existingUid, password, confirmPassword, forcePasswordChange: Boolean(el("usmForcePwdChange")?.checked) },
+            });
+          }
           closeModal();
-          showToast("User profile and role updated.");
+          showToast("User account, role, and credentials updated.");
         }
       } catch (err) {
         showToast(err.message || "Unable to save user.", true);
@@ -1382,6 +1601,10 @@ function openPinSetResetModal(member) {
         <input id="prmForce" type="checkbox" style="width:auto;" />
         <span>Require user to change PIN after next sign-in</span>
       </label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="prmConfirmSave" type="checkbox" required style="width:auto;" />
+        <span>Confirm updating employee PIN hash</span>
+      </label>
       <button type="submit" class="btn btn-primary">${label}</button>
     </form>
   `, () => {
@@ -1400,6 +1623,7 @@ function openPinSetResetModal(member) {
         const confirmPin = el("prmConfirm").value.trim();
         if (!/^\d{4,8}$/.test(pin)) throw new Error("PIN must be 4–8 numeric digits.");
         if (pin !== confirmPin) throw new Error("PIN and Confirm PIN do not match.");
+        if (!el("prmConfirmSave")?.checked) throw new Error("Please confirm before saving.");
         await callBillingFunction("manageMemberSecurity", {
           companyId: activeCompany.id,
           action,
@@ -1408,6 +1632,70 @@ function openPinSetResetModal(member) {
             pin,
             confirmPin,
             forcePinChange: Boolean(el("prmForce")?.checked),
+          },
+        });
+        closeModal();
+        showToast(`${label} saved & hashed on server.`);
+      } catch (err) {
+        showToast(err.message || `Failed to ${label.toLowerCase()}.`, true);
+      }
+    });
+  });
+}
+
+function openPasswordSetResetModal(member) {
+  if (!isAdminUser()) return showToast("Only Company Admin can set or reset employee passwords.", true);
+  const uid = member.userId || member.id;
+  const status = computePasswordStatus(member);
+  const action = status === "NO PASSWORD" ? "SET_PASSWORD" : "RESET_PASSWORD";
+  const label = status === "NO PASSWORD" ? "Set Password" : "Reset Password";
+
+  openModal(`${label} — ${member.displayName || uid}`, `
+    <form id="pwdResetModalForm" class="stack-form">
+      <div class="muted">Employee ID: <code>${escapeHtml(member.employeeId || uid)}</code> • Current Status: <strong>${escapeHtml(status)}</strong></div>
+      <label>
+        <span>New Password (6–64 chars)</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="pwrmPwd" type="password" minlength="6" maxlength="64" required style="flex:1;" />
+          <button id="pwrmToggleBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+      </label>
+      <label><span>Confirm Password</span><input id="pwrmConfirm" type="password" minlength="6" maxlength="64" required /></label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="pwrmForce" type="checkbox" style="width:auto;" />
+        <span>Require user to change password on next sign-in</span>
+      </label>
+      <label style="flex-direction:row;align-items:center;gap:8px;">
+        <input id="pwrmConfirmSave" type="checkbox" required style="width:auto;" />
+        <span>Confirm updating employee password hash</span>
+      </label>
+      <button type="submit" class="btn btn-primary">${label}</button>
+    </form>
+  `, () => {
+    el("pwrmToggleBtn").addEventListener("click", () => {
+      const inp = el("pwrmPwd");
+      const conf = el("pwrmConfirm");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      conf.type = show ? "text" : "password";
+      el("pwrmToggleBtn").textContent = show ? "Hide" : "Show";
+    });
+    el("pwdResetModalForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const password = el("pwrmPwd").value;
+        const confirmPassword = el("pwrmConfirm").value;
+        if (password.length < 6 || password.length > 64) throw new Error("Password must be 6–64 characters.");
+        if (password !== confirmPassword) throw new Error("Password and Confirm Password do not match.");
+        if (!el("pwrmConfirmSave")?.checked) throw new Error("Please confirm before saving.");
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action,
+          payload: {
+            memberUid: uid,
+            password,
+            confirmPassword,
+            forcePasswordChange: Boolean(el("pwrmForce")?.checked),
           },
         });
         closeModal();
@@ -1460,6 +1748,86 @@ function openChangeOwnPinModal() {
         showToast("Your personal PIN has been updated.");
       } catch (err) {
         showToast(err.message || "Unable to change PIN.", true);
+      }
+    });
+  });
+}
+
+function openChangeOwnPasswordModal() {
+  if (!activeCompany || !currentMember) return;
+  const hasExisting = Boolean(currentMember.passwordHash);
+  openModal("Change My Password", `
+    <form id="selfPwdModalForm" class="stack-form">
+      ${hasExisting ? `<label><span>Current Password</span><input id="spwmCurrent" type="password" maxlength="64" required /></label>` : ""}
+      <label>
+        <span>New Password (6–64 chars)</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="spwmNew" type="password" minlength="6" maxlength="64" required style="flex:1;" />
+          <button id="spwmToggleBtn" type="button" class="btn btn-ghost btn-sm">Show</button>
+        </div>
+      </label>
+      <label><span>Confirm New Password</span><input id="spwmConfirm" type="password" minlength="6" maxlength="64" required /></label>
+      <button type="submit" class="btn btn-primary">Update My Password</button>
+    </form>
+  `, () => {
+    el("spwmToggleBtn").addEventListener("click", () => {
+      const show = el("spwmNew").type === "password";
+      el("spwmNew").type = show ? "text" : "password";
+      el("spwmConfirm").type = show ? "text" : "password";
+      if (el("spwmCurrent")) el("spwmCurrent").type = show ? "text" : "password";
+      el("spwmToggleBtn").textContent = show ? "Hide" : "Show";
+    });
+    el("selfPwdModalForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const currentPassword = el("spwmCurrent") ? el("spwmCurrent").value : "";
+        const newPassword = el("spwmNew").value;
+        const confirmPassword = el("spwmConfirm").value;
+        if (newPassword.length < 6 || newPassword.length > 64) throw new Error("Password must be 6–64 characters.");
+        if (newPassword !== confirmPassword) throw new Error("New Password and Confirm Password do not match.");
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action: "CHANGE_OWN_PASSWORD",
+          payload: { currentPassword, newPassword, confirmPassword },
+        });
+        closeModal();
+        showToast("Your personal password has been updated.");
+      } catch (err) {
+        showToast(err.message || "Unable to change password.", true);
+      }
+    });
+  });
+}
+
+function openDeleteUserConfirmModal(member) {
+  if (!isAdminUser()) return showToast("Only Company Admin can delete users.", true);
+  const uid = member.userId || member.id;
+  const roleLabel = String(member.role || "STAFF").replace("COMPANY_", "");
+  openModal("Delete User Account?", `
+    <div class="stack-form">
+      <div><strong>Employee:</strong> ${escapeHtml(member.displayName || uid)} (${escapeHtml(member.employeeId || uid)})</div>
+      <div><strong>Role:</strong> ${escapeHtml(roleLabel)}</div>
+      <div class="banner banner-error" style="margin:0;">
+        Account access will be permanently revoked and all active sessions terminated. Historical stock movements, sales, customer records, and audit logs will remain safely preserved.
+      </div>
+      <div class="form-actions" style="justify-content:flex-end;margin-top:8px;">
+        <button id="cancelDeleteUserBtn" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="confirmDeleteUserBtn" type="button" class="btn btn-danger">Revoke &amp; Delete User</button>
+      </div>
+    </div>
+  `, () => {
+    el("cancelDeleteUserBtn")?.addEventListener("click", closeModal);
+    el("confirmDeleteUserBtn")?.addEventListener("click", async () => {
+      try {
+        await callBillingFunction("manageMemberSecurity", {
+          companyId: activeCompany.id,
+          action: "DELETE_USER",
+          payload: { memberUid: uid },
+        });
+        closeModal();
+        showToast(`User ${member.displayName || uid} removed. Historical records preserved.`);
+      } catch (err) {
+        showToast(err.message || "Unable to delete user.", true);
       }
     });
   });
@@ -2798,20 +3166,63 @@ el("pinForgotBtn")?.addEventListener("click", () => {
   el("pinForgotBanner")?.classList.toggle("hidden");
 });
 
+let webCredentialLoginMode = "PIN";
+
+function setWebCredentialLoginMode(mode) {
+  webCredentialLoginMode = mode === "PASSWORD" ? "PASSWORD" : "PIN";
+  const isPwd = webCredentialLoginMode === "PASSWORD";
+  el("loginModePinBtn")?.classList.toggle("btn-primary", !isPwd);
+  el("loginModePinBtn")?.classList.toggle("btn-ghost", isPwd);
+  el("loginModePwdBtn")?.classList.toggle("btn-primary", isPwd);
+  el("loginModePwdBtn")?.classList.toggle("btn-ghost", !isPwd);
+  if (el("pinIdentifierLabel")) {
+    el("pinIdentifierLabel").textContent = isPwd ? "Employee ID, Username, or Email" : "Employee ID";
+  }
+  if (el("pinEmployeeId")) {
+    el("pinEmployeeId").placeholder = isPwd ? "STK-... / username / email" : "e.g. STK-482190";
+  }
+  if (el("pinSecretLabel")) {
+    el("pinSecretLabel").textContent = isPwd ? "Individual Password" : "Individual PIN (4–8 digits)";
+  }
+  const secretInp = el("pinSecret");
+  if (secretInp) {
+    secretInp.value = "";
+    secretInp.maxLength = isPwd ? 64 : 8;
+    secretInp.inputMode = isPwd ? "text" : "numeric";
+    secretInp.placeholder = isPwd ? "Enter individual password" : "4–8 digit PIN";
+  }
+  if (el("pinSignInBtn")) {
+    el("pinSignInBtn").textContent = isPwd ? "Sign In with Password" : "Sign In with PIN";
+  }
+  el("pinAuthError")?.classList.add("hidden");
+}
+
+el("loginModePinBtn")?.addEventListener("click", () => setWebCredentialLoginMode("PIN"));
+el("loginModePwdBtn")?.addEventListener("click", () => setWebCredentialLoginMode("PASSWORD"));
+
 el("authPane-pin").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!auth) return showToast("Firebase not initialized.", true);
   const errBox = el("pinAuthError");
   const submitBtn = el("pinSignInBtn");
   errBox?.classList.add("hidden");
-  const employeeId = el("pinEmployeeId").value.trim().toUpperCase();
-  const pin = el("pinSecret").value.trim();
-  if (!employeeId) {
-    if (errBox) { errBox.textContent = "Please enter your Employee ID."; errBox.classList.remove("hidden"); }
+  const isPwd = webCredentialLoginMode === "PASSWORD";
+  const rawId = el("pinEmployeeId").value.trim();
+  const identifier = isPwd ? rawId : rawId.toUpperCase();
+  const secret = el("pinSecret").value;
+  if (!identifier) {
+    if (errBox) {
+      errBox.textContent = isPwd ? "Please enter your Employee ID, Username, or Email." : "Please enter your Employee ID.";
+      errBox.classList.remove("hidden");
+    }
     return;
   }
-  if (!/^\d{4,8}$/.test(pin)) {
+  if (!isPwd && !/^\d{4,8}$/.test(secret.trim())) {
     if (errBox) { errBox.textContent = "Individual PIN must be 4–8 numeric digits."; errBox.classList.remove("hidden"); }
+    return;
+  }
+  if (isPwd && (secret.length < 6 || secret.length > 64)) {
+    if (errBox) { errBox.textContent = "Password must be 6–64 characters."; errBox.classList.remove("hidden"); }
     return;
   }
   if (submitBtn) {
@@ -2819,27 +3230,32 @@ el("authPane-pin").addEventListener("submit", async (e) => {
     submitBtn.textContent = "Signing In...";
   }
   try {
+    const payload = isPwd
+      ? { identifier, password: secret, authMode: "PASSWORD" }
+      : { identifier, employeeId: identifier, pin: secret.trim(), authMode: "PIN" };
     const res = await fetch(`${getBillingApiBase()}/staffPinLogin`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ employeeId, pin }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
-    if (!res.ok || !data.customToken) throw new Error(data.error || "Invalid Employee ID or PIN.");
+    if (!res.ok || !data.customToken) throw new Error(data.error || "Invalid credentials.");
     saveWebPinSession({
       uid: data.memberUid,
       companyId: data.companyId,
-      employeeId: data.employeeId || employeeId,
+      employeeId: data.employeeId || identifier,
       role: data.role || "STAFF",
       expiresAtEpochMs: data.sessionExpiresAtEpochMs || (Date.now() + 12 * 3600 * 1000),
     });
     el("pinSecret").value = "";
     await signInWithCustomToken(auth, data.customToken);
     if (data.forcePinChange) {
-      showToast("PIN verified. Please change your PIN in Settings -> Users & Role Security.");
+      showToast("PIN change required. Please update your PIN in Company Profile -> Users & Role Security.");
+    } else if (data.forcePasswordChange) {
+      showToast("Password change required. Please update your password in Company Profile -> Users & Role Security.");
     }
   } catch (err) {
-    const msg = err.message || "PIN authentication failed.";
+    const msg = err.message || "Authentication failed.";
     if (errBox) {
       errBox.textContent = msg;
       errBox.classList.remove("hidden");
@@ -2848,7 +3264,7 @@ el("authPane-pin").addEventListener("submit", async (e) => {
   } finally {
     if (submitBtn) {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Sign In with PIN";
+      submitBtn.textContent = isPwd ? "Sign In with Password" : "Sign In with PIN";
     }
   }
 });
@@ -2869,8 +3285,15 @@ el("signOutBtn").addEventListener("click", async () => {
   await performWebLogout();
 });
 
-el("addUserSecurityBtn")?.addEventListener("click", () => openUserSecurityModal(null));
+el("addUserSecurityBtn")?.addEventListener("click", () => openUserSecurityModal(null, "STAFF"));
+el("createAdminBtn")?.addEventListener("click", () => openUserSecurityModal(null, "COMPANY_ADMIN"));
+el("createOwnerBtn")?.addEventListener("click", () => openUserSecurityModal(null, "COMPANY_OWNER"));
+el("createSupervisorBtn")?.addEventListener("click", () => openUserSecurityModal(null, "SUPERVISOR"));
+el("createStaffBtn")?.addEventListener("click", () => openUserSecurityModal(null, "STAFF"));
 el("changeOwnPinBtn")?.addEventListener("click", () => openChangeOwnPinModal());
+el("changeOwnPasswordBtn")?.addEventListener("click", () => openChangeOwnPasswordModal());
+el("usersSearchInput")?.addEventListener("input", renderUsersAndRoleSecurity);
+el("usersStatusFilter")?.addEventListener("change", renderUsersAndRoleSecurity);
 el("migrateEmployeeIdsBtn")?.addEventListener("click", async () => {
   if (!activeCompany || !isAdminUser()) return;
   try {

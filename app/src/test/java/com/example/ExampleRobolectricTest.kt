@@ -1406,5 +1406,48 @@ class ExampleRobolectricTest {
             db.close()
         }
     }
+
+    @Test
+    fun `offlineWorkspaceCodec preserves username forcePasswordChange softDeleted and omits password hashes`() {
+        val salt = com.example.domain.logic.PinSecurity.generateSalt()
+        val memberWithSecret = com.example.domain.model.CompanyMemberDoc(
+            id = "u_sec_1",
+            companyId = "cmp_sec",
+            userId = "u_sec_1",
+            displayName = "Khalid Staff",
+            username = "khalid.wh",
+            department = "Dispatch",
+            employeeId = "STK-SEC-K1",
+            role = com.example.domain.model.CompanyRole.STAFF.name,
+            pinHash = com.example.domain.logic.PinSecurity.hashPin("7788", salt),
+            pinSalt = salt,
+            passwordHash = com.example.domain.logic.PinSecurity.hashPassword("SecretPass#1", salt),
+            passwordSalt = salt,
+            forcePasswordChange = true,
+            softDeleted = true,
+            accountStatus = com.example.domain.model.StaffAccountStatus.DELETED.name,
+            active = false
+        )
+        val encoded = com.example.data.local.OfflineWorkspaceCodec.encode(
+            userId = "u_sec_1",
+            userProfile = com.example.domain.model.UserProfileDoc(userId = "u_sec_1", displayName = "Khalid Staff"),
+            companies = listOf(CompanyDoc(id = "cmp_sec", name = "Sec Logistics", ownerId = "u_owner")),
+            activeCompanyId = "cmp_sec",
+            members = listOf(memberWithSecret),
+            categories = emptyList(),
+            locations = emptyList()
+        )
+        assertFalse(encoded.membersJson.contains("SecretPass#1"))
+        assertFalse(encoded.membersJson.contains("pbkdf2"))
+        val decoded = com.example.data.local.OfflineWorkspaceCodec.decode(encoded)
+        val m = decoded.members.single()
+        assertEquals("khalid.wh", m.username)
+        assertEquals("Dispatch", m.department)
+        assertTrue(m.forcePasswordChange)
+        assertTrue(m.softDeleted)
+        assertNull(m.passwordHash)
+        assertNull(m.pinHash)
+    }
 }
+
 

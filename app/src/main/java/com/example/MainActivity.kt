@@ -631,21 +631,25 @@ private fun AuthenticatedWorkspaceShell(
                     LaunchedEffect(
                         activeMember?.active,
                         activeMember?.accountStatus,
+                        activeMember?.softDeleted,
                         activeMember?.activeSessionId,
                         activeMember?.sessionExpiresAtEpochMs
                     ) {
                         if (PinSessionStore.hasPinSession(context, currentUserId) && activeMember != null) {
-                            val revoked = activeMember.activeSessionId == ""
+                            val sid = activeMember.activeSessionId.orEmpty()
+                            val revoked = sid == "" || sid.startsWith("revoked_")
                             val expired = activeMember.sessionExpiresAtEpochMs?.let {
                                 System.currentTimeMillis() > it
                             } == true
+                            val deleted = activeMember.softDeleted ||
+                                com.example.domain.model.StaffAccountStatus.fromRaw(activeMember.accountStatus) == com.example.domain.model.StaffAccountStatus.DELETED
                             val deactivated = !activeMember.active ||
                                 com.example.domain.model.StaffAccountStatus.fromRaw(activeMember.accountStatus) != com.example.domain.model.StaffAccountStatus.ACTIVE
-                            if (deactivated) {
-                                onPinSessionExpired("Your account has been deactivated. Contact your Company Admin.")
+                            if (deleted || deactivated) {
+                                onPinSessionExpired("Your account has been deactivated or removed. Contact your Company Admin.")
                                 signOut(credentialManager, scope, context = context)
                             } else if (revoked || expired) {
-                                onPinSessionExpired("Your PIN session expired or was revoked by an Administrator.")
+                                onPinSessionExpired("Your session expired or was revoked by an Administrator.")
                                 signOut(credentialManager, scope, context = context)
                             }
                         }
@@ -703,7 +707,7 @@ private fun AuthenticatedWorkspaceShell(
                                 }
                             }
                         }
-                    } else if (activeMember != null && !activeMember.active && data.activeCompany.ownerId != currentUserId) {
+                    } else if (activeMember != null && !activeMember.isCurrentlyActive() && data.activeCompany.ownerId != currentUserId) {
                         Scaffold(
                             snackbarHost = { SnackbarHost(snackbarHostState) },
                             contentWindowInsets = WindowInsets.safeDrawing
@@ -872,13 +876,15 @@ private fun AuthenticatedWorkspaceShell(
                                             snapshot = data,
                                             verifiedOperatorMember = verifiedOperatorMember,
                                             onBack = { activeSubRoute = null },
-                                            onSaveStaff = { member, rawPin, forceChange ->
+                                            onSaveStaff = { member, rawPin, forcePinChange, rawPassword, forcePasswordChange ->
                                                 viewModel.saveStaffMember(
                                                     data.activeCompany,
                                                     member,
                                                     data.members,
                                                     rawPin,
-                                                    forceChange
+                                                    forcePinChange,
+                                                    rawPassword,
+                                                    forcePasswordChange
                                                 )
                                             },
                                             onUnlockOrRevokeSession = { member, unlockPin, revokeSession ->
@@ -890,7 +896,7 @@ private fun AuthenticatedWorkspaceShell(
                                                 )
                                             },
                                             onToggleMemberStatus = { member, makeActive ->
-                                                viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive)
+                                                viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive, data.members)
                                             },
                                             onMigrateLegacyIds = {
                                                 viewModel.migrateLegacyEmployeeIds(data.activeCompany, data.members)
@@ -901,6 +907,15 @@ private fun AuthenticatedWorkspaceShell(
                                             onClearVerifiedOperator = { viewModel.clearVerifiedOperator() },
                                             onChangeOwnPin = { member, curPin, newPin ->
                                                 viewModel.changeOwnPin(data.activeCompany, member, curPin, newPin)
+                                            },
+                                            onSetOrResetPassword = { member, rawPassword, forceChange ->
+                                                viewModel.setOrResetMemberPassword(data.activeCompany, member, rawPassword, forceChange)
+                                            },
+                                            onChangeOwnPassword = { member, curPassword, newPassword ->
+                                                viewModel.changeOwnPassword(data.activeCompany, member, curPassword, newPassword)
+                                            },
+                                            onDeleteMember = { member ->
+                                                viewModel.softDeleteMember(data.activeCompany, member, data.members)
                                             },
                                             onShowMessage = { viewModel.showBanner(it) }
                                         )
@@ -1248,13 +1263,15 @@ private fun AuthenticatedWorkspaceShell(
                                                 onSaveMember = { member ->
                                                     viewModel.saveMember(data.activeCompany, member)
                                                 },
-                                                onSaveStaffSecurity = { member, rawPin, forceChange ->
+                                                onSaveStaffSecurity = { member, rawPin, forcePinChange, rawPassword, forcePasswordChange ->
                                                     viewModel.saveStaffMember(
                                                         data.activeCompany,
                                                         member,
                                                         data.members,
                                                         rawPin,
-                                                        forceChange
+                                                        forcePinChange,
+                                                        rawPassword,
+                                                        forcePasswordChange
                                                     )
                                                 },
                                                 onUnlockOrRevokeSession = { member, unlockPin, revokeSession ->
@@ -1266,13 +1283,22 @@ private fun AuthenticatedWorkspaceShell(
                                                     )
                                                 },
                                                 onToggleMemberStatus = { member, makeActive ->
-                                                    viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive)
+                                                    viewModel.toggleMemberActiveStatus(data.activeCompany, member, makeActive, data.members)
                                                 },
                                                 onMigrateLegacyIds = {
                                                     viewModel.migrateLegacyEmployeeIds(data.activeCompany, data.members)
                                                 },
                                                 onChangeOwnPin = { member, curPin, newPin ->
                                                     viewModel.changeOwnPin(data.activeCompany, member, curPin, newPin)
+                                                },
+                                                onSetOrResetPassword = { member, rawPassword, forceChange ->
+                                                    viewModel.setOrResetMemberPassword(data.activeCompany, member, rawPassword, forceChange)
+                                                },
+                                                onChangeOwnPassword = { member, curPassword, newPassword ->
+                                                    viewModel.changeOwnPassword(data.activeCompany, member, curPassword, newPassword)
+                                                },
+                                                onDeleteMember = { member ->
+                                                    viewModel.softDeleteMember(data.activeCompany, member, data.members)
                                                 },
                                                 onSetMemberPin = { member, rawPin, shiftId, mods ->
                                                     viewModel.setMemberPin(data.activeCompany, member, rawPin, shiftId, mods)
@@ -1361,6 +1387,20 @@ private fun AuthenticatedWorkspaceShell(
                             onDismiss = {},
                             onChangePin = { curPin, nextPin ->
                                 viewModel.changeOwnPin(data.activeCompany, meForcePin, curPin, nextPin)
+                            }
+                        )
+                    }
+
+                    val meForcePwd = data.activeMember?.takeIf {
+                        it.forcePasswordChange && !it.forcePinChange && data.activeCompany != null
+                    }
+                    if (meForcePwd != null && data.activeCompany != null) {
+                        ForcePasswordChangeDialog(
+                            member = meForcePwd,
+                            isForced = true,
+                            onDismiss = {},
+                            onChangePassword = { curPwd, nextPwd ->
+                                viewModel.changeOwnPassword(data.activeCompany, meForcePwd, curPwd, nextPwd)
                             }
                         )
                     }
