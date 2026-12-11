@@ -249,7 +249,7 @@ fun SmartScanScreen(
                                         IconButton(onClick = { showCodePreview = !showCodePreview }) {
                                             Icon(Icons.Default.QrCode2, contentDescription = "Toggle QR preview")
                                         }
-                                        if (!snapshot.isViewOnlyOwner) {
+                                        if (!snapshot.isViewOnlyUser) {
                                             IconButton(onClick = { cycleCountTarget = prod }) {
                                                 Icon(Icons.AutoMirrored.Filled.FactCheck, contentDescription = "Cycle count product")
                                             }
@@ -306,7 +306,7 @@ fun SmartScanScreen(
                                         if (item.qrHistory.isNotEmpty()) {
                                             Text("Retired QRs (${item.qrHistory.size}): ${item.qrHistory.joinToString { it.oldQrCode }}", style = MaterialTheme.typography.labelSmall, color = stockoraDangerColor())
                                         }
-                                        if (!snapshot.isViewOnlyOwner) {
+                                        if (!snapshot.isViewOnlyUser) {
                                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 items(listOf(TrackedItemStatus.AVAILABLE, TrackedItemStatus.FULL, TrackedItemStatus.EMPTY, TrackedItemStatus.IN_TRANSIT, TrackedItemStatus.DELIVERED, TrackedItemStatus.DAMAGED)) { st ->
                                                     AssistChip(
@@ -520,7 +520,7 @@ private fun ScannedResolutionActionCard(
                                 modifier = Modifier.weight(1f)
                             ) { Text("Issue (-$qty)") }
                         }
-                    } else if (!snapshot.isViewOnlyOwner) {
+                    } else if (!snapshot.isViewOnlyUser) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
@@ -546,7 +546,7 @@ private fun ScannedResolutionActionCard(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Scanned Physical Item: ${item.itemId}", fontWeight = FontWeight.Bold)
                     Text("${item.productName} • Active QR: ${item.activeQrCode} • Status: ${item.status}", style = MaterialTheme.typography.bodySmall)
-                    if (!snapshot.isViewOnlyOwner) {
+                    if (!snapshot.isViewOnlyUser) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(listOf(TrackedItemStatus.FULL, TrackedItemStatus.EMPTY, TrackedItemStatus.IN_TRANSIT, TrackedItemStatus.DELIVERED)) { st ->
                                 Button(onClick = { onTransitionItem(item, st, item.currentLocationId, item.currentLocationName, item.vehicleId) }) {

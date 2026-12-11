@@ -352,6 +352,7 @@ class StockoraEnterpriseRepository(
                 Permission.defaultsFor(role)
             }
 
+            val revokeTargetSession = hadExistingPin && pinWasUpdated && targetUid != actorUid && !member.activeSessionId.isNullOrBlank()
             val clean = member.copy(
                 companyId = company.id,
                 userId = targetUid,
@@ -365,6 +366,8 @@ class StockoraEnterpriseRepository(
                 failedPinAttempts = if (pinWasUpdated) 0 else member.failedPinAttempts,
                 lockedUntilEpochMs = if (pinWasUpdated) 0L else member.lockedUntilEpochMs,
                 forcePinChange = if (pinWasUpdated) forcePinChangeOnNext else member.forcePinChange,
+                activeSessionId = if (revokeTargetSession) "" else member.activeSessionId,
+                sessionExpiresAtEpochMs = if (revokeTargetSession) 0L else member.sessionExpiresAtEpochMs,
                 memberUids = updatedMemberUids
             )
             val docRef = db.collection("companies").document(company.id).collection("members").document(targetUid)

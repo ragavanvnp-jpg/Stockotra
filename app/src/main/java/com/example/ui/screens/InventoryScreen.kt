@@ -186,7 +186,7 @@ fun InventoryScreen(
                         }
                     }
 
-                    if (!snapshot.isViewOnlyOwner && snapshot.isModuleEnabled(SaasModule.TRANSFERS) && snapshot.hasPermission(Permission.CREATE)) {
+                    if (!snapshot.isViewOnlyUser && snapshot.isModuleEnabled(SaasModule.TRANSFERS) && snapshot.hasPermission(Permission.CREATE)) {
                         item {
                             FilledTonalButton(
                                 onClick = onOpenSmartTransfer,

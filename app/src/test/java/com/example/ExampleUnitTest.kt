@@ -1197,7 +1197,30 @@ class ExampleUnitTest {
         assertEquals(com.example.domain.logic.PinStatus.PIN_SET, com.example.domain.logic.PinSecurity.getPinStatus(member, now + 40))
         assertTrue(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(member, "246810", now + 40).allowed)
 
-        // 5. 12h session expiration & Firestore serialization hygiene
+        // 5. All 4 roles authenticate independently with their own Employee ID + PIN
+        val rolePins = listOf(
+            CompanyRole.COMPANY_OWNER to "1111",
+            CompanyRole.COMPANY_ADMIN to "2222",
+            CompanyRole.SUPERVISOR to "3333",
+            CompanyRole.STAFF to "4444"
+        )
+        rolePins.forEach { (role, rawPin) ->
+            val rSalt = com.example.domain.logic.PinSecurity.generateSalt()
+            val rMember = CompanyMemberDoc(
+                companyId = "cmp_pin_test",
+                userId = "u_${role.name.lowercase()}",
+                employeeId = com.example.domain.logic.PinSecurity.generateGlobalEmployeeId("cmp_pin_test"),
+                role = role.name,
+                pinHash = com.example.domain.logic.PinSecurity.hashPin(rawPin, rSalt),
+                pinSalt = rSalt,
+                active = true,
+                accountStatus = StaffAccountStatus.ACTIVE.name
+            )
+            assertTrue(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(rMember, rawPin, now).allowed)
+            assertFalse(com.example.domain.logic.PinSecurity.evaluateStaffPinLogin(rMember, "9999", now).allowed)
+        }
+
+        // 6. 12h session expiration & Firestore serialization hygiene
         assertFalse(com.example.domain.logic.PinSecurity.isSessionExpired(now + 1_000L, now))
         assertTrue(com.example.domain.logic.PinSecurity.isSessionExpired(now - 1_000L, now))
         val createMap = member.copy(id = "u_staff", sessionExpiresAtEpochMs = now + 43_200_000L).toCreateMap()
